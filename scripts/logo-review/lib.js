@@ -7,7 +7,7 @@
  */
 const path = require('path');
 const fs = require('fs');
-const { execSync } = require('child_process');
+const os = require('os');
 const { Pool } = require('pg');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -26,13 +26,21 @@ const SCRAPED_CSV = path.join(STATE_DIR, 'batch-logos.csv');
 const REVIEW_JSON = path.join(STATE_DIR, 'batch-review.json');
 const PREVIEW_HTML = path.join(STATE_DIR, 'logo-preview.html');
 
+// Production moved off Heroku to the VPS Postgres on 2026-09-25. The fallback used to ask
+// `heroku config:get`, which now returns the retired Heroku database — saves would land
+// there and never reach the board. Read the same cache file the crawler fleet uses instead:
+// it points at the co.fastapply.db-tunnel LaunchAgent (127.0.0.1:15432 -> VPS).
+const DB_URL_CACHE = path.join(os.homedir(), '.fastapply-database-url');
+
 function databaseUrl() {
   if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
-  return execSync('heroku config:get DATABASE_URL -a fastapply-board', { encoding: 'utf8' }).trim();
+  const cached = fs.existsSync(DB_URL_CACHE) ? fs.readFileSync(DB_URL_CACHE, 'utf8').trim() : '';
+  if (cached.startsWith('postgres')) return cached;
+  throw new Error(`No DATABASE_URL set and no usable URL in ${DB_URL_CACHE}`);
 }
 
-// essential-2 Postgres caps at 40 connections and the crawl fleet already sits close
-// to it, so this pipeline never opens more than one.
+// The crawl fleet shares this database and churns connections, so this pipeline never
+// opens more than one.
 function makePool() {
   return new Pool({ connectionString: databaseUrl(), max: 1, ssl: { rejectUnauthorized: false } });
 }
