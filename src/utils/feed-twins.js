@@ -27,10 +27,26 @@
  * per-board id (BambooHR) cannot match another employer's posting.
  */
 
+/**
+ * ATSs whose posting ids are unique across every board, so a twin is found by id alone. Live,
+ * 2026-11-25: Housecall Pro's "Manager, Inside Sales" (Greenhouse 4540960004, first published
+ * 2022-06-03) was served through a feed row (#232924217) on the employer's own page with
+ * ?gh_jid=, dated 2026-07-16, so it passed First Apply's 180-day window and was applied to. The
+ * employer-page form was not recognised, so the twin stayed in the index beside its ATS row
+ * (#337725973). Measured that day: 272 such live pairs, 230 with the twin dated later than the
+ * posting, 78 hiding a posting older than 180 days.
+ */
+const GLOBAL_ID_ATS = new Set(['greenhouse']);
+
 /** ats -> parse(URL) -> { board, id } | null. Ids are exactly what the adapter keys on. */
 const PARSERS = {
   greenhouse(u) {
-    if (!/(^|\.)greenhouse\.io$/.test(u.hostname)) return null;
+    if (!/(^|\.)greenhouse\.io$/.test(u.hostname)) {
+      // An employer's own careers page with the Greenhouse posting id: Housecall Pro's
+      // "housecallpro.com/careers/open-positions/?gh_jid=4540960004". The board is the host.
+      const jid = u.searchParams.get('gh_jid');
+      return /^\d+$/.test(jid || '') ? { board: u.hostname.replace(/^www\./, ''), id: jid } : null;
+    }
     const m = u.pathname.match(/^\/([^/]+)\/jobs\/(\d+)/);
     const id = u.searchParams.get('gh_jid') || (m && m[2]);
     return m && id ? { board: m[1], id } : null;
@@ -109,7 +125,9 @@ async function findFeedTwins(rows, query) {
     const dKey = atsPostingKey(d.ats, d.url);
     for (const { row, board } of want.get(d.external_id) || []) {
       if (row.id === d.id || String(row.ats).toLowerCase() !== String(d.ats).toLowerCase()) continue;
-      if (!dKey || dKey.board !== board) continue;
+      // A Greenhouse posting id is one id across all of Greenhouse, so the board need not match:
+      // the employer's page and the job-boards.greenhouse.io page are one posting.
+      if (!GLOBAL_ID_ATS.has(String(d.ats).toLowerCase()) && (!dKey || dKey.board !== board)) continue;
       twins.set(row.id, d.id);
     }
   }
