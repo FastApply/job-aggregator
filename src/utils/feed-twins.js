@@ -81,6 +81,16 @@ const PARSERS = {
     const m = u.pathname.match(/\/careers\/(\d+)/);
     return sub && m ? { board: sub[1], id: m[1] } : null;
   },
+  // "/p/<hex id>-<title slug>": the id is the posting's, the slug its title when the feed read it.
+  // Live, 2026-12-01: Transak's Bangalore "Software Engineer, Backend" (breezy_750b99be3a2101) was
+  // also served through a feed row under its old slug ("-software-development-engineer-backend")
+  // with an empty location and remote_worldwide, so First Apply applied to it for a candidate in
+  // Manchester, UK who will not relocate (pref-match loop 2026-12-01).
+  breezy(u) {
+    const sub = u.hostname.match(/^([^.]+)\.breezy\.hr$/);
+    const m = u.pathname.match(/^\/p\/([0-9a-f]{8,})(?:-|\/|$)/i);
+    return sub && m ? { board: sub[1], id: m[1].toLowerCase() } : null;
+  },
 };
 
 /** The ATS posting a URL points at: { externalId, board } (board lower-cased), or null. */
