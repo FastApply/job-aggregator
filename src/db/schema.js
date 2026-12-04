@@ -1,6 +1,24 @@
 const { exec, query, isPostgres } = require('./connection');
 const logger = require('../logger');
 
+// Triggers and their functions are created here only when MISSING (a fresh database). On an
+// existing database they are owned by versioned migrations (migrations/), for two reasons:
+//   - this file runs on every API boot, so a CREATE OR REPLACE here silently reverted any trigger
+//     change a migration had made (migrations/0002 and 0003 had to be re-deployed to stick);
+//   - DROP TRIGGER / CREATE TRIGGER take an ACCESS EXCLUSIVE lock on the table. Doing that on
+//     every boot meant one long query on `jobs` could make the API's startup queue every read and
+//     write on the table behind it.
+async function triggerExists(name, table) {
+  const r = await query(`SELECT 1 FROM pg_trigger WHERE tgname = $1 AND tgrelid = to_regclass($2) LIMIT 1`, [name, table]);
+  return (r.rows || r).length > 0;
+}
+async function functionExists(name) {
+  const r = await query(`SELECT to_regproc($1) IS NOT NULL AS ok`, [name]);
+  return Boolean((r.rows || r)[0]?.ok);
+}
+async function ensureFunction(name, sql) { if (!(await functionExists(name))) await exec(sql); }
+async function ensureTrigger(name, table, sql) { if (!(await triggerExists(name, table))) await exec(sql); }
+
 async function migrate() {
   const autoId = isPostgres ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
   // SQLite requires a parenthesised expression in a column DEFAULT — bare
@@ -314,7 +332,7 @@ async function migrate() {
     // Partial index: only dirty rows are ever scanned, so this stays tiny (it is the work
     // queue, not a copy of the table).
     await exec('CREATE INDEX IF NOT EXISTS idx_jobs_index_dirty ON jobs (index_dirty_at) WHERE index_dirty_at IS NOT NULL');
-    await exec(`
+    await ensureFunction('jobs_mark_index_dirty', `
       CREATE OR REPLACE FUNCTION jobs_mark_index_dirty() RETURNS trigger AS $$
       BEGIN
         IF TG_OP = 'INSERT' THEN
@@ -345,8 +363,7 @@ async function migrate() {
         RETURN NEW;
       END $$ LANGUAGE plpgsql
     `);
-    await exec('DROP TRIGGER IF EXISTS trig_jobs_index_dirty ON jobs');
-    await exec('CREATE TRIGGER trig_jobs_index_dirty BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_mark_index_dirty()');
+    await ensureTrigger('trig_jobs_index_dirty', 'jobs', 'CREATE TRIGGER trig_jobs_index_dirty BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_mark_index_dirty()');
   }
 
   // Company changes also invalidate index documents.
@@ -363,7 +380,7 @@ async function migrate() {
   if (isPostgres) {
     await exec('ALTER TABLE companies ADD COLUMN IF NOT EXISTS index_dirty_at TIMESTAMP');
     await exec('CREATE INDEX IF NOT EXISTS idx_companies_index_dirty ON companies (index_dirty_at) WHERE index_dirty_at IS NOT NULL');
-    await exec(`
+    await ensureFunction('companies_mark_index_dirty', `
       CREATE OR REPLACE FUNCTION companies_mark_index_dirty() RETURNS trigger AS $$
       BEGIN
         -- Only the fields the index actually stores. Without this guard every last_synced_at
@@ -377,33 +394,36 @@ async function migrate() {
         RETURN NEW;
       END $$ LANGUAGE plpgsql
     `);
-    await exec('DROP TRIGGER IF EXISTS trig_companies_index_dirty ON companies');
-    await exec('CREATE TRIGGER trig_companies_index_dirty BEFORE UPDATE ON companies FOR EACH ROW EXECUTE FUNCTION companies_mark_index_dirty()');
+    await ensureTrigger('trig_companies_index_dirty', 'companies', 'CREATE TRIGGER trig_companies_index_dirty BEFORE UPDATE ON companies FOR EACH ROW EXECUTE FUNCTION companies_mark_index_dirty()');
   }
 
   // Full-text search (PostgreSQL only)
   if (isPostgres) {
     await exec(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS search_vector tsvector`);
     await exec(`CREATE INDEX IF NOT EXISTS idx_jobs_search ON jobs USING GIN(search_vector)`);
-    await exec(`
+    await ensureFunction('jobs_search_update', `
       CREATE OR REPLACE FUNCTION jobs_search_update() RETURNS trigger AS $$
       BEGIN
         NEW.search_vector := to_tsvector('english', coalesce(NEW.title, '') || ' ' || coalesce(NEW.department, '') || ' ' || coalesce(NEW.location, ''));
         RETURN NEW;
       END $$ LANGUAGE plpgsql
     `);
-    await exec(`DROP TRIGGER IF EXISTS trig_jobs_search ON jobs`);
-    await exec(`CREATE TRIGGER trig_jobs_search BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_search_update()`);
-    // Backfill existing rows (run in background, don't block startup)
+    await ensureTrigger('trig_jobs_search', 'jobs', `CREATE TRIGGER trig_jobs_search BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_search_update()`);
+  }
+
+  // One-off backfills that used to run on EVERY boot: each is a full scan of the 22M-row jobs
+  // table (neither predicate is indexed), cancelled by the API pool's statement timeout anyway.
+  // Opt-in for a fresh or local database only.
+  if (isPostgres && process.env.SCHEMA_BOOT_BACKFILLS === '1') {
     exec(`UPDATE jobs SET search_vector = to_tsvector('english', coalesce(title, '') || ' ' || coalesce(department, '') || ' ' || coalesce(location, '')) WHERE search_vector IS NULL`)
       .then(r => { if (r?.rowCount) logger.info({ rows: r.rowCount }, 'Backfilled search_vector'); })
       .catch(() => {});
-  }
 
-  // Reset empty-string descriptions back to NULL so backfill retries them
-  exec(`UPDATE jobs SET description = NULL WHERE description = '' AND removed_at IS NULL`)
-    .then(r => { if (r?.rowCount) logger.info({ rows: r.rowCount }, 'Reset empty descriptions to NULL for backfill retry'); })
-    .catch(() => {});
+    // Reset empty-string descriptions back to NULL so backfill retries them
+    exec(`UPDATE jobs SET description = NULL WHERE description = '' AND removed_at IS NULL`)
+      .then(r => { if (r?.rowCount) logger.info({ rows: r.rowCount }, 'Reset empty descriptions to NULL for backfill retry'); })
+      .catch(() => {});
+  }
 
   logger.info({ engine: isPostgres ? 'postgresql' : 'sqlite' }, 'Database schema migrated');
 }
