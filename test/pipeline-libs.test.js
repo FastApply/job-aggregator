@@ -11,7 +11,7 @@ const { boardFromUrl, nordicBoard, enterpriseBoard, newAtsBoard } = require('../
 const { recmanBoard, recmanAdId, resolveRecmanBoard } = require('../scripts/lib/recman-board');
 const { hrmanagerBoard, resolveHrmanagerBoard } = require('../scripts/lib/hrmanager-board');
 const { talentadoreBoard, talentadoreJobToken, resolveTalentadoreBoard } = require('../scripts/lib/talentadore-board');
-const { resolveNordicBoards, platformOf, cacheKey } = require('../scripts/lib/nordic-resolve');
+const { resolveNordicBoards, resolveJobylonBoard, platformOf, cacheKey } = require('../scripts/lib/nordic-resolve');
 
 test('boardFromUrl: common ATS links name their board', () => {
   const gh = boardFromUrl('https://boards.greenhouse.io/acme/jobs/1');
@@ -89,4 +89,41 @@ test('nordic-resolve: Visma boards come from the org number, without a fetch', a
   assert.equal(out.get(bad), null, 'not a 10-digit org number');
   assert.ok(!out.has('https://example.com/'), 'links on no Nordic platform are left out');
   assert.ok(calls.every((s) => /board_link_cache/.test(s)));
+});
+
+test('nordic-resolve: Jobylon job links resolve to the employer board only when asked', async () => {
+  const jy = 'https://emp.jobylon.com/jobs/12345-backend-dev/?utm_source=platsbanken';
+  assert.equal(platformOf(jy), null, 'off by default: discover-boards-from-urls.js resolves Jobylon itself');
+  assert.equal(platformOf(jy, { jobylon: true }), 'jobylon');
+  assert.equal(cacheKey(jy), 'https://emp.jobylon.com/jobs/12345/');
+  assert.equal(cacheKey('https://emp.jobylon.com/applications/jobs/12345/'), 'https://emp.jobylon.com/jobs/12345/');
+
+  const page = { ok: true, status: 200, text: async () => '<a href="/en/companies/678/">Acme</a>' };
+  const b = await resolveJobylonBoard(jy, async (url) => { assert.equal(url, 'https://emp.jobylon.com/jobs/12345/'); return page; });
+  assert.deepEqual(b, { ats: 'jobylon', slug: '678', careerUrl: 'https://emp.jobylon.com/companies/678/', domain: 'emp.jobylon.com' });
+  assert.equal(await resolveJobylonBoard(jy, async () => ({ ok: false, status: 404, text: async () => '' })), null, 'a deleted ad');
+  await assert.rejects(resolveJobylonBoard(jy, async () => ({ ok: false, status: 503, text: async () => '' })), /retry/, 'not cached as "no board"');
+});
+
+test('nordic-resolve: answers are cached, and readOnly writes nothing', async () => {
+  const realFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = async () => { fetches++; return { ok: true, status: 200, text: async () => 'companies/42/' }; };
+  try {
+    for (const readOnly of [false, true]) {
+      const writes = [];
+      const q = async (sql, params) => {
+        if (/^SELECT/.test(sql.trim())) return { rows: [{ url_key: 'https://emp.jobylon.com/jobs/1/', ats: 'jobylon', slug: '7', career_url: 'https://emp.jobylon.com/companies/7/', domain: 'emp.jobylon.com' }] };
+        writes.push(params);
+        return { rows: [] };
+      };
+      fetches = 0;
+      const out = await resolveNordicBoards([{ url: 'https://emp.jobylon.com/jobs/1-a/' }, { url: 'https://emp.jobylon.com/jobs/2-b/' }], q,
+        { log: () => {}, delayMs: 0, jobylon: true, readOnly });
+      assert.equal(out.get('https://emp.jobylon.com/jobs/1-a/').slug, '7', 'from the cache');
+      assert.equal(out.get('https://emp.jobylon.com/jobs/2-b/').slug, '42', 'fetched');
+      assert.equal(fetches, 1);
+      assert.equal(writes.length, readOnly ? 0 : 1);
+    }
+  } finally { globalThis.fetch = realFetch; }
 });

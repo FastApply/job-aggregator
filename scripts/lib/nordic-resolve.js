@@ -4,6 +4,13 @@
 // Visma has no public per-employer list (see src/adapters/visma.js). The other three links carry a
 // JOB id, so each is fetched once to find its employer; answers are cached in board_link_cache so
 // a rerun over the same ads only resolves the new ones.
+//
+// board_link_cache is created by migrations/0006_board_link_cache.sql (production) and must exist
+// before this runs; on a local staging database apply that file once with psql.
+//
+// Jobylon (opt-in, { jobylon: true }): emp.jobylon.com/jobs/{id} links carry a JOB id; the job page
+// names the employer's numeric company id, which is the adapter's slug. The server-side ingest
+// runner uses this; discover-boards-from-urls.js resolves Jobylon itself and leaves it off.
 const { resolveRecmanBoard } = require('./recman-board');
 const { resolveHrmanagerBoard } = require('./hrmanager-board');
 const { resolveTalentadoreBoard } = require('./talentadore-board');
@@ -12,19 +19,34 @@ const VISMA = /^https?:\/\/(recruit\.visma\.com|hire\.vismatalent\.com)\/.*[?&]g
 const RECMAN = /^https?:\/\/[^/]*\.recman\.(page|io|no)\//i;
 const HRMANAGER = /^https?:\/\/(candidate|api)\.hr-manager\.net\//i;
 const TALENTADORE = /^https?:\/\/[a-z0-9-]+\.talentadore\.com\/(apply|positions)\//i;
+const JOBYLON = /^https?:\/\/emp\.jobylon\.com\/(?:applications\/)?jobs\/(\d+)/i;
+const UA = 'Mozilla/5.0';
 
-/** Which of the four platforms a link is on, or null. */
-function platformOf(url) {
+/** Which of the platforms a link is on, or null. Jobylon only with { jobylon: true }. */
+function platformOf(url, { jobylon = false } = {}) {
   const u = String(url || '');
   if (VISMA.test(u)) return 'visma';
   if (RECMAN.test(u)) return 'recman';
   if (HRMANAGER.test(u)) return 'hrmanager';
   if (TALENTADORE.test(u)) return 'talentadore';
+  if (jobylon && JOBYLON.test(u)) return 'jobylon';
   return null;
+}
+
+/** The employer board behind a Jobylon job link: one fetch of the job page. */
+async function resolveJobylonBoard(url, fetchImpl = fetch) {
+  const id = (JOBYLON.exec(String(url || '')) || [])[1];
+  if (!id) return null;
+  const r = await fetchImpl(`https://emp.jobylon.com/jobs/${id}/`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(20000) });
+  if (r.status === 429 || r.status >= 500) throw new Error(`Jobylon HTTP ${r.status} (retry)`);
+  const m = r.ok ? /companies\/(\d+)/.exec(await r.text()) : null;
+  return m ? { ats: 'jobylon', slug: m[1], careerUrl: `https://emp.jobylon.com/companies/${m[1]}/`, domain: 'emp.jobylon.com' } : null;
 }
 
 /** The link with tracking parameters dropped, so the same ad from two feeds shares a cache row. */
 function cacheKey(url) {
+  const jy = JOBYLON.exec(String(url || ''));
+  if (jy) return `https://emp.jobylon.com/jobs/${jy[1]}/`; // the title slug and apply path are cosmetic
   try {
     const u = new URL(url);
     for (const k of [...u.searchParams.keys()]) if (/^(utm_|TK$|ref$|path$|apply_only$|sub_id$|SkipAdvertisement$)/i.test(k)) u.searchParams.delete(k);
@@ -52,20 +74,21 @@ async function resolveLive(platform, url) {
   if (platform === 'recman') { const s = await resolveRecmanBoard(url); return s ? recmanBoardOf(s) : null; }
   if (platform === 'hrmanager') { const r = await resolveHrmanagerBoard(url); return r?.slug ? hrmanagerBoardOf(r.slug) : null; }
   if (platform === 'talentadore') { const b = await resolveTalentadoreBoard(url); return b ? { ats: b.ats, slug: b.slug, careerUrl: b.careerUrl, domain: b.domain } : null; }
+  if (platform === 'jobylon') return resolveJobylonBoard(url);
   return null;
 }
 
 /**
- * Resolve every link on the four platforms. ads: [{url, org?}]. Returns Map(url -> board|null).
- * q = (sql, params) => pool.query(...). Network answers (found or not) are cached; errors are not.
+ * Resolve every link on the four platforms (five with { jobylon: true }). ads: [{url, org?}].
+ * Returns Map(url -> board|null). q = (sql, params) => pool.query(...). Network answers (found or
+ * not) are cached in board_link_cache; errors are not. { readOnly: true } reads the cache but
+ * writes nothing to it (a dry run).
  */
-async function resolveNordicBoards(ads, q, { delayMs = 300, concurrency = 4, log = console.log } = {}) {
-  await q(`CREATE TABLE IF NOT EXISTS board_link_cache (url_key text PRIMARY KEY, ats text, slug text,
-             career_url text, domain text, resolved_at timestamptz DEFAULT now())`);
+async function resolveNordicBoards(ads, q, { delayMs = 300, concurrency = 4, log = console.log, jobylon = false, readOnly = false } = {}) {
   const out = new Map();
   const pending = new Map(); // cacheKey -> {platform, url}
   for (const a of ads) {
-    const platform = platformOf(a.url);
+    const platform = platformOf(a.url, { jobylon });
     if (!platform) continue;
     if (platform === 'visma') {
       const org = String(a.org || '').replace(/\D/g, '');
@@ -91,7 +114,7 @@ async function resolveNordicBoards(ads, q, { delayMs = 300, concurrency = 4, log
       try {
         const b = await resolveLive(platform, url);
         cached.set(k, b);
-        await q(`INSERT INTO board_link_cache (url_key, ats, slug, career_url, domain) VALUES ($1,$2,$3,$4,$5)
+        if (!readOnly) await q(`INSERT INTO board_link_cache (url_key, ats, slug, career_url, domain) VALUES ($1,$2,$3,$4,$5)
                  ON CONFLICT (url_key) DO UPDATE SET ats=EXCLUDED.ats, slug=EXCLUDED.slug, career_url=EXCLUDED.career_url,
                  domain=EXCLUDED.domain, resolved_at=now()`, [k, b?.ats || null, b?.slug || null, b?.careerUrl || null, b?.domain || null]);
       } catch { errors++; }
@@ -105,4 +128,4 @@ async function resolveNordicBoards(ads, q, { delayMs = 300, concurrency = 4, log
   return out;
 }
 
-module.exports = { resolveNordicBoards, platformOf, cacheKey };
+module.exports = { resolveNordicBoards, resolveJobylonBoard, platformOf, cacheKey };

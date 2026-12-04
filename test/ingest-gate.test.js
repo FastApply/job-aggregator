@@ -99,3 +99,98 @@ test('the insert only adds boards production still lacks, and never resurrects a
   assert.match(sql, /WHERE NOT EXISTS \(SELECT 1 FROM companies c WHERE c\.ats = v\.ats AND lower\(c\.ats_slug\) = lower\(v\.slug\)\)/);
   assert.match(sql, /ON CONFLICT \(career_url\) DO NOTHING/);
 });
+
+// ---------------------------------------------------------------- revive
+// A production with statuses, recording the revive UPDATE as well as inserts.
+function fakeProdWithStatus(boards) {
+  const prod = fakeProd(boards);
+  const revived = [];
+  const q = async (sql, params) => {
+    if (/UPDATE companies SET status = 'active'/.test(sql)) {
+      const ids = params[0].filter((id) => boards.find((b) => b.id === id && b.status === 'failed'));
+      for (const id of ids) boards.find((b) => b.id === id).status = 'active';
+      revived.push({ sql, ids: params[0] });
+      return { rows: ids.map((id) => ({ id })) };
+    }
+    return prod.q(sql, params);
+  };
+  return { q, inserted: prod.inserted, revived };
+}
+
+const PROD_STATUS = [
+  { id: 1, ats: 'greenhouse', slug: 'stripe', status: 'active' },
+  { id: 2, ats: 'ashby', slug: 'deadco', status: 'failed' },
+  { id: 3, ats: 'lever', slug: 'dupe', status: 'inactive' },
+  { id: 4, ats: 'lever', slug: 'nocrawl', status: 'unsupported' },
+  { id: 5, ats: 'recruitee', slug: 'twice', status: 'failed' },
+  { id: 6, ats: 'recruitee', slug: 'Twice', status: 'active' }, // same board, one row active
+  { id: 7, ats: 'teamtailor', slug: 'gone', status: 'failed' },
+  { id: 8, ats: 'teamtailor', slug: 'gone', status: 'failed' },
+];
+
+test('revive: a failed board that posts again is set back to active, once, in a batch', async () => {
+  const prod = fakeProdWithStatus(PROD_STATUS.map((b) => ({ ...b })));
+  const g = new Gate(prod.q, { source: 'platsbanken' });
+  const r1 = await g.see({ url: 'https://jobs.ashbyhq.com/deadco/1' });
+  assert.equal(r1.action, 'revive');
+  assert.equal((await g.see({ url: 'https://jobs.ashbyhq.com/deadco/2' })).action, 'skip', 'second ad: already queued');
+  assert.equal((await g.see({ url: 'https://gone.teamtailor.com/jobs/9' })).action, 'revive');
+  assert.equal(g.queued, 2);
+  assert.equal(await g.flush(), 0, 'flush returns boards created; revives are counted apart');
+  assert.equal(prod.revived.length, 1, 'one UPDATE for the batch');
+  assert.deepEqual(prod.revived[0].ids.sort(), [2, 7, 8], 'every failed row of the board');
+  assert.match(prod.revived[0].sql, /SET status = 'active', error_message = NULL, updated_at = now\(\)/);
+  assert.match(prod.revived[0].sql, /WHERE id = ANY\(\$1::bigint\[\]\) AND status = 'failed'/);
+  assert.equal(g.stats.revive, 2);
+  assert.equal(g.stats.revived, 3);
+  assert.equal(prod.inserted.length, 0, 'a revived board is never inserted again');
+  assert.equal((await g.see({ url: 'https://jobs.ashbyhq.com/deadco/3' })).action, 'skip', 'active after the flush');
+  assert.equal(g.queued, 0);
+});
+
+test('revive: inactive, unsupported and boards with an active row are skipped, not revived', async () => {
+  const prod = fakeProdWithStatus(PROD_STATUS.map((b) => ({ ...b })));
+  const g = new Gate(prod.q, { source: 'x' });
+  assert.equal((await g.see({ url: 'https://jobs.lever.co/dupe/1' })).action, 'skip', 'inactive duplicate');
+  assert.equal((await g.see({ url: 'https://jobs.lever.co/nocrawl/1' })).action, 'skip', 'unsupported');
+  assert.equal((await g.see({ url: 'https://jobs.lever.co/stripe-not/1' })).action, 'add');
+  assert.equal((await g.see({ board: { ats: 'recruitee', slug: 'twice', careerUrl: 'https://twice.recruitee.com' } })).action, 'skip',
+    'one of its rows is active: crawled already');
+  await g.flush();
+  assert.equal(prod.revived.length, 0);
+});
+
+test('revive: a dry run counts the revive but writes nothing', async () => {
+  const prod = fakeProdWithStatus(PROD_STATUS.map((b) => ({ ...b })));
+  const g = new Gate(prod.q, { source: 'x' });
+  assert.equal((await g.see({ url: 'https://jobs.ashbyhq.com/deadco/1' })).action, 'revive');
+  assert.equal(await g.flush({ dryRun: true }), 0);
+  assert.equal(prod.revived.length, 0);
+  assert.equal(g.stats.revive, 1);
+  assert.equal(g.stats.revived || 0, 0);
+  assert.equal((await g.see({ url: 'https://jobs.ashbyhq.com/deadco/2' })).action, 'skip', 'each board counted once per run');
+});
+
+test('revive: classify reports revive only when haveBoard says so', () => {
+  const r = classify({ url: 'https://jobs.ashbyhq.com/deadco/1' }, () => 'revive');
+  assert.equal(r.action, 'revive');
+  assert.equal(r.board.slug, 'deadco');
+  assert.equal(classify({ url: 'https://jobs.ashbyhq.com/deadco/1' }, () => true).action, 'skip');
+});
+
+test('revive: a refresh while a revive is queued keeps it queued once', async () => {
+  const prod = fakeProdWithStatus(PROD_STATUS.map((b) => ({ ...b })));
+  const g = new Gate(prod.q, { source: 'x' });
+  await g.see({ url: 'https://jobs.ashbyhq.com/deadco/1' });
+  await g.refresh(true);
+  assert.equal((await g.see({ url: 'https://jobs.ashbyhq.com/deadco/2' })).action, 'skip');
+  await g.flush();
+  assert.deepEqual(prod.revived[0].ids, [2]);
+});
+
+test('a hint reaches boardFromUrl: a Teamtailor custom careers domain is a board', () => {
+  const r = classify({ url: 'https://karriar.acme.se/jobs/123-x', company: 'Acme', hint: { teamtailorHost: 'karriar.acme.se' } }, () => false);
+  assert.equal(r.action, 'add');
+  assert.deepEqual([r.board.ats, r.board.slug], ['teamtailor', 'karriar.acme.se']);
+  assert.equal(classify({ url: 'https://karriar.acme.se/jobs/123-x', company: 'Acme' }, () => false).action, 'leave');
+});
