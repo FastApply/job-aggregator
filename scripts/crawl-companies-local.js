@@ -41,6 +41,7 @@ const FETCH_TIMEOUT = parseInt(process.env.FETCH_TIMEOUT || '60000');
 const DELAY_MS = parseInt(process.env.DELAY_MS || '0'); // per-company delay to stay under ATS rate limits
 const ONCE = process.env.ONCE === '1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { runPool } = require('../src/utils/rolling-pool');
 const { boardMissOutcome, RETRY_MIN: BOARD_MISS_RETRY_MIN } = require('../src/utils/board-miss');
 
 // A dead board / malformed slug (404, 400, gone) will never succeed — mark it
@@ -63,15 +64,18 @@ const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, r) => set
 async function claimBatch() {
   const inList = ATS.map(a => `'${a}'`).join(',');
   // SKIP_SLUG_LIKE excludes slugs that cannot possibly resolve, so a metered transport is
-  // never spent discovering that. workable is the live case: 5,655 of its 12,848 rows carry
-  // `wjb_<uuid>` pseudo-slugs from marketplace keyword discovery, which are not real account
-  // names and return 404 forever. They need slug resolution, not crawling.
+  // never spent discovering that. (The workable `wjb_` marketplace pseudo-slugs are excluded
+  // unconditionally below; this is for any other pattern.)
   const skipClause = SKIP_SLUG_LIKE ? `AND ats_slug NOT LIKE '${SKIP_SLUG_LIKE.replace(/'/g, "''")}'` : '';
   const { rows } = await query(
     `UPDATE companies SET last_synced_at = NOW()
        WHERE id IN (
          SELECT id FROM companies
           WHERE status = 'active' AND ats IS NOT NULL AND ats IN (${inList}) AND ats_slug IS NOT NULL
+            -- Workable marketplace employers ("wjb_<id>") have no apply.workable.com account to
+            -- fetch; the marketplace walk in render-worker keeps them. Claiming them would send
+            -- Workable ~3,000 guaranteed 404s from a fresh IP, which is how the old one got blocked.
+            AND NOT (ats = 'workable' AND ats_slug LIKE 'wjb\_%')
             ${skipClause}
             AND (last_synced_at IS NULL OR last_synced_at < NOW() - INTERVAL '${STALE_MIN} minutes')
           ORDER BY last_synced_at ASC NULLS FIRST
@@ -92,6 +96,8 @@ async function crawlCompany(co) {
   }
   const adapter = getAdapter(co.ats);
   // careerUrl lets the workday adapter use the pod/site already on the row; others ignore it.
+  // An adapter that paces its own requests (workable) can hold a company until a block lifts, and
+  // can need longer than FETCH_TIMEOUT for a big paged board; neither should read as a timeout.
   const opts = { careerUrl: co.career_url };
   if (adapter.wantsStoredState) {
     // UKG: the postings already holding text (so only new ones are read) and the name the row has.
@@ -102,18 +108,20 @@ async function crawlCompany(co) {
     opts.describedIds = new Set(rows.map((r) => r.external_id));
     opts.companyName = co.company_name || null;
   }
-  // An adapter that reads posting pages or pages a big board needs longer than FETCH_TIMEOUT and
-  // says so (fetchTimeoutMs), as render-deploy's copy of this crawler already honours.
+  if (adapter.waitUntilReady) await adapter.waitUntilReady();
   const result = await withTimeout(adapter.fetchJobs(co.ats_slug, opts), adapter.fetchTimeoutMs || FETCH_TIMEOUT, co.ats);
-  // A tenant that answers again has its discovery-miss count cleared.
-  if (co.error_message && isDiscoveryMiss(co.error_message)) {
+  // A company that answers again has its error cleared — any error, not only a discovery miss (whose
+  // count this also resets). Old transient errors ("Workable HTTP 403" from May, "Breezy HTTP 403")
+  // otherwise stayed on rows that had crawled fine for months: on 2026-10-17, 59 of 67 Breezy rows
+  // flagged 403 had been refreshed in the past day.
+  if (co.error_message) {
     await query('UPDATE companies SET error_message = NULL WHERE id = ?', [co.id]).catch(() => {});
   }
   // The employer, when the adapter read one and the row has none. Only ever fills a blank (or slug) name: the
   // BullMQ sync (src/queues/sync.queue.js) writes the adapter's name unconditionally, but this
-  // crawler wrote none at all, so UKG companies stayed nameless and every posting read "Unknown
-  // Company" to FastApply. The companies trigger re-indexes the company's jobs when the name
-  // changes; index_dirty_at is set here too for clarity.
+  // crawler wrote none at all, so UKG companies (whose crawl starts here) stayed nameless and every
+  // posting read "Unknown Company" to FastApply. The companies trigger re-indexes the company's
+  // jobs when the name changes; index_dirty_at is set here too for clarity.
   const metaName = result && result.meta && typeof result.meta.companyName === 'string' ? result.meta.companyName.trim() : '';
   // A name that is only the ATS slug is a placeholder too: BrassRing companies seeded by slug read
   // "25633/5439" (Infosys) to FastApply, which could not see two postings there as one employer.
@@ -139,9 +147,7 @@ async function crawlCompany(co) {
   }
   // meta.capped means the adapter knows this set is short of the employer's real board (a paging
   // ceiling, a bounded sweep, a shard that errored). The absence counter must not read a
-  // knowingly-truncated response as "these jobs are gone". This is the path the eleven-crawler
-  // fleet actually runs — sync.queue.js is the BullMQ path and is no longer driving production —
-  // so wiring it only there would have left the guard inert where it matters most.
+  // knowingly-truncated response as "these jobs are gone".
   const diff = await jobsRepo.syncForCompany(co.id, co.ats, incoming, {
     partial: result && result.meta ? result.meta.capped === true : false,
     // Already in hand from the claim: lets the sandbox guard skip its own lookup of the company.
@@ -163,70 +169,71 @@ async function crawlCompany(co) {
   let totalCo = 0, totalAdded = 0, totalRemoved = 0, errors = 0, retired = 0, emptyRounds = 0;
   const t0 = Date.now();
 
-  while (true) {
-    let batch;
-    try { batch = await claimBatch(); }
-    catch (e) { console.error('claim failed:', e.message); await new Promise(r => setTimeout(r, 10000)); continue; }
-
-    if (!batch.length) {
-      if (ONCE) break;
+  // A rolling pool (src/utils/rolling-pool.js): a slot that finishes takes the next company at
+  // once, instead of the whole batch waiting for its slowest tenant.
+  let lastReport = Date.now();
+  await runPool({
+    concurrency: CONCURRENCY,
+    once: ONCE,
+    claim: async () => {
+      const rows = await claimBatch();
+      if (rows.length) emptyRounds = 0;
+      return rows;
+    },
+    onClaimError: async (e) => { console.error('claim failed:', e.message); await sleep(10000); },
+    idle: async () => {
       emptyRounds++;
-      if (emptyRounds % 5 === 1) console.log(`  queue drained — ${totalCo} companies crawled, +${totalAdded} jobs. idling 60s...`);
-      await new Promise(r => setTimeout(r, 60000));
-      continue;
-    }
-    emptyRounds = 0;
-
-    let i = 0;
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batch.length) }, async () => {
-      while (i < batch.length) {
-        const co = batch[i++];
-        try { const r = await crawlCompany(co); totalCo++; totalAdded += r.added; }
-        catch (e) {
-          errors++; totalCo++;
-          try {
-            // When proxied, a 404/400 is unreliable (IP/geo-dependent), NOT proof the
-            // company is dead — so never retire; just re-due and retry with a new IP.
-            //
-            // This must test EVERY proxy transport, not just IPRoyal. On 2026-08-08 the Bright
-            // Data unlocker was wired in with PROXY_DISABLED=1, which made proxy.enabled false
-            // and silently re-armed retirement behind a transport this guard exists to distrust
-            // — 178 companies were retired in six minutes before it was caught.
-            const direct = !proxy.enabled && !brightdata.enabled;
-            if (isDiscoveryMiss(e.message)) {
-              // Counted, not fatal: retire only after DISCOVERY_MISS_LIMIT misses in a row, and
-              // space the retries so a throttled window cannot burn through them.
-              const { retire, message } = discoveryMissOutcome(co.error_message, e.message);
-              if (retire && direct) {
-                await query("UPDATE companies SET status = 'failed', error_message = ?, updated_at = NOW() WHERE id = ?", [message, co.id]);
-                retired++;
-              } else {
-                await query(`UPDATE companies SET error_message = ?, last_synced_at = NOW() + INTERVAL '${Math.max(0, DISCOVERY_RETRY_MIN - STALE_MIN)} minutes' WHERE id = ?`, [message, co.id]);
-              }
-            } else if (isPermanentError(e.message) && direct) {
-              // Looks like a dead board / bad slug — but a platform outage looks the same for one
-              // sync (BambooHR 2026-10-19..21 failed 18,610 live boards this way). Retire only once
-              // the miss has held for a week; until then hold the board back and try again later.
-              const { retire, message } = boardMissOutcome(co.error_message, e.message);
-              if (retire) {
-                await query("UPDATE companies SET status = 'failed', error_message = ?, updated_at = NOW() WHERE id = ?", [message, co.id]);
-                retired++;
-              } else {
-                await query(`UPDATE companies SET error_message = ?, last_synced_at = NOW() + INTERVAL '${Math.max(0, BOARD_MISS_RETRY_MIN - STALE_MIN)} minutes' WHERE id = ?`, [message, co.id]);
-              }
+      if (emptyRounds % (5 * CONCURRENCY) === 1) console.log(`  queue drained — ${totalCo} companies crawled, +${totalAdded} jobs. idling 60s...`);
+      await sleep(60000);
+    },
+    work: async (co) => {
+      try { const r = await crawlCompany(co); totalCo++; totalAdded += r.added; }
+      catch (e) {
+        errors++; totalCo++;
+        try {
+          // When proxied, a 404/400 is unreliable (IP/geo-dependent), NOT proof the
+          // company is dead — so never retire; just re-due and retry with a new IP.
+          //
+          // This must test EVERY proxy transport, not just IPRoyal. On 2026-08-08 the Bright
+          // Data unlocker was wired in with PROXY_DISABLED=1, which made proxy.enabled false
+          // and silently re-armed retirement behind a transport this guard exists to distrust
+          // — 178 companies were retired in six minutes before it was caught.
+          const direct = !proxy.enabled && !brightdata.enabled;
+          if (isDiscoveryMiss(e.message)) {
+            // Counted, not fatal: retire only after DISCOVERY_MISS_LIMIT misses in a row, and
+            // space the retries so a throttled window cannot burn through them.
+            const { retire, message } = discoveryMissOutcome(co.error_message, e.message);
+            if (retire && direct) {
+              await query("UPDATE companies SET status = 'failed', error_message = ?, updated_at = NOW() WHERE id = ?", [message, co.id]);
+              retired++;
             } else {
-              // transient (rate limit / timeout / drop) — re-due in ~10 min
-              await query(`UPDATE companies SET last_synced_at = NOW() - INTERVAL '${Math.max(0, STALE_MIN - 10)} minutes' WHERE id = ?`, [co.id]);
+              await query(`UPDATE companies SET error_message = ?, last_synced_at = NOW() + INTERVAL '${Math.max(0, DISCOVERY_RETRY_MIN - STALE_MIN)} minutes' WHERE id = ?`, [message, co.id]);
             }
-          } catch { /* ignore */ }
-        }
-        if (DELAY_MS) await sleep(DELAY_MS);
+          } else if (isPermanentError(e.message) && direct) {
+            // Looks like a dead board / bad slug — but a platform outage looks the same for one
+            // sync (BambooHR 2026-10-19..21 failed 18,610 live boards this way). Retire only once
+            // the miss has held for a week; until then hold the board back and try again later.
+            const { retire, message } = boardMissOutcome(co.error_message, e.message);
+            if (retire) {
+              await query("UPDATE companies SET status = 'failed', error_message = ?, updated_at = NOW() WHERE id = ?", [message, co.id]);
+              retired++;
+            } else {
+              await query(`UPDATE companies SET error_message = ?, last_synced_at = NOW() + INTERVAL '${Math.max(0, BOARD_MISS_RETRY_MIN - STALE_MIN)} minutes' WHERE id = ?`, [message, co.id]);
+            }
+          } else {
+            // transient (rate limit / timeout / drop) — re-due in ~10 min
+            await query(`UPDATE companies SET last_synced_at = NOW() - INTERVAL '${Math.max(0, STALE_MIN - 10)} minutes' WHERE id = ?`, [co.id]);
+          }
+        } catch { /* ignore */ }
       }
-    }));
-
-    const mins = ((Date.now() - t0) / 60000).toFixed(1);
-    console.log(`  +batch ${batch.length} | total companies ${totalCo} | jobs added ${totalAdded} | errors ${errors} | retired ${retired} | ${mins}m | ${(totalCo / Math.max(1, (Date.now() - t0) / 60000)).toFixed(0)}/min`);
-  }
+      if (DELAY_MS) await sleep(DELAY_MS);
+      if (Date.now() - lastReport > 5 * 60000) {
+        lastReport = Date.now();
+        const mins = ((Date.now() - t0) / 60000).toFixed(1);
+        console.log(`  total companies ${totalCo} | jobs added ${totalAdded} | errors ${errors} | retired ${retired} | ${mins}m | ${(totalCo / Math.max(1, (Date.now() - t0) / 60000)).toFixed(0)}/min`);
+      }
+    },
+  });
   console.log(`DONE: ${totalCo} companies | ${totalAdded} jobs added | ${errors} errors`);
   process.exit(0);
 })().catch(e => { console.error('FATAL', e); process.exit(1); });

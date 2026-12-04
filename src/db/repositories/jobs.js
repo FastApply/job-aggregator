@@ -582,9 +582,14 @@ const jobsRepo = {
     // docs/DATA-QUALITY-PLAN.md and the project_greenhouse_external_id_churn memory.
     // A blind list-diff would have deleted hundreds of live jobs.
     //
-    // Removal is now handled entirely by pruneDeadJobs() in
-    // src/tasks/dead-job-check.js, which only marks a job removed on an
-    // HTTP-confirmed 404/410 or an explicit "no longer available" page — never on
+    // UPDATE 2026-09-28: HTTP-verifying every missing job could not keep up. On the VPS, where this
+    // branch runs, 2.6M live jobs on successfully-crawled companies had not been seen for 3+ days.
+    // Removal is back, as main's consecutive-absence counter (end of this function): a job must be
+    // missing from ABSENT_LIMIT successful syncs IN A ROW, so one flaky response retires nothing,
+    // and an id that churned while the posting stayed live leaves only its stale duplicate behind.
+    //
+    // pruneDeadJobs() in src/tasks/dead-job-check.js still runs alongside it: it only marks a job
+    // removed on an HTTP-confirmed 404/410 or an explicit "no longer available" page — never on
     // a diff heuristic. Its eligibility query is extended to prioritize jobs whose
     // company just completed a sync that didn't touch them (see there), so the
     // "missing from latest sync" population gets verified promptly instead of

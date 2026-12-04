@@ -16,8 +16,14 @@ Postgres stays on Heroku (`fastapply-board`, Standard-0, $50/mo). Moved on 2026-
 | Resource | Source | Notes |
 |---|---|---|
 | Meilisearch | `meilisearch.compose.yml` | Internal only, no domain. Apps reach it as `http://meilisearch-<uuid>:7700` |
-| Web | branch `render-web`, `node src/web.js`, port 10000, `/health` | Domain `https://board.fastapply.co`. Auto-deploy **off** |
-| Worker | branch `render-deploy`, `node scripts/render-worker.js` | No domain, no health check. Auto-deploy **on** |
+| Web | branch `main`, `node src/web.js`, port 10000, `/health` | Domain `https://board.fastapply.co`. Auto-deploy **off** |
+| Worker | branch `main`, `node scripts/render-worker.js` | No domain, no health check. Auto-deploy **off**: the old container must stop before the new one starts (one-worker rule below) |
+| Crawler | branch `main`, one process per platform (`CRAWL_LIST`) | No domain. Auto-deploy **off** |
+
+Until December 2026 Web deployed from `render-web` and Worker/Crawler from `render-deploy`. Both
+were merged into `main` (PR "one codebase") and are retired; do not deploy from them. Worker
+behaviour that used to differ by branch is now set by env: in particular set
+`PG_STATEMENT_TIMEOUT=60000` on Worker and Crawler (main's default is 15s, tuned for the API).
 
 Env templates: `web.env.example`, `worker.env.example`. The values live in Coolify only.
 

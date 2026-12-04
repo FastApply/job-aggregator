@@ -111,7 +111,9 @@ async function migrate() {
   }
 
   await exec('CREATE INDEX IF NOT EXISTS idx_jobs_company_id ON jobs(company_id)');
-  await exec('CREATE INDEX IF NOT EXISTS idx_jobs_external_id ON jobs(external_id)');
+  // No separate external_id index: the UNIQUE (external_id, company_id) constraint's index leads
+  // with external_id and serves the same lookups. Production never had one, and declaring it here
+  // made the first boot of this code build it, blocking writes on the 22M-row jobs table.
   await exec('CREATE INDEX IF NOT EXISTS idx_jobs_removed_at ON jobs(removed_at)');
   await exec('CREATE INDEX IF NOT EXISTS idx_companies_status ON companies(status)');
 
@@ -246,7 +248,9 @@ async function migrate() {
     // /api/roles a 40s full scan that Heroku's router killed at 30s — so the endpoint could
     // never populate its own cache. Stored and indexed, that becomes an indexed GROUP BY.
     await exec('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS role_category TEXT');
-    await exec('CREATE INDEX IF NOT EXISTS idx_jobs_role_category_active ON jobs (role_category) WHERE removed_at IS NULL');
+    // No Postgres index on role_category: /api/roles is gone and the facet is served by
+    // Meilisearch. Production never built it; declaring it here would have built it on boot,
+    // blocking writes on the 22M-row jobs table.
 
     await exec('CREATE INDEX IF NOT EXISTS idx_jobs_emptype_active ON jobs (employment_type) WHERE removed_at IS NULL AND employment_type IS NOT NULL');
     await exec('CREATE INDEX IF NOT EXISTS idx_jobs_ats_active ON jobs (ats) WHERE removed_at IS NULL');
@@ -276,7 +280,8 @@ async function migrate() {
     //   count, OR form (unindexable)              60,551ms
     //   count, COALESCE + expression index        17,149ms
     //   count, COALESCE + (expr, ats) composite    1,610ms
-    await exec('CREATE INDEX IF NOT EXISTS idx_jobs_active_posted_eff ON jobs (COALESCE(posted_at, first_seen_at) DESC) WHERE removed_at IS NULL');
+    // idx_jobs_active_posted_ats below leads with the same expression and predicate, so a
+    // separate single-column index only cost writes. Production dropped it; keep it dropped.
     await exec('CREATE INDEX IF NOT EXISTS idx_jobs_active_posted_ats ON jobs (COALESCE(posted_at, first_seen_at) DESC, ats) WHERE removed_at IS NULL');
 
     // jobs churns constantly (every sync touches last_seen_at). At the default scale factor
@@ -303,7 +308,8 @@ async function migrate() {
   // removed, and soft-deletes come through as an ordinary UPDATE of removed_at.
   if (isPostgres) {
     await exec('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS index_dirty_at TIMESTAMP');
-    // Nullable, no default: a catalogue-only change on Postgres, whatever the table's size.
+    // When a FEED row's employment_type and posted_at were read (or tried) from its own ATS
+    // (tasks/feed-ats-facts.js). Nullable, no default: a catalogue-only change on Postgres.
     await exec('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ats_facts_at TIMESTAMP');
     // Partial index: only dirty rows are ever scanned, so this stays tiny (it is the work
     // queue, not a copy of the table).
