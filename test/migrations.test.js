@@ -158,3 +158,17 @@ test('schema.js never drops or replaces a trigger on an existing database', () =
   }
   assert.match(code, /SCHEMA_BOOT_BACKFILLS === '1'/, 'full-table boot backfills are opt-in');
 });
+
+test('migration 0006 owns board_link_cache, with the columns nordic-resolve reads and writes', () => {
+  const m = load(DIR).find((x) => x.version === '0006');
+  assert.equal(m.name, 'board_link_cache');
+  assert.equal(m.statements.length, 1);
+  const s = m.statements[0];
+  assert.match(s, /^CREATE TABLE IF NOT EXISTS board_link_cache \(/, 'idempotent: production may already have it');
+  for (const col of ['url_key\\s+TEXT PRIMARY KEY', 'ats\\s+TEXT', 'slug\\s+TEXT', 'career_url\\s+TEXT', 'domain\\s+TEXT', 'resolved_at\\s+TIMESTAMPTZ DEFAULT now\\(\\)']) {
+    assert.match(s, new RegExp(col));
+  }
+  const code = require('fs').readFileSync(require('path').join(__dirname, '../scripts/lib/nordic-resolve.js'), 'utf8');
+  assert.ok(!/CREATE TABLE/i.test(code.replace(/^\s*\/\/.*$/gm, '')), 'nordic-resolve no longer creates the table at runtime');
+  for (const col of ['url_key', 'ats', 'slug', 'career_url', 'domain']) assert.match(code, new RegExp(`\\b${col}\\b`));
+});

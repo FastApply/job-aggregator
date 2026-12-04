@@ -25,7 +25,40 @@ were merged into `main` (PR "one codebase") and are retired; do not deploy from 
 behaviour that used to differ by branch is now set by env: in particular set
 `PG_STATEMENT_TIMEOUT=60000` on Worker and Crawler (main's default is 15s, tuned for the API).
 
-Env templates: `web.env.example`, `worker.env.example`. The values live in Coolify only.
+Env templates: `web.env.example`, `worker.env.example`, `ingest.env.example`. The values live in Coolify only.
+
+## The ingest app
+
+`ingest` runs the aggregator pulls that need no login through the ingest gate
+(`docs/design/ingest-on-server.md`): each posting's employer board is skipped when production has
+it, added (`origin=ingest:<source>`) when it is new on a platform we crawl, set back to `active`
+when production holds it only as `failed`, and otherwise left alone. No job data is stored; the
+crawler takes the new boards' jobs. Stage 2 runs the Nordic sources: Platsbanken, NAV (Norway) and
+Työmarkkinatori (Finland), once a day.
+
+Create it once:
+
+1. Apply the migrations it needs, from any app's terminal or the laptop:
+   `DATABASE_URL=<prod> node scripts/db-migrate.js up --yes` (`0005_ingest_state`,
+   `0006_board_link_cache`). Check with `status` first.
+2. Coolify, **+ New resource**, this repository, branch **`main`**, build pack Nixpacks (as Worker).
+   Start command `node scripts/ingest-worker.js`. **No domain**, no health check, no port.
+   Auto-deploy **off**.
+3. Env from `ingest.env.example` (`DATABASE_URL`, `NODE_ENV=production`, the Telegram pair).
+4. Before the first scheduled run, try each source by hand from the app's terminal. A dry run
+   classifies and writes nothing:
+   `node scripts/ingest-worker.js --once tyomarkkinatori --dry-run`, then without `--dry-run`.
+
+What to expect: one log line per source per day (`ingest nav: ok | seen … | added … revived …`).
+`ingest_source` holds each source's state and last success, `ingest_cursor` where NAV's change log
+was left. NAV's first run walks its whole log since 2023-06; later runs read only what changed. A
+source in `needs_login` is skipped by the scheduler until a `--once` run of it succeeds.
+
+**Parallel week.** The laptop's `scripts/nordic-cycle.sh` (cron 02:30 local) keeps running
+unchanged for one week alongside the app, so the boards each adds per day can be compared (exit
+check: within ±10%; count by `origin`: `ingest:<source>` here, `local_promote` from the laptop's
+promoter). The overlap is harmless: both sides match boards on `(ats, lower(ats_slug))` before
+inserting, and on `career_url` at insert. Stop the laptop cron only after the week passes the check.
 
 ## The one rule: exactly one worker
 
@@ -80,3 +113,13 @@ Network" on.
 3. Suspend Render web + Meilisearch. After a week, delete them **and the `meili-data` disk**. A
    suspended disk still bills.
 4. Once the VPS crawl is confirmed, stop the Mac crawl fleet (`scripts/launch-local-crawlers.sh`).
+
+**Before the first start, seed NAV's resume point** from the laptop's last walk, so the first run
+reads only what changed instead of the whole log since 2023 (hours). The laptop keeps it in
+`out/norway-nav.jsonl.state.json` (`next`):
+
+```sql
+INSERT INTO ingest_cursor (source, shard, cursor, done)
+VALUES ('nav', 'main', jsonb_build_object('next', '<state.json next>')::text, false)
+ON CONFLICT (source, shard) DO NOTHING;
+```
