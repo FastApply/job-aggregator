@@ -183,6 +183,29 @@ const CAREER_CASE = `
     WHEN 'direct' THEN 'https://' || split_part(slug, '@', 2) || '/#' || split_part(slug, '@', 1)
     ELSE NULL END`;
 
+// SmartRecruiters' posting id leads the last path segment, before the title slug:
+// "jobs.smartrecruiters.com/NielsenIQ/744000154045360-sales-director-uk-government-and-public-sector-remote".
+// The old pattern wanted the id at the END ("-<id>$"), so no SmartRecruiters URL matched and every
+// mapped row took the feed's own id ("smartrecruiters_72126619", "smartrecruiters_<sha>"): a twin
+// beside the crawled row (smartrecruiters_744000154045360), with the feed's work mode. FastApply's
+// pref-match audit (2026-12-04 12h) read Cornerstone's and NielsenIQ's twins as on-site while the
+// crawled rows, and SmartRecruiters itself, say remote.
+const SR_POSTING_ID = '/([0-9]{6,})(?:-[^/]*)?$';
+const SR_POSTING_ID_LEGACY = '-([0-9]{6,})$';
+/** The posting id a SmartRecruiters URL carries, or null: the JS twin of the SQL below. */
+function smartRecruitersPostingId(bare) {
+  const s = String(bare || '');
+  const m = new RegExp(SR_POSTING_ID).exec(s) || new RegExp(SR_POSTING_ID_LEGACY).exec(s);
+  return m ? m[1] : null;
+}
+// The same posting with and without its title slug is one URL: the crawl stores
+// ".../3743990016504586-customer-service-representative" and a feed ".../3743990016504586".
+const SR_SLUG = '(smartrecruiters\\.com/[^/]+/[0-9]{6,})-[^/]*$';
+/** The dedup form of a SmartRecruiters URL (lowercased by URL_KEY): the JS twin of the SQL below. */
+function smartRecruitersUrlKeyForm(url) {
+  return String(url || '').replace(new RegExp(SR_SLUG, 'i'), '$1');
+}
+
 // The ATS's own job id where the URL carries one, so a mapped row and a crawled row of the same
 // posting collide on UNIQUE(external_id, company_id) instead of both existing.
 const EXTERNAL_ID_CASE = `
@@ -192,14 +215,14 @@ const EXTERNAL_ID_CASE = `
     WHEN 'ashby' THEN 'ashby_' || coalesce(substring(bare from '/[^/]+/([0-9a-f-]{16,})'), ext_id)
     WHEN 'workable' THEN 'workable_' || coalesce(substring(bare from '/j/([A-Za-z0-9]+)'), ext_id)
     WHEN 'breezy' THEN 'breezy_' || coalesce(substring(bare from '/p/([0-9a-f]+)'), ext_id)
-    WHEN 'smartrecruiters' THEN 'smartrecruiters_' || coalesce(substring(bare from '-([0-9]{6,})$'), ext_id)
+    WHEN 'smartrecruiters' THEN 'smartrecruiters_' || coalesce(substring(bare from '${SR_POSTING_ID}'), substring(bare from '${SR_POSTING_ID_LEGACY}'), ext_id)
     WHEN 'careerplug' THEN 'careerplug_' || coalesce(substring(bare from '/jobs/([0-9]+)'), ext_id)
     WHEN 'dayforce' THEN 'dayforce_' || coalesce(substring(bare from '/jobs/([0-9]+)'), ext_id)
     ELSE source || '_' || ext_id END`;
 
 // Dedup key for a posting URL: no query, fragment or trailing slash, and on Workday no locale
 // segment, since Sprout links carry /en-US/ where the crawler's do not.
-const URL_KEY = (col) => `substr(md5(lower(regexp_replace(regexp_replace(split_part(split_part(${col},'?',1),'#',1),'/+$',''), '(myworkdayjobs\\.com)/[a-z]{2}-[a-z]{2}/', '\\1/', 'i'))),1,12)`;
+const URL_KEY = (col) => `substr(md5(lower(regexp_replace(regexp_replace(regexp_replace(split_part(split_part(${col},'?',1),'#',1),'/+$',''), '(myworkdayjobs\\.com)/[a-z]{2}-[a-z]{2}/', '\\1/', 'i'), '${SR_SLUG}', '\\1', 'i'))),1,12)`;
 // Sources whose jobs are imported only for boards no adapter covers (ats 'direct'); elsewhere they
 // contribute the company alone. And sources whose description is not the employer's text.
 const EMPLOYER_ONLY = Object.keys(FIELDS).filter((s) => FIELDS[s].employerOnly);
@@ -362,4 +385,4 @@ if (require.main === module) {
   main().then(() => pool.end()).catch(async (e) => { console.error('FATAL', e.message); await pool.end(); process.exit(1); });
 }
 
-module.exports = { FIELDS, checkFeedRemote };
+module.exports = { FIELDS, checkFeedRemote, EXTERNAL_ID_CASE, URL_KEY, smartRecruitersPostingId, smartRecruitersUrlKeyForm };
