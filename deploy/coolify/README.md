@@ -113,3 +113,13 @@ Network" on.
 3. Suspend Render web + Meilisearch. After a week, delete them **and the `meili-data` disk**. A
    suspended disk still bills.
 4. Once the VPS crawl is confirmed, stop the Mac crawl fleet (`scripts/launch-local-crawlers.sh`).
+
+**Before the first start, seed NAV's resume point** from the laptop's last walk, so the first run
+reads only what changed instead of the whole log since 2023 (hours). The laptop keeps it in
+`out/norway-nav.jsonl.state.json` (`next`):
+
+```sql
+INSERT INTO ingest_cursor (source, shard, cursor, done)
+VALUES ('nav', 'main', jsonb_build_object('next', '<state.json next>')::text, false)
+ON CONFLICT (source, shard) DO NOTHING;
+```
