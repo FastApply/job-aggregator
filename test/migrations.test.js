@@ -133,3 +133,28 @@ test('migration 0002 is one function definition that no longer watches role_cate
   const fn = schema.slice(schema.indexOf('FUNCTION jobs_mark_index_dirty'), schema.indexOf('LANGUAGE plpgsql', schema.indexOf('FUNCTION jobs_mark_index_dirty')));
   assert.ok(!/(NEW|OLD)\.role_category/.test(fn), 'schema.js trigger does not watch role_category either');
 });
+
+test('migration 0003 compares workplace and employment type by normalized form', () => {
+  const m = load(DIR).find((x) => x.version === '0003');
+  assert.equal(m.statements.length, 1);
+  const s = m.statements[0];
+  for (const f of ['workplace_type', 'employment_type']) {
+    for (const side of ['NEW', 'OLD']) {
+      assert.match(s, new RegExp(`lower\\(regexp_replace\\(coalesce\\(${side}\\.${f}, ''\\)`), `${side}.${f} normalized`);
+    }
+  }
+  assert.ok(!/(NEW|OLD)\.role_category/.test(s));
+});
+
+test('schema.js never drops or replaces a trigger on an existing database', () => {
+  const schema = require('fs').readFileSync(require('path').join(__dirname, '../src/db/schema.js'), 'utf8');
+  const code = schema.replace(/^\s*\/\/.*$/gm, '');
+  assert.ok(!/DROP TRIGGER/i.test(code), 'no DROP TRIGGER on boot (ACCESS EXCLUSIVE lock on jobs)');
+  for (const fn of ['jobs_mark_index_dirty', 'companies_mark_index_dirty', 'jobs_search_update']) {
+    assert.match(code, new RegExp(`ensureFunction\\('${fn}'`), `${fn} is created only when missing`);
+  }
+  for (const tg of ['trig_jobs_index_dirty', 'trig_companies_index_dirty', 'trig_jobs_search']) {
+    assert.match(code, new RegExp(`ensureTrigger\\('${tg}'`), `${tg} is created only when missing`);
+  }
+  assert.match(code, /SCHEMA_BOOT_BACKFILLS === '1'/, 'full-table boot backfills are opt-in');
+});
