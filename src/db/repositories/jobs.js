@@ -532,6 +532,7 @@ const jobsRepo = {
   async syncForCompany(companyId, ats, incomingJobs, { partial = false, company = null } = {}) {
     let added = 0;
     let updated = 0;
+    let seen = 0;
 
     // ATS demo/sandbox boards are not employers (FA-053): real candidates' applications went into
     // six of them. This is the one function every crawler, feed loader and import funnels through,
@@ -595,6 +596,21 @@ const jobsRepo = {
     // "missing from latest sync" population gets verified promptly instead of
     // waiting out the general 30-day-old rotation.
 
+    // Presence-only records (`{ external_id, seenOnly: true }`): postings the adapter listed but did
+    // not re-read because their text is already stored (the Workday crawl, opts.describedIds).
+    // They must NOT go through the upsert below: with no title, place or description it would
+    // overwrite raw_data and recompute is_remote / remote_worldwide / role_category from nothing.
+    // They are only marked seen (one batched UPDATE in the transaction), and they stay in
+    // incomingJobs, so the absence counter below counts them as present. A full row for the same
+    // id wins over a presence-only one.
+    const fullJobs = [];
+    const seenOnlyIds = new Set();
+    for (const j of incomingJobs) {
+      if (j && j.seenOnly) seenOnlyIds.add(j.external_id);
+      else fullJobs.push(j);
+    }
+    for (const j of fullJobs) seenOnlyIds.delete(j.external_id);
+
     await transaction(async (tx) => {
       const { rows: existingJobs } = await tx.query(
         'SELECT id, external_id FROM jobs WHERE company_id = ? AND removed_at IS NULL',
@@ -607,7 +623,7 @@ const jobsRepo = {
       // errors outright ("cannot affect row a second time") if one statement carries the
       // same conflict key twice, and adapters do occasionally emit a duplicate posting.
       // Last occurrence wins, which is what the old row-at-a-time loop ended up with.
-      const deduped = [...new Map(incomingJobs.map(j => [j.external_id, j])).values()];
+      const deduped = [...new Map(fullJobs.map(j => [j.external_id, j])).values()];
 
       for (const job of deduped) {
         if (existingMap.has(job.external_id)) updated++;
@@ -736,11 +752,41 @@ const jobsRepo = {
           params
         );
       }
+
+      // Mark the presence-only postings seen: the same three columns the upsert's conflict branch
+      // sets, nothing else, so nothing the search index stores changes and the index trigger does
+      // not re-queue them (it ignores last_seen_at and absent_syncs) -- unless removed_at flips
+      // back to NULL, which re-indexes a job that is live again, as the upsert does. An id with no
+      // row (deleted since the crawler read the stored set) updates nothing; the next crawl, not
+      // finding it stored, reads it in full.
+      if (seenOnlyIds.size) {
+        const ids = [...seenOnlyIds];
+        if (isPostgres) {
+          const r = await tx.query(
+            `UPDATE jobs SET last_seen_at = datetime('now'), absent_syncs = 0, removed_at = NULL
+              WHERE company_id = ? AND external_id = ANY(?::text[])`,
+            [companyId, ids]
+          );
+          seen += r.rowCount || 0;
+        } else {
+          // SQLite has no arrays: an IN list, chunked under its bind-parameter limit.
+          for (let i = 0; i < ids.length; i += 500) {
+            const part = ids.slice(i, i + 500);
+            const r = await tx.query(
+              `UPDATE jobs SET last_seen_at = datetime('now'), absent_syncs = 0, removed_at = NULL
+                WHERE company_id = ? AND external_id IN (${part.map(() => '?').join(', ')})`,
+              [companyId, ...part]
+            );
+            seen += r.rowCount || 0;
+          }
+        }
+      }
     });
 
     // ---- Absence counting. The replacement for the list-diff removal that was ripped out.
     //
-    // Everything the adapter returned has just had absent_syncs reset to 0 by the upsert above.
+    // Everything the adapter returned has just had absent_syncs reset to 0 by the upsert above
+    // (or, for a presence-only record, by the seen UPDATE).
     // So anything still live for this company with an external_id OUTSIDE the incoming set was
     // missing from this sync — increment it. When a job has been missing from ABSENT_LIMIT
     // consecutive successful syncs, retire it.
@@ -762,6 +808,7 @@ const jobsRepo = {
     // throw on every sync.
     const countable = isPostgres && !partial && incomingJobs.length > 0;
     if (countable) {
+      // Presence-only records included: a posting listed but not re-read is present.
       const incomingIds = [...new Set(incomingJobs.map((j) => j.external_id))];
       try {
         // `?` throughout — connection.js rewrites them to $1, $2 ... in order. Hand-writing a
@@ -788,8 +835,8 @@ const jobsRepo = {
       }
     }
 
-    logger.info({ companyId, added, updated, removed, rejected, countable }, 'Job sync diff complete');
-    return { added, updated, removed, rejected };
+    logger.info({ companyId, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, countable }, 'Job sync diff complete');
+    return { added, updated, seen, removed, rejected };
   },
 };
 

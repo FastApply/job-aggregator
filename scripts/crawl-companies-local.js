@@ -223,7 +223,9 @@ async function crawlCompany(co, deps = {}) {
   const abort = new AbortController();
   const opts = { careerUrl: co.career_url, signal: abort.signal };
   if (adapter.wantsStoredState) {
-    // UKG: the postings already holding text (so only new ones are read) and the name the row has.
+    // The postings already stored live with text, so only new ones are read in full (UKG, Oracle,
+    // Workday: a Workday posting in this set gets no detail request and comes back seen-only), and
+    // the name the row has (UKG).
     const { rows } = await query(
       'SELECT external_id FROM jobs WHERE company_id = ? AND removed_at IS NULL AND description IS NOT NULL',
       [co.id]
@@ -257,7 +259,11 @@ async function crawlCompany(co, deps = {}) {
     await query(u.sql, u.params).catch((e) => console.error(`outcome write failed for ${co.id}: ${e.message}`));
     return { jobs: 0, added: 0, outcome: 'empty' };
   }
+  // Seen-only records (Workday postings whose text is already stored) carry nothing to enrich:
+  // syncForCompany only marks them seen.
+  const seenOnly = incoming.reduce((n, j) => n + (j && j.seenOnly ? 1 : 0), 0);
   for (const job of incoming) {
+    if (job && job.seenOnly) continue;
     const plainDesc = job.description ? stripHtml(job.description) : null;
     if (!job.salary_min && plainDesc) {
       const s = extractSalary(plainDesc);
@@ -285,7 +291,7 @@ async function crawlCompany(co, deps = {}) {
   const outcome = partial ? 'partial' : 'ok';
   const u = outcomeUpdate(co.id, outcome, incoming.length, co.error_message ? { sql: 'error_message = NULL' } : null);
   await query(u.sql, u.params).catch((e) => console.error(`outcome write failed for ${co.id}: ${e.message}`));
-  return { jobs: incoming.length, added: diff.added, outcome };
+  return { jobs: incoming.length, added: diff.added, outcome, fetched: incoming.length - seenOnly, seenOnly };
 }
 
 async function main() {
@@ -298,6 +304,8 @@ async function main() {
   const unlocked = brightdata.install();
   console.log(`Local companion crawler | ATS: ${ATS.join(',')} | concurrency ${CONCURRENCY} | batch ${BATCH} | ${ONCE ? 'drain-once' : 'continuous'}${proxied ? ' | PROXIED (rotating residential)' : ''}${unlocked ? ` | UNLOCKER (${brightdata.ROUTE_HOSTS.join(',')})` : ''}`);
   let totalCo = 0, totalAdded = 0, totalRemoved = 0, errors = 0, retired = 0, emptyRounds = 0;
+  // Postings returned in full vs only marked seen (text already stored: no detail request).
+  let totalFetched = 0, totalSeenOnly = 0;
   const t0 = Date.now();
 
   // A rolling pool (src/utils/rolling-pool.js): a slot that finishes takes the next company at
@@ -318,7 +326,11 @@ async function main() {
       await sleep(60000);
     },
     work: async (co) => {
-      try { const r = await crawlCompany(co); totalCo++; totalAdded += r.added; }
+      try {
+        const r = await crawlCompany(co);
+        totalCo++; totalAdded += r.added || 0;
+        totalFetched += r.fetched || 0; totalSeenOnly += r.seenOnly || 0;
+      }
       catch (e) {
         errors++; totalCo++;
         try {
@@ -339,11 +351,11 @@ async function main() {
       if (Date.now() - lastReport > 5 * 60000) {
         lastReport = Date.now();
         const mins = ((Date.now() - t0) / 60000).toFixed(1);
-        console.log(`  total companies ${totalCo} | jobs added ${totalAdded} | errors ${errors} | retired ${retired} | ${mins}m | ${(totalCo / Math.max(1, (Date.now() - t0) / 60000)).toFixed(0)}/min`);
+        console.log(`  total companies ${totalCo} | jobs added ${totalAdded} | postings fetched ${totalFetched} | seen-only ${totalSeenOnly} | errors ${errors} | retired ${retired} | ${mins}m | ${(totalCo / Math.max(1, (Date.now() - t0) / 60000)).toFixed(0)}/min`);
       }
     },
   });
-  console.log(`DONE: ${totalCo} companies | ${totalAdded} jobs added | ${errors} errors`);
+  console.log(`DONE: ${totalCo} companies | ${totalAdded} jobs added | ${totalFetched} postings fetched | ${totalSeenOnly} seen-only | ${errors} errors`);
   process.exit(0);
 }
 
