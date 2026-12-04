@@ -42,11 +42,25 @@ function parseDirectives(sql) {
   };
 }
 
-// Statements in a file: semicolons at the end of a line, ignoring comment-only lines. Enough for
-// the plain DDL migrations hold; dollar-quoted function bodies must go in a transactional file.
+// Statements in a file: a semicolon at the end of a line ends one, except inside a $$-quoted
+// body (a plpgsql function's own semicolons). Comment-only lines are dropped.
 function statements(sql) {
-  const body = sql.split('\n').filter((l) => !/^\s*--/.test(l)).join('\n');
-  return body.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  let cur = [];
+  let inDollar = false;
+  for (const line of sql.split('\n')) {
+    if (!inDollar && /^\s*--/.test(line)) continue;
+    cur.push(line);
+    if ((line.match(/\$\$/g) || []).length % 2 === 1) inDollar = !inDollar;
+    if (!inDollar && /;\s*$/.test(line)) {
+      const s = cur.join('\n').trim().replace(/;\s*$/, '').trim();
+      if (s) out.push(s);
+      cur = [];
+    }
+  }
+  const rest = cur.join('\n').trim();
+  if (rest) out.push(rest);
+  return out;
 }
 
 function load(dir = DIR) {

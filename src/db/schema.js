@@ -324,16 +324,20 @@ async function migrate() {
         -- Only re-index when something the index actually stores changed. Without this guard
         -- every sync would dirty every row it touches (syncForCompany bumps last_seen_at on
         -- ~every job, every cycle) and the queue would never drain.
+        -- role_category is deliberately NOT watched (migrations/0002): nothing reads it from the
+        -- index, and when the crawler began filling it (2026-12-04) every crawled job re-queued,
+        -- pushing search lag past 13 minutes. Enrichment fields reach the index through a paced
+        -- backfill, not as a side effect of a crawl.
         IF (NEW.title, NEW.location, NEW.company_id, NEW.ats, NEW.department,
             NEW.workplace_type, NEW.employment_type, NEW.experience_level,
             NEW.visa_sponsorship, NEW.is_remote, NEW.remote_worldwide,
-            NEW.role_category, NEW.salary_min, NEW.salary_max, NEW.url,
+            NEW.salary_min, NEW.salary_max, NEW.url,
             NEW.posted_at, NEW.removed_at)
            IS DISTINCT FROM
            (OLD.title, OLD.location, OLD.company_id, OLD.ats, OLD.department,
             OLD.workplace_type, OLD.employment_type, OLD.experience_level,
             OLD.visa_sponsorship, OLD.is_remote, OLD.remote_worldwide,
-            OLD.role_category, OLD.salary_min, OLD.salary_max, OLD.url,
+            OLD.salary_min, OLD.salary_max, OLD.url,
             OLD.posted_at, OLD.removed_at)
         THEN
           NEW.index_dirty_at := NOW();

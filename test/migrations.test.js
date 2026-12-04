@@ -115,3 +115,21 @@ test('directive and statement parsing', () => {
   assert.deepEqual(parseDirectives('-- migrate:no-transaction\n-- migrate:lock-timeout 500ms\nSELECT 1;'), { noTransaction: true, lockTimeout: '500ms' });
   assert.deepEqual(statements('-- c\nSELECT 1;\nSELECT 2;\n'), ['SELECT 1', 'SELECT 2']);
 });
+
+test('a plpgsql function body stays one statement', () => {
+  const sql = 'CREATE OR REPLACE FUNCTION f() RETURNS trigger AS $$\nBEGIN\n  NEW.x := 1;\n  RETURN NEW;\nEND $$ LANGUAGE plpgsql;\nSELECT 1;\n';
+  const s = statements(sql);
+  assert.equal(s.length, 2);
+  assert.match(s[0], /^CREATE OR REPLACE FUNCTION[\s\S]*RETURN NEW;\nEND \$\$ LANGUAGE plpgsql$/);
+  assert.equal(s[1], 'SELECT 1');
+});
+
+test('migration 0002 is one function definition that no longer watches role_category', () => {
+  const m = load(DIR).find((x) => x.version === '0002');
+  assert.equal(m.statements.length, 1);
+  assert.ok(!/role_category/.test(m.statements[0].replace(/--.*$/gm, '')), 'role_category not in the watched columns');
+  // and schema.js, which the API re-runs on boot, carries the same column list
+  const schema = require('fs').readFileSync(require('path').join(__dirname, '../src/db/schema.js'), 'utf8');
+  const fn = schema.slice(schema.indexOf('FUNCTION jobs_mark_index_dirty'), schema.indexOf('LANGUAGE plpgsql', schema.indexOf('FUNCTION jobs_mark_index_dirty')));
+  assert.ok(!/(NEW|OLD)\.role_category/.test(fn), 'schema.js trigger does not watch role_category either');
+});
