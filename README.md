@@ -34,52 +34,11 @@ operational rules that are not obvious from the code.
 
 ## Where it runs
 
+Production is a netcup VPS managed by Coolify (`https://coolify.fastapply.co`). Heroku and Render
+are no longer used. The runbook is `deploy/coolify/README.md`.
+
 | piece | where | branch |
-|---|---|---|
-| API (`src/web.js`) | Render web service | `render-web` |
-| Background worker (`scripts/render-worker.js`) | Render worker | `render-deploy` |
-| Crawler fleet, dead-job pruners, backfills | **a laptop**, started by `scripts/launch-local-crawlers.sh` | `main` |
-| Postgres | Heroku (`fastapply-board`), 40-connection cap | — |
-| Meilisearch | Render private service | — |
-
-### Branches — read this before deploying
-
-| branch | role |
-|---|---|
-| `main` | **canonical.** Everything lives here. Clone this. |
-| `render-web` | deploys the API. Autodeploy **off** — trigger manually. |
-| `render-deploy` | deploys the worker. Autodeploy **on** — a push ships it. |
-
-The deploy branches are **deliberately trimmed, service-specific trees**, not copies of `main`.
-`render-web` carries the API and search code; `render-deploy` carries the worker and its tasks.
-Neither carries the crawler-fleet tooling, and they have diverged from `main` by 100+ files.
-
-> **Do not merge `main` into a deploy branch.** It would drag the whole local fleet, unrelated
-> adapters and dev tooling into a 512MB service. The established pattern is to **port the
-> individual hunk** into a worktree and commit it there:
->
-> ```bash
-> git worktree add /tmp/wt render-deploy
-> git diff <sha>~1 <sha> -- src/tasks/thing.js > /tmp/wt/fix.patch
-> git -C /tmp/wt apply --check fix.patch && git -C /tmp/wt apply fix.patch
-> node --check /tmp/wt/src/tasks/thing.js      # verify before committing
-> git -C /tmp/wt commit -am "..." && git -C /tmp/wt push origin render-deploy
-> ```
->
-> Always `--check` first, and re-verify syntax in the worktree — the deploy branch may not have
-> the file's dependencies.
-
-Deploys are triggered with `render deploys create <service-id>`. Service IDs are in
-`scripts/README.md`.
-
-Two consequences worth knowing before you touch anything:
-
-- **Ingestion runs on a laptop.** When it sleeps, crawling and pruning stop — measured, job
-  retirement drops from ~9,000/hour to ~200/hour.
-- **Meilisearch is a private service**, reachable only from inside Render. Search index syncing
-  cannot run locally.
-
----
+|---
 
 ## First run after cloning
 
@@ -91,8 +50,7 @@ are not in git** and must be handed over separately.
 | item | why |
 |---|---|
 | `.env` contents | Postgres URL, `API_SECRET`, Meili host/key, proxy keys. Nothing works without `DATABASE_URL`. |
-| Heroku access to `fastapply-board` | the database |
-| Render access | API, worker and Meilisearch services |
+| Coolify access (`https://coolify.fastapply.co`) | API, worker, crawler, Postgres and Meilisearch services |
 | GitHub push access | this repo |
 
 ### 2. Get the API running
@@ -110,7 +68,7 @@ Verify it reads real data:
 curl "http://localhost:3000/health"
 ```
 
-`NODE_ENV=production` is required against hosted Postgres — it enables TLS, which Heroku demands.
+`NODE_ENV=production` is required against hosted Postgres — it enables TLS, which the VPS Postgres requires.
 
 ### 3. Take over ingestion (the part that is easy to miss)
 
@@ -154,7 +112,7 @@ Everything needs `DATABASE_URL`. Most operational scripts take it inline:
 DATABASE_URL="postgres://..." NODE_ENV=production node scripts/<script>.js
 ```
 
-`NODE_ENV=production` matters — it enables TLS on the Postgres connection, which Heroku requires.
+`NODE_ENV=production` matters — it enables TLS on the Postgres connection, which the VPS Postgres requires.
 
 ### Running the board against the local SQLite DB
 
@@ -246,8 +204,6 @@ caused an outage.
 
 ## Known issues
 
-- The Render worker is a 512MB starter instance running six jobs; it OOMs and self-restarts
-  13–18 times a day. Long-standing, not a regression.
 - `BRIGHT_DATA_API_KEY` returns HTTP 407 — `BRIGHT_DATA_API_KEY_STANDBY` works. Anything routed
   through the BrightData Web Unlocker fails silently until they are swapped.
 - Workable descriptions have no working path: it IP-blocks, and the IPRoyal proxy account died

@@ -435,3 +435,6 @@ router.get('/api/jobs/:id', async (req, res) => {
 });
 
 module.exports = router;
+// Exported for the API contract test: the job object is consumed by the web app, scout and the
+// automation backend, so its shape is pinned by test/api-contract.test.js.
+module.exports.formatJob = formatJob;
