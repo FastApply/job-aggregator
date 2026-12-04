@@ -11,7 +11,8 @@
     "migrate": "node src/db/schema.js",
     "check:sandbox": "node scripts/check-sandbox-postings.js",
     "retire:sandbox": "node scripts/retire-sandbox-jobs.js",
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test \"test/**/*.test.js\"",
+    "preflight": "git ls-files \"src/*.js\" \"scripts/*.js\" | xargs -n 50 node --check && node --test \"test/**/*.test.js\""
   },
   "dependencies": {
     "better-sqlite3": "^12.6.2",
