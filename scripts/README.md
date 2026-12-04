@@ -325,8 +325,8 @@ node scripts/test-classify-visa.js
 ## `logo-review/`
 
 A separate multi-step pipeline for sourcing and approving company logos
-(harvest → export → eyeball → approve → save). Not part of job ingestion. Several `sprout-*.js`
-files there are uncommitted work in progress and were left untouched.
+(harvest → export → eyeball → approve → save). Not part of job ingestion. See
+`logo-review/README.md` for setup and the review loop.
 
 ---
 
