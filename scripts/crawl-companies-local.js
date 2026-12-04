@@ -33,6 +33,8 @@ const brightdata = require('../src/utils/brightdata-proxy'); // Web Unlocker (on
 // Mirror the Heroku worker's findDueForSync allowlist (the actively-synced ATS).
 const DEFAULT_ATS = ['greenhouse', 'ashby', 'breezy', 'smartrecruiters', 'bamboohr', 'lever', 'workday', 'icims', 'oracle'];
 const ATS = (process.env.ATS ? process.env.ATS.split(',') : DEFAULT_ATS).map(s => s.trim()).filter(Boolean);
+const ORIGIN = process.env.ORIGIN || '';
+const CLAIM_IDS_FROM = process.env.CLAIM_IDS_FROM || '';
 const CONCURRENCY = parseInt(process.env.CONCURRENCY || '8');
 const BATCH = parseInt(process.env.BATCH || '40');
 const STALE_MIN = parseInt(process.env.STALE_MIN || '60');
@@ -67,6 +69,12 @@ async function claimBatch() {
   // never spent discovering that. (The workable `wjb_` marketplace pseudo-slugs are excluded
   // unconditionally below; this is for any other pattern.)
   const skipClause = SKIP_SLUG_LIKE ? `AND ats_slug NOT LIKE '${SKIP_SLUG_LIKE.replace(/'/g, "''")}'` : '';
+  // ORIGIN restricts the claim to boards one importer added (ORIGIN=jobgether), so a freshly
+  // discovered batch can be crawled on its own without draining every stale board of those ATS.
+  const originClause = (ORIGIN ? `AND origin = '${ORIGIN.replace(/'/g, "''")}'` : '')
+    // CLAIM_IDS_FROM=<table> claims only boards whose id is in <table>.company_id — the boards a
+    // discovery run added or reactivated, whatever their origin (discover-jobgether.js writes one).
+    + (CLAIM_IDS_FROM ? ` AND id IN (SELECT company_id FROM ${CLAIM_IDS_FROM.replace(/[^a-z0-9_]/gi, '')} WHERE company_id IS NOT NULL)` : '');
   const { rows } = await query(
     `UPDATE companies SET last_synced_at = NOW()
        WHERE id IN (
@@ -76,7 +84,7 @@ async function claimBatch() {
             -- fetch; the marketplace walk in render-worker keeps them. Claiming them would send
             -- Workable ~3,000 guaranteed 404s from a fresh IP, which is how the old one got blocked.
             AND NOT (ats = 'workable' AND ats_slug LIKE 'wjb\_%')
-            ${skipClause}
+            ${skipClause} ${originClause}
             AND (last_synced_at IS NULL OR last_synced_at < NOW() - INTERVAL '${STALE_MIN} minutes')
           ORDER BY last_synced_at ASC NULLS FIRST
           LIMIT ${BATCH}

@@ -46,8 +46,18 @@ const LOGO_SOURCES = {
   jobloo:   ["coalesce(payload->>'applyUrl', payload->>'hostedUrl')", "payload->>'companyLogo'", 4],
   jobhose:  ["payload->>'url'", "payload->>'organizationLogo'", 5],
 };
-const SOURCE_LIST = (process.env.SOURCES || [...Object.keys(LOGO_SOURCES), 'simplify'].join(',')).split(',').map((s) => s.trim());
+// Sources whose postings sit on many ATSs the SQL rules below do not know (Dayforce, Paycom, ADP,
+// UKG, Oracle variants, Nordic boards...). Their URLs go through scripts/lib/board-from-url.js
+// instead, the same parser discovery used to create those company rows, so the slugs line up.
+// source -> [posting url, logo url, company name (a hint for the parser), priority]
+const JS_LOGO_SOURCES = {
+  hirelayer:   ["payload->>'url'", "payload->'company'->>'logo_url'", "payload->>'organization_name'", 2],
+  platsbanken: ["payload->'application_details'->>'url'", "payload->>'logo_url'", "payload->'employer'->>'name'", 3],
+  allscm:      ["payload->>'url'", "payload->>'company_logo_url'", "payload->>'company_name'", 4],
+};
+const SOURCE_LIST = (process.env.SOURCES || [...Object.keys(LOGO_SOURCES), ...Object.keys(JS_LOGO_SOURCES), 'simplify'].join(',')).split(',').map((s) => s.trim());
 const SOURCES = SOURCE_LIST.filter((s) => LOGO_SOURCES[s]);
+const JS_SOURCES = SOURCE_LIST.filter((s) => JS_LOGO_SOURCES[s]);
 const USE_SIMPLIFY = SOURCE_LIST.includes('simplify');
 
 // Same board rules as map-aggregators-local.js, restricted to the boards a company row can be
@@ -125,6 +135,26 @@ async function alive(url) {
        GROUP BY 1, 2, 3`);
     cand.push(...simp);
     console.log(`  + ${simp.length.toLocaleString()} from simplify (via simplify_employer_platform)`);
+  }
+  if (JS_SOURCES.length) {
+    const { boardFromUrl } = require('../lib/board-from-url');
+    for (const s of JS_SOURCES) {
+      const [u, l, name, prio] = JS_LOGO_SOURCES[s];
+      const { rows: raw } = await local.query(
+        `SELECT ${u} AS url, ${l} AS logo, ${name} AS name, count(*)::int AS n FROM agg_raw
+          WHERE source = $1 AND ${u} ~ '^https?://' AND ${l} ~ '^https?://' GROUP BY 1, 2, 3`, [s]);
+      const agg = new Map();
+      for (const r of raw) {
+        const b = boardFromUrl(r.url, { company: r.name });
+        if (!b) continue;
+        const k = `${b.ats}|${b.slug.toLowerCase()}|${r.logo}`;
+        const cur = agg.get(k) || { ats: b.ats, slug: b.slug.toLowerCase(), logo: r.logo, source: s, prio, n: 0 };
+        cur.n += r.n;
+        agg.set(k, cur);
+      }
+      cand.push(...agg.values());
+      console.log(`  + ${agg.size.toLocaleString()} from ${s} (board parsed from the posting URL)`);
+    }
   }
   console.log(`  ${cand.length.toLocaleString()} (board, logo) pairs`);
 

@@ -96,6 +96,21 @@ const PREFIX_TO_ATS = {
   pinpointhq: 'pinpoint',
   recruitee: 'recruitee',
   teamtailor: 'teamtailor',
+  // Added 2026-09-24, each verified the way the note above demands — the derived slug was fetched
+  // through our own adapter before being allowed in:
+  //   workable  milend-inc            -> 1 job
+  //   icims     jobs-mutualofenumclaw -> 7 jobs
+  // icims matters most: sampled 200 dump companies, it is 9 of them, and it was excluded all along
+  // on the belief that its slug shape ("careers-tabacalerausa") did not match our rows. It does —
+  // 3,943 of our 4,137 icims companies already use exactly that prefixed form.
+  // Added 2026-09-24, both verified through our own adapters before being allowed in:
+  //   taleo           drhorton -> 576 jobs, tenet -> 100, massanf -> 639   (slug IS the tenant)
+  //   successfactors  jobs.gxo.com -> 276, careers.cintas.com -> 2,000     (slug IS the host, which
+  //                   is exactly what that adapter takes: https://{host}/sitemap.xml)
+  taleo: 'taleo',
+  successfactors: 'successfactors',
+  workable: 'workable',
+  icims: 'icims',
 };
 
 // Canonical board URL per platform. career_url carries a UNIQUE constraint, so building it
@@ -116,6 +131,8 @@ const CAREER_URL = {
   pinpoint: (s) => `https://${s}.pinpointhq.com`,
   recruitee: (s) => `https://${s}.recruitee.com`,
   teamtailor: (s) => `https://${s}.teamtailor.com`,
+  workable: (s) => `https://apply.workable.com/${s}`,
+  icims: (s) => `https://${s}.icims.com`,
 };
 
 const HEADERS = {
@@ -205,7 +222,27 @@ function parseTracked(tracked) {
   try { doneIds = new Set(JSON.parse(fs.readFileSync(CHECKPOINT, 'utf8'))); } catch { /* first run */ }
   if (doneIds.size) console.log(`resuming: ${doneIds.size.toLocaleString()} companies already probed`);
 
-  const { rows: targets } = await db.query(`
+  // Two places a (company, posting_id) pair can come from.
+  //
+  // The jobs table only qualifies rows whose raw_data carries a literal 'posting_id' key — true of
+  // the August import, but NOT of anything scripts/map-aggregators-local.js inserted, which writes
+  // {"source":"aggregator:simplify","ext_id":"<the posting id>"}. Same value, different key, so the
+  // original query silently matched 1,163 companies out of 23,089 and the run looked complete.
+  //
+  // DUMP_TABLE reads a freshly fetched dump instead (payload->>'company_id' / 'posting_id'), which
+  // is every company the export covers and needs no prior load into jobs at all.
+  const DUMP_TABLE = (process.env.DUMP_TABLE || '').replace(/[^a-z0-9_]/gi, '');
+  const { rows: targets } = DUMP_TABLE
+    ? await db.query(`
+        SELECT DISTINCT ON (payload->>'company_id')
+               payload->>'company_id' AS company_id,
+               payload->>'company_name' AS company_name,
+               payload->>'posting_id'  AS pid
+          FROM ${DUMP_TABLE}
+         WHERE payload->>'company_id' IS NOT NULL AND payload->>'posting_id' IS NOT NULL
+         ORDER BY payload->>'company_id'
+         ${LIMIT ? `LIMIT ${LIMIT}` : ''}`)
+    : await db.query(`
     SELECT DISTINCT ON (j.company_id)
            j.company_id, c.company_name, (j.raw_data::jsonb)->>'posting_id' AS pid
       FROM jobs j JOIN companies c ON c.id = j.company_id
