@@ -13,6 +13,130 @@ const PAGE_SIZE = 20;
 const DETAIL_BATCH_SIZE = 3;
 
 /**
+ * The Workday brake: one per process, shared by EVERY Workday request (list pages, details, the
+ * department facets and the discovery probe).
+ *
+ * WHY. Workday throttles by caller, not by tenant. Each request used to ride out its own 429 with
+ * up to 5 retries (~60s), so a throttled window had every crawl slot hammering Workday on its own
+ * schedule, the crawl timed out, and the board was re-due in ten minutes to do it again. On
+ * 2026-12-04 5,373 active Workday boards had been claimed within two days yet returned nothing;
+ * 1.85M of their live jobs had gone unseen for a median 19 days.
+ *
+ * Now a 429/503 pauses every Workday request in the process: for Retry-After when Workday sends
+ * one (at most 15 min), otherwise for an escalating delay (60s, doubling per consecutive throttle,
+ * at most 15 min). A non-throttled answer resets the escalation. Answers to requests fired before
+ * the pause began do not escalate it again. On top of that at most WORKDAY_MAX_INFLIGHT (default 4)
+ * Workday requests are in flight at once.
+ *
+ * Exported as _brake so tests can reset it and drive it with a fake clock.
+ */
+const WORKDAY_MAX_INFLIGHT = Math.max(1, parseInt(process.env.WORKDAY_MAX_INFLIGHT || '4', 10) || 4);
+const BRAKE_BASE_MS = 60000;
+const BRAKE_MAX_MS = 15 * 60000;
+const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Retry-After in ms: delta-seconds or an HTTP date. null when absent or not positive.
+function retryAfterMs(header, now) {
+  if (header == null || header === '') return null;
+  const s = Number(header);
+  if (Number.isFinite(s)) return s > 0 ? s * 1000 : null;
+  const at = Date.parse(header);
+  return Number.isFinite(at) && at > now ? at - now : null;
+}
+
+const _brake = {
+  now: () => Date.now(),
+  sleep: realSleep,
+  maxInflight: WORKDAY_MAX_INFLIGHT,
+  pausedUntil: 0,
+  throttles: 0, // consecutive throttled answers: the escalation step
+  inflight: 0,
+  peakInflight: 0,
+  queue: [],
+
+  reset({ now, sleep, maxInflight } = {}) {
+    this.now = now || (() => Date.now());
+    this.sleep = sleep || realSleep;
+    this.maxInflight = maxInflight || WORKDAY_MAX_INFLIGHT;
+    this.pausedUntil = 0;
+    this.throttles = 0;
+    this.inflight = 0;
+    this.peakInflight = 0;
+    this.queue = [];
+  },
+
+  async acquire() {
+    if (this.inflight < this.maxInflight) {
+      this.inflight++;
+      if (this.inflight > this.peakInflight) this.peakInflight = this.inflight;
+      return;
+    }
+    await new Promise((r) => this.queue.push(r)); // the releasing request hands its slot over
+  },
+
+  release() {
+    const next = this.queue.shift();
+    if (next) next();
+    else this.inflight--;
+  },
+
+  async waitClear() {
+    for (let d = this.pausedUntil - this.now(); d > 0; d = this.pausedUntil - this.now()) {
+      await this.sleep(d);
+    }
+  },
+
+  // A 429/503 came back. Returns how long the brake now holds.
+  onThrottle(res) {
+    const t = this.now();
+    const ra = retryAfterMs(res && res.headers ? res.headers.get('retry-after') : null, t);
+    if (t < this.pausedUntil && ra == null) return this.pausedUntil - t; // already braking
+    const wait = Math.min(ra != null ? ra : BRAKE_BASE_MS * 2 ** this.throttles, BRAKE_MAX_MS);
+    this.throttles++;
+    if (t + wait > this.pausedUntil) {
+      if (t >= this.pausedUntil) logger.warn({ status: res && res.status, waitMs: wait, step: this.throttles }, 'Workday throttled: pausing every Workday request');
+      this.pausedUntil = t + wait;
+    }
+    return this.pausedUntil - t;
+  },
+
+  onAnswer() { this.throttles = 0; },
+};
+
+const isThrottle = (res) => res.status === 429 || res.status === 503;
+
+function requestSignal(timeoutMs, signal) {
+  const t = AbortSignal.timeout(timeoutMs);
+  if (!signal) return t;
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([t, signal]) : t;
+}
+
+function abortedError() {
+  return new Error('Workday crawl aborted (crawler timeout)');
+}
+
+/**
+ * One Workday request through the brake: waits for a slot and for any pause, then fires. The
+ * timeout starts when the request is actually sent, not while it queues. `signal` is the crawl's
+ * own abort (the crawler gave up on it), checked before firing so an abandoned crawl stops
+ * spending Workday's patience.
+ */
+async function wdRequest(url, init = {}, { timeoutMs = 15000, signal } = {}) {
+  if (signal && signal.aborted) throw abortedError();
+  await _brake.acquire();
+  try {
+    await _brake.waitClear();
+    if (signal && signal.aborted) throw abortedError();
+    const res = await fetch(url, { ...init, signal: requestSignal(timeoutMs, signal) });
+    if (isThrottle(res)) _brake.onThrottle(res);
+    else _brake.onAnswer();
+    return res;
+  } finally {
+    _brake.release();
+  }
+}
+
+/**
  * fetch() that rides out Workday's rate limiting instead of failing the tenant on it.
  *
  * A large tenant costs thousands of requests -- ~250 list pages plus one detail fetch per
@@ -23,21 +147,21 @@ const DETAIL_BATCH_SIZE = 3;
  * 19,402 jobs, ccf 2,087, jll 2,000, ...) held ZERO rows while a plain curl to each returned its
  * full count -- we were being throttled by our own volume, then blaming the tenant.
  *
- * 429 and 503 back off and retry, honouring Retry-After when Workday sends one and otherwise
- * doubling from 2s. Anything else is returned to the caller untouched so a real 404 still
- * retires a dead tenant. Detail fetches pass retries=1: one posting's body is not worth a
- * minute of waiting, and the caller already tolerates a null.
+ * A 429/503 engages the process-wide brake above and the request retries once it lifts, at most
+ * `retries` times (2; the brake does the waiting, so more retries only add load). Still throttled
+ * after that, it throws "Workday throttled ..." so the crawler classes the crawl as throttled and
+ * backs the board off. Anything else is returned to the caller untouched so a real 404 still
+ * counts as a board miss. Detail fetches pass retries=1: one posting's body is not worth a long
+ * wait, and the caller already tolerates a null.
  */
-async function wdFetch(url, init, retries = 5) {
-  let delay = 2000;
+async function wdFetch(url, init, retries = 2, { timeoutMs = 15000, signal } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, init);
-    if ((res.status !== 429 && res.status !== 503) || attempt >= retries) return res;
-    const ra = Number(res.headers.get('retry-after'));
-    const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 60000) : delay;
-    logger.debug({ url: url.slice(0, 80), status: res.status, attempt, wait }, 'Workday backoff');
-    await new Promise((r) => setTimeout(r, wait));
-    delay = Math.min(delay * 2, 32000);
+    const res = await wdRequest(url, init, { timeoutMs, signal });
+    if (!isThrottle(res)) return res;
+    logger.debug({ url: url.slice(0, 80), status: res.status, attempt }, 'Workday backoff');
+    if (attempt >= retries) {
+      throw new Error(`Workday throttled (HTTP ${res.status} after ${attempt + 1} attempts) ${url.slice(0, 80)}`);
+    }
   }
 }
 
@@ -52,7 +176,7 @@ async function wdFetch(url, init, retries = 5) {
  * Returns { wdNum, siteSlug, sites } — siteSlug is kept for callers that only handle one site
  * (backfill-descriptions.js), sites is the full list for fetchJobs to merge across.
  */
-async function discoverConfig(slug, { retryDelays = [2000, 4000] } = {}) {
+async function discoverConfig(slug, { retryDelays = [2000, 4000], signal } = {}) {
   const known = WORKDAY_SITES[String(slug || '').toLowerCase()];
   if (known && known.sites.length) {
     return { wdNum: known.wdNum, siteSlug: known.sites[0], sites: known.sites };
@@ -64,15 +188,19 @@ async function discoverConfig(slug, { retryDelays = [2000, 4000] } = {}) {
   // 2026-09-26/27: 1,516 tenants failed in 24h at worker CONCURRENCY=20; re-crawled by hand, 4 of 5
   // sampled "failed" tenants were live (dssmith 217 jobs, blackberryfarm 54, pax8inc and
   // halifaxhealth 5,000 each).
+  //
+  // Every probe goes through the Workday brake (wdRequest), so a throttled probe pauses the whole
+  // process's Workday traffic rather than only this tenant's next pod.
   let inconclusive = false;
   for (const wd of WD_NUMBERS) {
     const url = `https://${slug}.wd${wd}.myworkdayjobs.com/robots.txt`;
+    if (signal && signal.aborted) throw abortedError();
     try {
       let res;
       for (let attempt = 0; ; attempt++) {
-        res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-        if ((res.status !== 429 && res.status !== 503) || attempt >= retryDelays.length) break;
-        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+        res = await wdRequest(url, {}, { timeoutMs: 5000, signal });
+        if (!isThrottle(res) || attempt >= retryDelays.length) break;
+        if (retryDelays[attempt]) await new Promise((r) => setTimeout(r, retryDelays[attempt]));
       }
       if (res.status === 429 || res.status === 503) { inconclusive = true; continue; }
       if (!res.ok) continue;
@@ -119,11 +247,9 @@ function discoveryMissOutcome(prevErrorMessage, errMessage) {
 /**
  * Fetch job detail for a single posting.
  */
-async function fetchJobDetail(baseUrl, externalPath) {
+async function fetchJobDetail(baseUrl, externalPath, signal) {
   try {
-    const res = await wdFetch(`${baseUrl}${externalPath}`, {
-      signal: AbortSignal.timeout(10000),
-    }, 1);
+    const res = await wdFetch(`${baseUrl}${externalPath}`, {}, 1, { timeoutMs: 10000, signal });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -231,7 +357,7 @@ function extractSalary(description) {
  * Build department map by querying each jobFamilyGroup facet.
  * Returns Map<externalPath, departmentName>.
  */
-async function buildDeptMap(baseUrl, facets) {
+async function buildDeptMap(baseUrl, facets, signal) {
   const deptMap = new Map();
   const catFacet = (facets || []).find(f => f.facetParameter === 'jobFamilyGroup');
   if (!catFacet || !catFacet.values || catFacet.values.length === 0) return deptMap;
@@ -240,15 +366,15 @@ async function buildDeptMap(baseUrl, facets) {
     let catOffset = 0;
     while (catOffset < cat.count + PAGE_SIZE) {
       try {
-        const res = await fetch(`${baseUrl}/jobs`, {
+        // Through the brake, no retries: a throttled facet page only costs a department name.
+        const res = await wdFetch(`${baseUrl}/jobs`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             appliedFacets: { jobFamilyGroup: [cat.id] },
             limit: PAGE_SIZE, offset: catOffset, searchText: '',
           }),
-          signal: AbortSignal.timeout(10000),
-        });
+        }, 0, { timeoutMs: 10000, signal });
         if (!res.ok) break;
         const data = await res.json();
         const jobs = data.jobPostings || [];
@@ -266,22 +392,25 @@ async function buildDeptMap(baseUrl, facets) {
 /**
  * Fetch all jobs from a Workday career site with full details.
  */
-async function fetchJobs(clientname, { careerUrl } = {}) {
+async function fetchJobs(clientname, { careerUrl, signal } = {}) {
   // Coordinates already on the company row beat guessing. If they are stale (site renamed, pod
   // moved) the fetch fails and we fall through to discovery as before.
   if (!WORKDAY_SITES[String(clientname || '').toLowerCase()]) {
     const fromUrl = configFromCareerUrl(clientname, careerUrl);
     if (fromUrl) {
       try {
-        return await fetchSiteJobs(clientname, fromUrl.wdNum, fromUrl.siteSlug);
+        return await fetchSiteJobs(clientname, fromUrl.wdNum, fromUrl.siteSlug, signal);
       } catch (err) {
+        // Throttled or abandoned is not "stale coordinates": probing 16 pods into a throttled
+        // Workday would only deepen the block.
+        if (/^Workday (throttled|crawl aborted)/.test(err.message)) throw err;
         logger.warn({ slug: clientname, wdNum: fromUrl.wdNum, site: fromUrl.siteSlug, err: err.message },
           'Workday: career URL coordinates failed, falling back to discovery');
       }
     }
   }
 
-  const config = await discoverConfig(clientname);
+  const config = await discoverConfig(clientname, { signal });
   if (!config) throw new Error(`Workday: could not discover config for ${clientname}`);
 
   const { wdNum } = config;
@@ -302,7 +431,7 @@ async function fetchJobs(clientname, { careerUrl } = {}) {
 
     for (const site of sites) {
       try {
-        const res = await fetchSiteJobs(clientname, wdNum, site);
+        const res = await fetchSiteJobs(clientname, wdNum, site, signal);
         for (const job of res.jobs) {
           if (!merged.has(job.external_id)) merged.set(job.external_id, job);
         }
@@ -326,11 +455,11 @@ async function fetchJobs(clientname, { careerUrl } = {}) {
     return { jobs: [...merged.values()], meta: { ...(meta || {}), capped: anyCapped || failures.length > 0 } };
   }
 
-  return fetchSiteJobs(clientname, wdNum, sites[0]);
+  return fetchSiteJobs(clientname, wdNum, sites[0], signal);
 }
 
 /** Fetch every job from ONE Workday career site. */
-async function fetchSiteJobs(clientname, wdNum, siteSlug) {
+async function fetchSiteJobs(clientname, wdNum, siteSlug, signal) {
   const baseUrl = `https://${clientname}.wd${wdNum}.myworkdayjobs.com/wday/cxs/${clientname}/${siteSlug}`;
 
   // Step 1: First request — get postings + facets
@@ -338,13 +467,12 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ appliedFacets: {}, limit: PAGE_SIZE, offset: 0, searchText: '' }),
-    signal: AbortSignal.timeout(15000),
-  });
+  }, undefined, { timeoutMs: 15000, signal });
   if (!firstRes.ok) throw new Error(`Workday HTTP ${firstRes.status}`);
   const firstData = await firstRes.json();
 
   // Step 2: Build department map from facets
-  const deptMap = await buildDeptMap(baseUrl, firstData.facets);
+  const deptMap = await buildDeptMap(baseUrl, firstData.facets, signal);
   if (deptMap.size > 0) {
     logger.debug({ slug: clientname, mapped: deptMap.size }, 'Workday dept map built');
   }
@@ -359,8 +487,7 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ appliedFacets: {}, limit: PAGE_SIZE, offset, searchText: '' }),
-        signal: AbortSignal.timeout(15000),
-      });
+      }, undefined, { timeoutMs: 15000, signal });
       if (!res.ok) throw new Error(`Workday HTTP ${res.status}`);
       const data = await res.json();
       const page = data.jobPostings || [];
@@ -376,9 +503,10 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug) {
   let companyName = null;
 
   for (let i = 0; i < postings.length; i += DETAIL_BATCH_SIZE) {
+    if (signal && signal.aborted) throw abortedError();
     const batch = postings.slice(i, i + DETAIL_BATCH_SIZE);
     const details = await Promise.all(
-      batch.map(p => fetchJobDetail(baseUrl, p.externalPath))
+      batch.map(p => fetchJobDetail(baseUrl, p.externalPath, signal))
     );
 
     if (i + DETAIL_BATCH_SIZE < postings.length) {
@@ -430,4 +558,4 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug) {
   return { jobs, meta: { companyName, logoUrl, capped } };
 }
 
-module.exports = { fetchJobs, discoverConfig, configFromCareerUrl, discoveryMissOutcome, DISCOVERY_MISS_LIMIT, placeOf, workModelOf, PLACE_COUNT, jobIdOf, isReqId };
+module.exports = { fetchJobs, discoverConfig, wdFetch, wdRequest, _brake, WORKDAY_MAX_INFLIGHT, configFromCareerUrl, discoveryMissOutcome, DISCOVERY_MISS_LIMIT, placeOf, workModelOf, PLACE_COUNT, jobIdOf, isReqId };
