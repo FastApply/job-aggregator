@@ -13,26 +13,46 @@ const PAGE_SIZE = 20;
 const DETAIL_BATCH_SIZE = 3;
 
 /**
- * The Workday brake: one per process, shared by EVERY Workday request (list pages, details, the
- * department facets and the discovery probe).
+ * The Workday brake: shared by EVERY Workday request in the process (list pages, details, the
+ * department facets and the discovery probes), with its pause kept per Workday host, i.e. per
+ * tenant site (`dexus.wd3.myworkdayjobs.com`).
  *
- * WHY. Workday throttles by caller, not by tenant. Each request used to ride out its own 429 with
- * up to 5 retries (~60s), so a throttled window had every crawl slot hammering Workday on its own
- * schedule, the crawl timed out, and the board was re-due in ten minutes to do it again. On
- * 2026-12-04 5,373 active Workday boards had been claimed within two days yet returned nothing;
- * 1.85M of their live jobs had gone unseen for a median 19 days.
+ * WHY PER HOST. Workday throttles per tenant site, not per caller. Measured 2026-12-04 from one IP:
+ * ten different tenants probed once each gave 6 x 200 and 4 x 429, and the same tenant flips
+ * between 200 and 429 minute to minute (ryder 429 then 200; dexus 200 then 429). The brake used to
+ * be process-wide: the first tenant's 429 paused every Workday request 60s, 120s, 240s, and every
+ * crawl in the process hit the crawler's fetch timeout. One throttled tenant must not freeze the
+ * others.
  *
- * Now a 429/503 pauses every Workday request in the process: for Retry-After when Workday sends
- * one (at most 15 min), otherwise for an escalating delay (60s, doubling per consecutive throttle,
- * at most 15 min). A non-throttled answer resets the escalation. Answers to requests fired before
- * the pause began do not escalate it again. On top of that at most WORKDAY_MAX_INFLIGHT (default 4)
- * Workday requests are in flight at once.
+ * WHY A BRAKE AT ALL. Each request used to ride out its own 429 with up to 5 retries (~60s), so a
+ * throttled window had every crawl slot hammering Workday on its own schedule. On 2026-12-04 5,373
+ * active Workday boards had been claimed within two days yet returned nothing; 1.85M of their live
+ * jobs had gone unseen for a median 19 days.
+ *
+ * WHAT IT DOES.
+ *  - A 429/503 pauses requests to THAT host only: for Retry-After when Workday sends one (at most
+ *    15 min), otherwise for an escalating delay (15s, doubling per consecutive throttle of that
+ *    host, at most 15 min). A non-throttled answer from the host resets its escalation. Answers to
+ *    requests fired before the host's pause began neither escalate it again nor reset it.
+ *  - Give up fast: a request whose host is paused for longer than WORKDAY_MAX_WAIT_MS is not fired
+ *    and holds no in-flight slot; it throws "Workday throttled ...", so the crawler records
+ *    `error:throttled` and backs that board off (30 min, 1 h, ...) instead of sitting out the
+ *    pause until its own fetch timeout. Shorter pauses are waited out, without holding a slot.
+ *  - At most WORKDAY_MAX_INFLIGHT Workday requests are in flight at once, across all hosts.
+ *
+ * ENV. WORKDAY_MAX_INFLIGHT (default 4): process-wide in-flight cap. WORKDAY_MAX_WAIT_MS (default
+ * 20000): the longest host pause a request will wait out before giving up as throttled.
  *
  * Exported as _brake so tests can reset it and drive it with a fake clock.
  */
 const WORKDAY_MAX_INFLIGHT = Math.max(1, parseInt(process.env.WORKDAY_MAX_INFLIGHT || '4', 10) || 4);
-const BRAKE_BASE_MS = 60000;
+const WORKDAY_MAX_WAIT_MS = (() => {
+  const n = parseInt(process.env.WORKDAY_MAX_WAIT_MS || '20000', 10);
+  return Number.isFinite(n) && n >= 0 ? n : 20000;
+})();
+const BRAKE_BASE_MS = 15000;
 const BRAKE_MAX_MS = 15 * 60000;
+const BRAKE_HOSTS_PRUNE_AT = 5000; // host entries kept before stale ones are dropped
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Retry-After in ms: delta-seconds or an HTTP date. null when absent or not positive.
@@ -44,22 +64,28 @@ function retryAfterMs(header, now) {
   return Number.isFinite(at) && at > now ? at - now : null;
 }
 
+// The brake key: the URL's host (one Workday tenant site on one pod).
+function hostOf(url) {
+  try { return new URL(String(url)).host; } catch { return ''; }
+}
+
 const _brake = {
   now: () => Date.now(),
   sleep: realSleep,
   maxInflight: WORKDAY_MAX_INFLIGHT,
-  pausedUntil: 0,
-  throttles: 0, // consecutive throttled answers: the escalation step
+  maxWaitMs: WORKDAY_MAX_WAIT_MS,
+  // host -> { pausedUntil, pausedAt (when the current pause began), throttles (escalation step) }
+  hosts: new Map(),
   inflight: 0,
   peakInflight: 0,
   queue: [],
 
-  reset({ now, sleep, maxInflight } = {}) {
+  reset({ now, sleep, maxInflight, maxWaitMs } = {}) {
     this.now = now || (() => Date.now());
     this.sleep = sleep || realSleep;
     this.maxInflight = maxInflight || WORKDAY_MAX_INFLIGHT;
-    this.pausedUntil = 0;
-    this.throttles = 0;
+    this.maxWaitMs = maxWaitMs != null ? maxWaitMs : WORKDAY_MAX_WAIT_MS;
+    this.hosts = new Map();
     this.inflight = 0;
     this.peakInflight = 0;
     this.queue = [];
@@ -80,27 +106,67 @@ const _brake = {
     else this.inflight--;
   },
 
-  async waitClear() {
-    for (let d = this.pausedUntil - this.now(); d > 0; d = this.pausedUntil - this.now()) {
+  hostState(host) {
+    let h = this.hosts.get(host);
+    if (!h) {
+      if (this.hosts.size >= BRAKE_HOSTS_PRUNE_AT) this.prune();
+      h = { pausedUntil: 0, pausedAt: -Infinity, throttles: 0 };
+      this.hosts.set(host, h);
+    }
+    return h;
+  },
+
+  // Drop hosts whose pause ended long enough ago that their escalation no longer matters.
+  prune() {
+    const cutoff = this.now() - BRAKE_MAX_MS;
+    for (const [host, h] of this.hosts) if (h.pausedUntil < cutoff) this.hosts.delete(host);
+  },
+
+  // How long `host` is still paused, in ms (0 when it is not).
+  pauseLeft(host) {
+    const h = this.hosts.get(host);
+    return h ? Math.max(0, h.pausedUntil - this.now()) : 0;
+  },
+
+  async waitClear(host) {
+    for (let d = this.pauseLeft(host); d > 0; d = this.pauseLeft(host)) {
       await this.sleep(d);
     }
   },
 
-  // A 429/503 came back. Returns how long the brake now holds.
-  onThrottle(res) {
+  // A 429/503 came back from `host` for a request fired at `firedAt`. Returns how long the host's
+  // pause now holds. A request fired at or before the moment the pause began cannot have waited
+  // for it, so its answer is stale.
+  onThrottle(res, host, firedAt = this.now()) {
+    const h = this.hostState(host);
     const t = this.now();
     const ra = retryAfterMs(res && res.headers ? res.headers.get('retry-after') : null, t);
-    if (t < this.pausedUntil && ra == null) return this.pausedUntil - t; // already braking
-    const wait = Math.min(ra != null ? ra : BRAKE_BASE_MS * 2 ** this.throttles, BRAKE_MAX_MS);
-    this.throttles++;
-    if (t + wait > this.pausedUntil) {
-      if (t >= this.pausedUntil) logger.warn({ status: res && res.status, waitMs: wait, step: this.throttles }, 'Workday throttled: pausing every Workday request');
-      this.pausedUntil = t + wait;
+    // Fired before the host's current pause began, or answered while it holds with nothing new to
+    // say: that throttle is already accounted for. A Retry-After may still lengthen the pause.
+    if (firedAt <= h.pausedAt || (t < h.pausedUntil && ra == null)) {
+      if (ra != null) h.pausedUntil = Math.max(h.pausedUntil, t + Math.min(ra, BRAKE_MAX_MS));
+      return Math.max(0, h.pausedUntil - t);
     }
-    return this.pausedUntil - t;
+    const wait = Math.min(ra != null ? ra : BRAKE_BASE_MS * 2 ** h.throttles, BRAKE_MAX_MS);
+    h.throttles++;
+    if (t + wait > h.pausedUntil) {
+      if (t >= h.pausedUntil) {
+        logger.warn({ host, status: res && res.status, waitMs: wait, step: h.throttles }, 'Workday throttled: pausing this Workday host');
+        h.pausedAt = t;
+      }
+      h.pausedUntil = t + wait;
+    }
+    return h.pausedUntil - t;
   },
 
-  onAnswer() { this.throttles = 0; },
+  // A non-throttled answer from `host`: its escalation starts over, unless the request was fired
+  // before the host's current pause began (it says nothing about the host since then).
+  onAnswer(host, firedAt = this.now()) {
+    const h = this.hosts.get(host);
+    if (!h || firedAt <= h.pausedAt) return;
+    h.throttles = 0;
+    if (h.pausedUntil <= this.now()) this.hosts.delete(host);
+  },
 };
 
 const isThrottle = (res) => res.status === 429 || res.status === 503;
@@ -115,24 +181,46 @@ function abortedError() {
   return new Error('Workday crawl aborted (crawler timeout)');
 }
 
+function hostPausedError(host, left, url) {
+  return new Error(`Workday throttled (${host} paused ${Math.ceil(left / 1000)}s, over WORKDAY_MAX_WAIT_MS) ${String(url).slice(0, 80)}`);
+}
+
 /**
- * One Workday request through the brake: waits for a slot and for any pause, then fires. The
- * timeout starts when the request is actually sent, not while it queues. `signal` is the crawl's
- * own abort (the crawler gave up on it), checked before firing so an abandoned crawl stops
- * spending Workday's patience.
+ * One Workday request through the brake: waits out a short pause on its host, takes an in-flight
+ * slot, then fires. If the host is paused for longer than WORKDAY_MAX_WAIT_MS -- checked before
+ * taking a slot and again once it has one -- it throws "Workday throttled ..." without firing and
+ * without keeping the slot. A pause on the host never holds a slot, so it cannot slow other
+ * hosts. The timeout starts when the request is actually sent, not while it queues. `signal` is
+ * the crawl's own abort (the crawler gave up on it), checked before firing so an abandoned crawl
+ * stops spending Workday's patience.
  */
 async function wdRequest(url, init = {}, { timeoutMs = 15000, signal } = {}) {
-  if (signal && signal.aborted) throw abortedError();
-  await _brake.acquire();
-  try {
-    await _brake.waitClear();
+  const host = hostOf(url);
+  for (;;) {
     if (signal && signal.aborted) throw abortedError();
-    const res = await fetch(url, { ...init, signal: requestSignal(timeoutMs, signal) });
-    if (isThrottle(res)) _brake.onThrottle(res);
-    else _brake.onAnswer();
-    return res;
-  } finally {
-    _brake.release();
+    let left = _brake.pauseLeft(host);
+    if (left > _brake.maxWaitMs) throw hostPausedError(host, left, url);
+    await _brake.waitClear(host);
+    if (signal && signal.aborted) throw abortedError();
+    await _brake.acquire();
+    left = _brake.pauseLeft(host);
+    if (left > 0) {
+      // The host was paused while this request queued for a slot: hand the slot back, then wait
+      // the pause out (or give up on it) like any other request to this host.
+      _brake.release();
+      if (left > _brake.maxWaitMs) throw hostPausedError(host, left, url);
+      continue;
+    }
+    try {
+      if (signal && signal.aborted) throw abortedError();
+      const firedAt = _brake.now();
+      const res = await fetch(url, { ...init, signal: requestSignal(timeoutMs, signal) });
+      if (isThrottle(res)) _brake.onThrottle(res, host, firedAt);
+      else _brake.onAnswer(host, firedAt);
+      return res;
+    } finally {
+      _brake.release();
+    }
   }
 }
 
@@ -147,20 +235,23 @@ async function wdRequest(url, init = {}, { timeoutMs = 15000, signal } = {}) {
  * 19,402 jobs, ccf 2,087, jll 2,000, ...) held ZERO rows while a plain curl to each returned its
  * full count -- we were being throttled by our own volume, then blaming the tenant.
  *
- * A 429/503 engages the process-wide brake above and the request retries once it lifts, at most
- * `retries` times (2; the brake does the waiting, so more retries only add load). Still throttled
- * after that, it throws "Workday throttled ..." so the crawler classes the crawl as throttled and
- * backs the board off. Anything else is returned to the caller untouched so a real 404 still
- * counts as a board miss. Detail fetches pass retries=1: one posting's body is not worth a long
- * wait, and the caller already tolerates a null.
+ * A 429/503 pauses the request's host (the brake above). If that pause is short (at most
+ * WORKDAY_MAX_WAIT_MS) the request waits it out and retries, at most `retries` times (2; the brake
+ * does the waiting, so more retries only add load). Out of retries, or facing a longer pause, it
+ * throws "Workday throttled ..." at once so the crawler classes the crawl as throttled and backs
+ * the board off instead of timing out. Anything else is returned to the caller untouched so a real
+ * 404 still counts as a board miss. Detail fetches pass retries=1: one posting's body is not worth
+ * a long wait, and the caller already tolerates a null.
  */
 async function wdFetch(url, init, retries = 2, { timeoutMs = 15000, signal } = {}) {
   for (let attempt = 0; ; attempt++) {
     const res = await wdRequest(url, init, { timeoutMs, signal });
     if (!isThrottle(res)) return res;
-    logger.debug({ url: url.slice(0, 80), status: res.status, attempt }, 'Workday backoff');
-    if (attempt >= retries) {
-      throw new Error(`Workday throttled (HTTP ${res.status} after ${attempt + 1} attempts) ${url.slice(0, 80)}`);
+    const host = hostOf(url);
+    const left = _brake.pauseLeft(host);
+    logger.debug({ url: url.slice(0, 80), status: res.status, attempt, pauseMs: left }, 'Workday backoff');
+    if (attempt >= retries || left > _brake.maxWaitMs) {
+      throw new Error(`Workday throttled (HTTP ${res.status} after ${attempt + 1} attempts, ${host} paused ${Math.ceil(left / 1000)}s) ${url.slice(0, 80)}`);
     }
   }
 }
@@ -189,8 +280,9 @@ async function discoverConfig(slug, { retryDelays = [2000, 4000], signal } = {})
   // sampled "failed" tenants were live (dssmith 217 jobs, blackberryfarm 54, pax8inc and
   // halifaxhealth 5,000 each).
   //
-  // Every probe goes through the Workday brake (wdRequest), so a throttled probe pauses the whole
-  // process's Workday traffic rather than only this tenant's next pod.
+  // Every probe goes through the Workday brake (wdRequest): a throttled probe pauses that pod's host
+  // (each pod is its own host), and a probe into a host paused for long gives up at once and counts
+  // as inconclusive rather than as a miss.
   let inconclusive = false;
   for (const wd of WD_NUMBERS) {
     const url = `https://${slug}.wd${wd}.myworkdayjobs.com/robots.txt`;
@@ -558,4 +650,4 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug, signal) {
   return { jobs, meta: { companyName, logoUrl, capped } };
 }
 
-module.exports = { fetchJobs, discoverConfig, wdFetch, wdRequest, _brake, WORKDAY_MAX_INFLIGHT, configFromCareerUrl, discoveryMissOutcome, DISCOVERY_MISS_LIMIT, placeOf, workModelOf, PLACE_COUNT, jobIdOf, isReqId };
+module.exports = { fetchJobs, discoverConfig, wdFetch, wdRequest, _brake, WORKDAY_MAX_INFLIGHT, WORKDAY_MAX_WAIT_MS, BRAKE_BASE_MS, BRAKE_MAX_MS, configFromCareerUrl, discoveryMissOutcome, DISCOVERY_MISS_LIMIT, placeOf, workModelOf, PLACE_COUNT, jobIdOf, isReqId };
