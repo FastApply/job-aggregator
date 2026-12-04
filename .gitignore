@@ -24,3 +24,6 @@ data/*.offset
 # Logo-review working files: scraper input/output, per-batch caches and the generated
 # preview page. processed.txt is runtime state too and was untracked on 2026-08-29.
 data/logo/*
+
+# Discovery output (Common Crawl host pulls, built slug files) — runtime state, not source.
+out/

@@ -119,4 +119,22 @@ for SRC in ${PROMOTE_SOURCES:-crawled}; do
     | while IFS= read -r line; do [ -n "$line" ] && say "  ! $line"; done
 done
 
+# Logos, AFTER promotion so the companies this cycle created are covered. Both fill only companies
+# with no real logo and join board to board (never by name): agg-logos copies the logo a source
+# supplied, domain-logos takes the icon from the employer website a source named. domain-logos
+# remembers every website it visits (staging logo_domain_cache), so each cycle only visits new ones.
+# LOGOS=0 skips the step. domain-logos is opt-in (DOMAIN_LOGOS=1) until it can reject non-logo
+# icons: a 2026-12-04 sample found KPMG's apple-touch-icon is a plain colour gradient.
+if [ "${LOGOS:-1}" = "1" ]; then
+  LOGO_STEPS="agg-logos"
+  [ "${DOMAIN_LOGOS:-0}" = "1" ] && LOGO_STEPS="$LOGO_STEPS domain-logos"
+  for L in $LOGO_STEPS; do
+    LLOG="/tmp/promote-cycle-$L-$(date -u '+%Y%m%d-%H%M').log"
+    APPLY=1 node "scripts/logo-review/$L.js" >"$LLOG" 2>&1
+    say "--- logos: $L rc=$?  full log: $LLOG"
+    tr '\r' '\n' <"$LLOG" | grep -E "would set|^saved|FATAL" \
+      | while IFS= read -r line; do [ -n "$line" ] && say "  $line"; done
+  done
+fi
+
 say "=== cycle end ==="

@@ -398,6 +398,18 @@ const WORKDAY_SITES = {
   ubc: { wdNum: 10, sites: ["ubcstaffjobs"] },
   uline: { wdNum: 1, sites: ["Uline_Careers"] },
   ummh: { wdNum: 1, sites: ["Careers"] },
+
+  // Recovered from the Simplify corpus 2026-09-24 by following its click-through redirect to the
+  // employer's own Workday URL — tracked_obj gives the career SITE, not the tenant, so these
+  // could not be derived from it. Without them the adapter falls back to discovery, which fails
+  // for every one of these tenants (verified: 5 of 7 boards sat 'failed' until this landed).
+  accaglobal: { wdNum: 3, sites: ["ACCA"] },
+  cityofburlington: { wdNum: 10, sites: ["cob"] },
+  cloudrock: { wdNum: 103, sites: ["CloudRock-Careers"] },
+  costi: { wdNum: 10, sites: ["Costi_Careers"] },
+  leduc: { wdNum: 10, sites: ["EXT"] },
+  lottomaticagroup: { wdNum: 103, sites: ["lottomaticacareers"] },
+  'vhr_wachtelllipton': { wdNum: 1, sites: ["wlrk"] },
 };
 
 module.exports = { WORKDAY_SITES };

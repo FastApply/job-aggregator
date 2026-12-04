@@ -221,7 +221,18 @@ async function upsertNormalized(n) {
     return 0;
   }
   if (DRY) return 0;
-  const cRes = await query(
+  // Reuse the board we already hold under this (ats, slug), whatever its career_url spelling.
+  // career_url alone is not an identity: other importers store acme.bamboohr.com/careers and
+  // acme.wd5.myworkdayjobs.com/External where this path derives acme.bamboohr.com and
+  // acme.myworkdayjobs.com, so the ON CONFLICT below never fired and every demand hit on a held
+  // board minted a second row. On 2026-09-30 the VPS held thousands of such duplicate active rows
+  // (demand_liftmycv 2,739 on workday alone), each re-crawling its board and re-inserting its jobs.
+  // Only an ACTIVE row is reused: a demand hit on a retired board means it may be live again, and
+  // a fresh active row gets it crawled. Oldest active row wins; served by idx_companies_ats_lower_slug.
+  const held = await query(
+    `SELECT id FROM companies WHERE ats = ? AND LOWER(ats_slug) = LOWER(?) AND status = 'active'
+      ORDER BY id LIMIT 1`, [c.ats, c.slug]);
+  const cRes = held.rows.length ? held : await query(
     `INSERT INTO companies (company_name, domain, ats, ats_slug, career_url, status, origin, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'active', ?, NOW(), NOW())
      ON CONFLICT (career_url) DO UPDATE SET company_name = COALESCE(companies.company_name, EXCLUDED.company_name), updated_at = NOW()

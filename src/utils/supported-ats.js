@@ -48,7 +48,7 @@ const ATS_ALIAS = {
   jworkable: 'workable',
   taleo_careersection: 'taleo',
   taleo_selectminds: 'taleo',
-  // UKG Pro Recruiting was UltiPro.
+  // UKG Pro Recruiting was UltiPro; enrich-simplify-jobs.js labelled it 'ultipro' before 2026-10-29.
   ultipro: 'ukg',
 };
 

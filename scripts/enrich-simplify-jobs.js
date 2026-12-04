@@ -101,10 +101,17 @@ function atsFromHost(host) {
   if (h.endsWith('.personio.de') || h.endsWith('.personio.com')) return 'personio';
   if (h.endsWith('.zohorecruit.com')) return 'zoho';
   if (h.endsWith('.jobs.net') || h.endsWith('.brassring.com')) return 'brassring';
+  // Names follow src/adapters/index.js on render-deploy (UKG/ADP/SilkRoad/Gem/Kula since 2026-10-29).
+  if (h === 'workforcenow.adp.com') return 'adp_workforcenow';
   if (h.endsWith('.adp.com')) return 'adp';
   if (h.endsWith('.dayforcehcm.com')) return 'dayforce';
-  if (h.endsWith('.ultipro.com')) return 'ultipro';
-  if (h.endsWith('.jobvite.com')) return 'jobvite';
+  if (h.endsWith('.ultipro.com') || h.endsWith('.ultipro.ca') || h.endsWith('.rec.pro.ukg.net')) return 'ukg';
+  if (h === 'jobs.silkroad.com') return 'silkroad';
+  if (h === 'jobs.gem.com') return 'gem';
+  if (h === 'careers.kula.ai') return 'kula';
+  if (h.endsWith('.avature.net')) return 'avature';
+  if (h.endsWith('paycomonline.net') || h.endsWith('paycomonline.com')) return 'paycom';
+  if (h.endsWith('careers-page.com')) return 'manatal';
   return null; // employer's own careers page, or a platform we have no adapter for
 }
 
@@ -200,11 +207,21 @@ async function fetchActive(pid, attempt = 0) {
   try { done = new Set(JSON.parse(fs.readFileSync(CHECKPOINT, 'utf8'))); } catch { /* first run */ }
   if (done.size) console.log(`resuming: ${n(done.size)} already enriched`);
 
+  // Two row shapes carry the Simplify posting id: the original import stores it as posting_id, and
+  // map-aggregators-local.js (source 'aggregator:simplify') stores the agg_raw key, which IS the
+  // posting id, as ext_id. Reading only posting_id silently skipped every mapper-made row.
+  // SINCE=<timestamp> limits the run to rows created after it (one refresh, not the whole corpus);
+  // only rows still pointing at simplify.jobs are taken, so a resolved row is never redone.
+  const SINCE = process.env.SINCE || '';
   const { rows: targets } = await db.query(`
-    SELECT id, (raw_data::jsonb)->>'posting_id' AS pid
+    SELECT id, COALESCE((raw_data::jsonb)->>'posting_id',
+                        CASE WHEN (raw_data::jsonb)->>'source' = 'aggregator:simplify' THEN (raw_data::jsonb)->>'ext_id' END) AS pid
       FROM jobs
-     WHERE ats = 'simplify' AND (raw_data::jsonb) ? 'posting_id'
-     ORDER BY id ${LIMIT ? `LIMIT ${LIMIT}` : ''}`);
+     WHERE ats = 'simplify'
+       AND ((raw_data::jsonb) ? 'posting_id' OR (raw_data::jsonb)->>'source' = 'aggregator:simplify')
+       AND url LIKE 'https://simplify.jobs/%'
+       ${SINCE ? 'AND created_at > $1' : ''}
+     ORDER BY id ${LIMIT ? `LIMIT ${LIMIT}` : ''}`, SINCE ? [SINCE] : []);
   const work = targets.filter((t) => !done.has(t.id));
   console.log(`jobs to enrich: ${n(work.length)}\n`);
 
