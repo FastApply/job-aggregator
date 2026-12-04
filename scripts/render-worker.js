@@ -325,3 +325,33 @@ async function runFeedAtsFacts() {
   setTimeout(runFeedAtsFacts, 5 * 60 * 1000);
 }
 if (process.env.FEED_ATS_FACTS !== '0') setTimeout(runFeedAtsFacts, 3 * 60 * 1000);
+
+// Data-quality scoreboard (src/tasks/quality-report.js): once a day, at QUALITY_REPORT_HOUR (UTC),
+// store today's metrics in quality_daily. Off unless the env is set, and a no-op until migration
+// 0001_quality_daily has been applied. It reads every live job (~2 minutes on production), so it
+// uses its own connection with no statement timeout rather than the pool's.
+async function runQualityReport() {
+  if (shuttingDown) return;
+  const hour = parseInt(process.env.QUALITY_REPORT_HOUR, 10);
+  if (new Date().getUTCHours() === hour) {
+    const { Client } = require('pg');
+    const { computeMetrics, storeMetrics, hasRunToday } = require('../src/tasks/quality-report');
+    const client = new Client({ connectionString: process.env.DATABASE_URL,
+      ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'quality-report' });
+    try {
+      await client.connect();
+      await client.query('SET statement_timeout = 0');
+      const q = (sql, params) => client.query(sql, params);
+      const { rows: [t] } = await q(`SELECT to_regclass('quality_daily') IS NOT NULL AS ok`);
+      if (!t.ok) logger.warn('quality report: quality_daily missing, apply migration 0001 first');
+      else if (!(await hasRunToday(q))) {
+        const m = await computeMetrics(q);
+        await storeMetrics(q, m);
+        logger.info({ metrics: m }, 'quality report stored');
+      }
+    } catch (e) { logger.error({ err: e.message }, 'quality report error'); }
+    finally { await client.end().catch(() => {}); }
+  }
+  setTimeout(runQualityReport, 15 * 60 * 1000);
+}
+if (process.env.QUALITY_REPORT_HOUR) setTimeout(runQualityReport, 10 * 60 * 1000);
