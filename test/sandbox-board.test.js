@@ -194,6 +194,11 @@ test('Teamtailor sandboxes minted with an epoch are one family; a name starting 
   assert.equal(sandboxSlugRule('sandboxvr'), null);
 });
 
+test('the worker refuses the same hand-read tenants as main', () => {
+  assert.equal(sandboxSlugRule('cmsprep'), 'known:demo');
+  assert.equal(sandboxSlugRule('demorecruiting'), 'known:demo');
+});
+
 test('a Workday implementation tenant is a sandbox host (supply loop 2026-11-10)', () => {
   const impl = 'https://alignmenthealthcare5.impl-wd12.myworkdayjobs.com/ahc_external/job/Orange-CA/AVP--Contracting---Network_R1';
   const m = sandboxMatch({ ats: 'workday', slug: 'alignmenthealthcare5', url: impl });
