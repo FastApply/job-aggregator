@@ -38,7 +38,37 @@ Production is a netcup VPS managed by Coolify (`https://coolify.fastapply.co`). 
 are no longer used. The runbook is `deploy/coolify/README.md`.
 
 | piece | where | branch |
-|---
+|---|---|---|
+| API (`node src/web.js`) | Coolify service *web*, `https://board.fastapply.co` | `main` |
+| Worker (`node scripts/render-worker.js`) | Coolify service *worker* (crawl, index sync, pruning) | `main` |
+| Crawler (one process per platform) | Coolify service *crawler* | `main` |
+| Pulls, discovery, promote-to-prod | the maintainer's laptop (cron), against local staging `jobs_local` | `main` |
+| Postgres 18, Meilisearch | Coolify, same VPS | — |
+
+### One branch
+
+**Everything deploys from `main`.** Until December 2026 the API and the worker ran from two
+long-lived, hand-ported branches (`render-web`, `render-deploy`) that had drifted hundreds of
+commits from `main`; both were merged into `main` and retired. Do not recreate per-service
+branches: behaviour that must differ between services belongs in environment variables (see
+`deploy/coolify/*.env.example`), not in a branch.
+
+- Work on a feature branch and open a PR to `main`.
+- **Before every deploy run `npm run preflight`**: a syntax check of every source file plus the
+  full suite. GitHub Actions does not run for this org, so this local run is the gate
+  (`.github/workflows/test.yml` runs the same steps if Actions is ever enabled).
+- Deploys are manual, from Coolify. Auto deploy is off on worker and crawler. **Stop the worker
+  before deploying it**: exactly one worker may drain the `index_dirty_at` outbox, and Coolify's
+  rolling update would briefly run two.
+- Schema changes run against a 22M-row `jobs` table: build indexes `CONCURRENTLY` and backfill in
+  batches, never a plain `CREATE INDEX` on boot (`test/schema-online.test.js` enforces this).
+
+Two consequences worth knowing before you touch anything:
+
+- **Pulls and promotion still run on a laptop.** When it sleeps, nothing new reaches production.
+- **Meilisearch is reachable only on the VPS.** Index syncing cannot run locally.
+
+---
 
 ## First run after cloning
 
