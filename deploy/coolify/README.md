@@ -31,10 +31,13 @@ reads `crawl_fail_streak`, so without the column it claims nothing. Each crawl w
 result to `companies.last_crawl_at`, `last_crawl_ok_at`, `last_crawl_outcome` (`ok`, `partial`,
 `empty`, `error:throttled|timeout|http_NNN|discovery_miss|board_miss|other`), `last_crawl_jobs` and
 `crawl_fail_streak`; `last_synced_at` still only means "claimed". Throttled or timed-out boards back
-off 30 min, 1 h, 2 h, 4 h, then every 6 h until a crawl returns jobs. Every Workday request in a
-process shares one brake (a 429/503 pauses them all: Retry-After, else 60 s doubling to 15 min),
-and at most `WORKDAY_MAX_INFLIGHT` (default 4) Workday requests are in flight at once, whatever
-`CONCURRENCY` is.
+off 30 min, 1 h, 2 h, 4 h, then every 6 h until a crawl returns jobs. Workday throttles per tenant
+site, so the Workday brake pauses per host (`<tenant>.wdN.myworkdayjobs.com`): a 429/503 pauses
+only that host (Retry-After, else 15 s doubling per consecutive throttle to 15 min; a normal answer
+resets it), and other tenants keep crawling. A request whose host is paused longer than
+`WORKDAY_MAX_WAIT_MS` (default 20000) is not sent: the crawl fails at once as `error:throttled` and
+the board backs off, instead of waiting into the crawler's timeout. At most `WORKDAY_MAX_INFLIGHT`
+(default 4) Workday requests are in flight at once across all hosts, whatever `CONCURRENCY` is.
 
 Env templates: `web.env.example`, `worker.env.example`, `ingest.env.example`. The values live in Coolify only.
 

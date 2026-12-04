@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { discoverConfig, configFromCareerUrl, discoveryMissOutcome, DISCOVERY_MISS_LIMIT, _brake } = require('../src/adapters/workday');
 
 const realFetch = global.fetch;
-// A throttled probe engages the process-wide Workday brake; a virtual clock lets it "wait" at once.
+// A throttled probe pauses that pod's host in the Workday brake; a virtual clock lets it "wait" at once.
 test.beforeEach(() => { let t = 0; _brake.reset({ now: () => t, sleep: async (ms) => { t += ms; } }); });
 test.afterEach(() => { global.fetch = realFetch; _brake.reset(); });
 
