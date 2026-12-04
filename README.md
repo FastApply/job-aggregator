@@ -60,8 +60,14 @@ branches: behaviour that must differ between services belongs in environment var
 - Deploys are manual, from Coolify. Auto deploy is off on worker and crawler. **Stop the worker
   before deploying it**: exactly one worker may drain the `index_dirty_at` outbox, and Coolify's
   rolling update would briefly run two.
-- Schema changes run against a 22M-row `jobs` table: build indexes `CONCURRENTLY` and backfill in
-  batches, never a plain `CREATE INDEX` on boot (`test/schema-online.test.js` enforces this).
+- Schema changes are **versioned migrations** in `migrations/NNNN_name.sql`, applied before the
+  deploy that needs them: `DATABASE_URL=... node scripts/db-migrate.js status | up --dry-run | up --yes`.
+  Each runs with a 5s `lock_timeout` (fails fast instead of stalling `jobs`), is recorded with a
+  checksum, and cannot be edited once applied. Indexes on `jobs`/`companies` must be
+  `CREATE INDEX CONCURRENTLY` in a `-- migrate:no-transaction` file (`test/migrations.test.js`).
+  `src/db/schema.js` is the frozen baseline: nothing new goes there (`test/schema-online.test.js`).
+- **Data quality** is measured daily into `quality_daily` (worker, `QUALITY_REPORT_HOUR`; or
+  `node scripts/quality-report.js`). Check it after any change to crawling or enrichment.
 
 Two consequences worth knowing before you touch anything:
 

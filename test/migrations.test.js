@@ -1,0 +1,117 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { load, plan, migrateUp, parseDirectives, statements, DIR } = require('../src/db/migrations');
+
+function tmpDir(files) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'mig-'));
+  for (const [name, sql] of Object.entries(files)) fs.writeFileSync(path.join(d, name), sql);
+  return d;
+}
+
+// A fake pg client: records every query, answers the few the runner reads.
+function fakeClient(appliedRows = [], { failOn } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async query(sql, params) {
+      calls.push(params ? [sql, params] : sql);
+      if (failOn && String(sql).includes(failOn)) throw new Error('canceling statement due to lock timeout');
+      if (/SELECT version, name, checksum/.test(sql)) return { rows: appliedRows };
+      if (/pg_try_advisory_lock/.test(sql)) return { rows: [{ ok: true }] };
+      return { rows: [] };
+    },
+  };
+}
+
+test('files load in version order with directives and checksums', () => {
+  const d = tmpDir({
+    '0002_b.sql': '-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON t (x);\n',
+    '0001_a.sql': '-- migrate:lock-timeout 2s\nCREATE TABLE a (x int);\nALTER TABLE a ADD COLUMN y int;\n',
+  });
+  const m = load(d);
+  assert.deepEqual(m.map((x) => x.version), ['0001', '0002']);
+  assert.equal(m[0].lockTimeout, '2s');
+  assert.equal(m[0].noTransaction, false);
+  assert.equal(m[0].statements.length, 2);
+  assert.equal(m[1].noTransaction, true);
+  assert.equal(m[1].lockTimeout, '5s', 'default lock timeout');
+  assert.match(m[0].checksum, /^[0-9a-f]{64}$/);
+});
+
+test('bad names, duplicate versions and multi-statement no-transaction files are refused', () => {
+  assert.throws(() => load(tmpDir({ 'add-thing.sql': 'SELECT 1;' })), /NNNN_snake_case/);
+  assert.throws(() => load(tmpDir({ '0001_a.sql': 'SELECT 1;', '0001_b.sql': 'SELECT 2;' })), /duplicate migration version 0001/);
+  assert.throws(() => load(tmpDir({ '0001_a.sql': '-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY a ON t(x);\nCREATE INDEX CONCURRENTLY b ON t(y);\n' })),
+    /exactly one statement/);
+});
+
+test('plan separates pending, edited-after-apply and unknown', () => {
+  const m = load(tmpDir({ '0001_a.sql': 'SELECT 1;', '0002_b.sql': 'SELECT 2;' }));
+  const p = plan(m, [{ version: '0001', checksum: 'something-else' }, { version: '0099', checksum: 'x' }]);
+  assert.deepEqual(p.pending.map((x) => x.version), ['0002']);
+  assert.deepEqual(p.changed.map((x) => x.version), ['0001']);
+  assert.deepEqual(p.unknown, ['0099']);
+});
+
+test('an edited applied migration stops the run before anything is applied', async () => {
+  const d = tmpDir({ '0001_a.sql': 'SELECT 1;', '0002_b.sql': 'SELECT 2;' });
+  const c = fakeClient([{ version: '0001', checksum: 'stale' }]);
+  await assert.rejects(migrateUp(c, { dir: d }), /edited after being applied/);
+  assert.ok(!c.calls.some((q) => q === 'SELECT 2'), 'pending migration not run');
+});
+
+test('a transactional migration runs inside BEGIN/COMMIT with lock and statement timeouts set', async () => {
+  const d = tmpDir({ '0001_a.sql': 'CREATE TABLE a (x int);\nALTER TABLE a ADD COLUMN y int;\n' });
+  const c = fakeClient();
+  const done = await migrateUp(c, { dir: d });
+  assert.deepEqual(done.map((m) => m.version), ['0001']);
+  const flat = c.calls.map((q) => (Array.isArray(q) ? q[0] : q));
+  const i = (s) => flat.findIndex((q) => q.startsWith(s));
+  assert.ok(i("SET lock_timeout = '5s'") >= 0);
+  assert.ok(i('SET statement_timeout = 0') >= 0);
+  assert.ok(i('BEGIN') < i('CREATE TABLE a') && i('ALTER TABLE a') < i('INSERT INTO schema_migrations') && i('INSERT INTO schema_migrations') < i('COMMIT'));
+  assert.ok(i('SELECT pg_advisory_unlock') > i('COMMIT'), 'advisory lock released');
+});
+
+test('a no-transaction migration runs bare, and a lock timeout fails with a retry hint', async () => {
+  const sql = '-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON jobs (x);\n';
+  const ok = fakeClient();
+  await migrateUp(ok, { dir: tmpDir({ '0001_i.sql': sql }) });
+  assert.ok(!ok.calls.includes('BEGIN'), 'CONCURRENTLY cannot run in a transaction');
+  const busy = fakeClient([], { failOn: 'CREATE INDEX' });
+  await assert.rejects(migrateUp(busy, { dir: tmpDir({ '0001_i.sql': sql }) }), /could not get its lock within 5s/);
+  assert.ok(!busy.calls.some((q) => Array.isArray(q) && /INSERT INTO schema_migrations/.test(q[0])), 'not recorded as applied');
+});
+
+test('dry run applies nothing', async () => {
+  const c = fakeClient();
+  const pending = await migrateUp(c, { dir: tmpDir({ '0001_a.sql': 'CREATE TABLE a (x int);' }), dryRun: true });
+  assert.equal(pending.length, 1);
+  assert.ok(!c.calls.some((q) => q === 'CREATE TABLE a (x int)'));
+});
+
+// Online-safety rules for the real migrations in this repo.
+test('repository migrations are online-safe on large tables', () => {
+  for (const m of load(DIR)) {
+    for (const s of m.statements) {
+      const onBig = /\bON\s+(?:public\.)?(jobs|companies)\b/i.test(s) || /\bTABLE\s+(?:public\.)?(jobs|companies)\b/i.test(s);
+      if (/^CREATE\s+(UNIQUE\s+)?INDEX\b/i.test(s) && onBig) {
+        assert.match(s, /CONCURRENTLY/i, `${m.file}: index on a large table must be CREATE INDEX CONCURRENTLY`);
+        assert.ok(m.noTransaction, `${m.file}: CONCURRENTLY needs -- migrate:no-transaction`);
+      }
+      if (onBig) {
+        assert.ok(!/ADD\s+COLUMN[^;]*\bDEFAULT\s+(now|clock_timestamp|random|gen_random_uuid)\s*\(/i.test(s),
+          `${m.file}: a volatile DEFAULT rewrites the whole table; add the column NULL and backfill in batches`);
+        assert.ok(!/SET\s+NOT\s+NULL/i.test(s), `${m.file}: SET NOT NULL scans the whole table under an exclusive lock; add a NOT VALID check constraint and VALIDATE it instead`);
+      }
+    }
+  }
+});
+
+test('directive and statement parsing', () => {
+  assert.deepEqual(parseDirectives('-- migrate:no-transaction\n-- migrate:lock-timeout 500ms\nSELECT 1;'), { noTransaction: true, lockTimeout: '500ms' });
+  assert.deepEqual(statements('-- c\nSELECT 1;\nSELECT 2;\n'), ['SELECT 1', 'SELECT 2']);
+});
