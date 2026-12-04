@@ -381,6 +381,14 @@ function jobIdOf(posting) {
   return posting?.externalPath || null;
 }
 
+// The stored external_id of a list posting. Built from list data alone (jobIdOf reads only
+// bulletFields and externalPath), so a posting whose detail is fetched and one only marked seen
+// get the very same id: if they ever differed, a seen-only posting would match no stored row, go
+// unrefreshed, and be retired by the absence counter while still live.
+function externalIdOf(posting) {
+  return `workday_${jobIdOf(posting) || posting?.externalPath}`;
+}
+
 function placeOf(detail, posting) {
   // The detail's own country field, when the place text names none ("PARIS", "Copenhagen"):
   // without it the posting was in no country search (place-country.js). The requisition's
@@ -482,16 +490,31 @@ async function buildDeptMap(baseUrl, facets, signal) {
 }
 
 /**
- * Fetch all jobs from a Workday career site with full details.
+ * Fetch all jobs from a Workday tenant (every career site it runs).
+ *
+ * opts.describedIds: external_ids this company already holds live WITH a description (a Set or an
+ *   array; crawl-companies-local passes it, see wantsStoredState). A listed posting in it gets no
+ *   detail request: it comes back as a presence-only `{ external_id, seenOnly: true }`, which
+ *   syncForCompany only marks seen. Every other posting is read in full, as before. Without it
+ *   (the BullMQ sync worker, demand crawls) every posting is read in full, exactly as before.
+ *
+ * WHY. Every crawl fetched one detail page per posting, ~700k requests per pass over ~6,400
+ * Workday boards, for postings whose text was already stored. Workday throttles per tenant site,
+ * so those re-reads are what drove the 429s and crawler timeouts behind 1.85M Workday jobs going
+ * unseen for ~19 days (2026-12-04). A pass now costs the list pages (plus department facet pages)
+ * and one detail per NEW posting.
  */
-async function fetchJobs(clientname, { careerUrl, signal } = {}) {
+async function fetchJobs(clientname, { careerUrl, signal, describedIds } = {}) {
+  const described = describedIds
+    ? (describedIds instanceof Set ? describedIds : new Set(describedIds))
+    : null;
   // Coordinates already on the company row beat guessing. If they are stale (site renamed, pod
   // moved) the fetch fails and we fall through to discovery as before.
   if (!WORKDAY_SITES[String(clientname || '').toLowerCase()]) {
     const fromUrl = configFromCareerUrl(clientname, careerUrl);
     if (fromUrl) {
       try {
-        return await fetchSiteJobs(clientname, fromUrl.wdNum, fromUrl.siteSlug, signal);
+        return await fetchSiteJobs(clientname, fromUrl.wdNum, fromUrl.siteSlug, signal, described);
       } catch (err) {
         // Throttled or abandoned is not "stale coordinates": probing 16 pods into a throttled
         // Workday would only deepen the block.
@@ -523,7 +546,7 @@ async function fetchJobs(clientname, { careerUrl, signal } = {}) {
 
     for (const site of sites) {
       try {
-        const res = await fetchSiteJobs(clientname, wdNum, site, signal);
+        const res = await fetchSiteJobs(clientname, wdNum, site, signal, described);
         for (const job of res.jobs) {
           if (!merged.has(job.external_id)) merged.set(job.external_id, job);
         }
@@ -547,11 +570,14 @@ async function fetchJobs(clientname, { careerUrl, signal } = {}) {
     return { jobs: [...merged.values()], meta: { ...(meta || {}), capped: anyCapped || failures.length > 0 } };
   }
 
-  return fetchSiteJobs(clientname, wdNum, sites[0], signal);
+  return fetchSiteJobs(clientname, wdNum, sites[0], signal, described);
 }
 
-/** Fetch every job from ONE Workday career site. */
-async function fetchSiteJobs(clientname, wdNum, siteSlug, signal) {
+/**
+ * Fetch every job from ONE Workday career site. `described` (a Set of external_ids, or null): see
+ * fetchJobs; with null every posting gets its detail request, as it always has.
+ */
+async function fetchSiteJobs(clientname, wdNum, siteSlug, signal, described = null) {
   const baseUrl = `https://${clientname}.wd${wdNum}.myworkdayjobs.com/wday/cxs/${clientname}/${siteSlug}`;
 
   // Step 1: First request — get postings + facets
@@ -590,52 +616,64 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug, signal) {
     }
   }
 
-  // Step 4: Fetch details in batches
-  const jobs = [];
-  let companyName = null;
-
-  for (let i = 0; i < postings.length; i += DETAIL_BATCH_SIZE) {
+  // Step 4: Fetch details in batches -- only for postings not already stored with text. The rest
+  // are presence-only records; the batches (and the pause between them) cover only the postings
+  // read, so a board with nothing new costs no detail request and no sleep. Without `described`
+  // every posting is read, in the same batches as before.
+  const isKnown = (p) => !!described && described.has(externalIdOf(p));
+  const toRead = postings.filter((p) => !isKnown(p));
+  const detailOf = new Map(); // posting -> detail JSON (or null when the call failed)
+  for (let i = 0; i < toRead.length; i += DETAIL_BATCH_SIZE) {
     if (signal && signal.aborted) throw abortedError();
-    const batch = postings.slice(i, i + DETAIL_BATCH_SIZE);
+    const batch = toRead.slice(i, i + DETAIL_BATCH_SIZE);
     const details = await Promise.all(
       batch.map(p => fetchJobDetail(baseUrl, p.externalPath, signal))
     );
+    batch.forEach((p, j) => detailOf.set(p, details[j]));
 
-    if (i + DETAIL_BATCH_SIZE < postings.length) {
+    if (i + DETAIL_BATCH_SIZE < toRead.length) {
       await new Promise(r => setTimeout(r, 300));
-    }
-
-    for (let j = 0; j < batch.length; j++) {
-      const posting = batch[j];
-      const detail = details[j]?.jobPostingInfo || null;
-      const jobReqId = jobIdOf(posting);
-      const description = detail?.jobDescription || null;
-      const salary = extractSalary(description);
-
-      if (!companyName && details[j]?.hiringOrganization?.name) {
-        companyName = details[j].hiringOrganization.name;
-      }
-
-      jobs.push({
-        external_id: `workday_${jobReqId || posting.externalPath}`,
-        title: posting.title,
-        department: deptMap.get(posting.externalPath) || null,
-        location: placeOf(detail, posting),
-        workplace_type: workModelOf(detail),
-        employment_type: detail?.timeType || null,
-        salary_min: salary.salary_min || null,
-        salary_max: salary.salary_max || null,
-        salary_currency: salary.salary_currency || null,
-        salary_interval: null,
-        description,
-        url: detail?.externalUrl || `https://${clientname}.wd${wdNum}.myworkdayjobs.com/${siteSlug}${posting.externalPath}`,
-        posted_at: detail?.startDate || null,
-        raw_data: posting,
-      });
     }
   }
 
-  logger.info({ slug: clientname, wdNum, siteSlug, fetched: jobs.length, depts: deptMap.size }, 'Workday fetch complete');
+  // Jobs in listing order, as before (syncForCompany keeps the last of a duplicated id).
+  const jobs = [];
+  let companyName = null;
+  let seenOnly = 0;
+  for (const posting of postings) {
+    if (!detailOf.has(posting)) {
+      jobs.push({ external_id: externalIdOf(posting), seenOnly: true });
+      seenOnly++;
+      continue;
+    }
+    const raw = detailOf.get(posting);
+    const detail = raw?.jobPostingInfo || null;
+    const description = detail?.jobDescription || null;
+    const salary = extractSalary(description);
+
+    if (!companyName && raw?.hiringOrganization?.name) {
+      companyName = raw.hiringOrganization.name;
+    }
+
+    jobs.push({
+      external_id: externalIdOf(posting),
+      title: posting.title,
+      department: deptMap.get(posting.externalPath) || null,
+      location: placeOf(detail, posting),
+      workplace_type: workModelOf(detail),
+      employment_type: detail?.timeType || null,
+      salary_min: salary.salary_min || null,
+      salary_max: salary.salary_max || null,
+      salary_currency: salary.salary_currency || null,
+      salary_interval: null,
+      description,
+      url: detail?.externalUrl || `https://${clientname}.wd${wdNum}.myworkdayjobs.com/${siteSlug}${posting.externalPath}`,
+      posted_at: detail?.startDate || null,
+      raw_data: posting,
+    });
+  }
+
+  logger.info({ slug: clientname, wdNum, siteSlug, fetched: jobs.length - seenOnly, seenOnly, depts: deptMap.size }, 'Workday fetch complete');
 
   const logoUrl = `https://${clientname}.wd${wdNum}.myworkdayjobs.com/${siteSlug}/assets/logo`;
 
@@ -650,4 +688,7 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug, signal) {
   return { jobs, meta: { companyName, logoUrl, capped } };
 }
 
-module.exports = { fetchJobs, discoverConfig, wdFetch, wdRequest, _brake, WORKDAY_MAX_INFLIGHT, WORKDAY_MAX_WAIT_MS, BRAKE_BASE_MS, BRAKE_MAX_MS, configFromCareerUrl, discoveryMissOutcome, DISCOVERY_MISS_LIMIT, placeOf, workModelOf, PLACE_COUNT, jobIdOf, isReqId };
+// crawl-companies-local passes opts.describedIds (see fetchJobs) for adapters that set this.
+const wantsStoredState = true;
+
+module.exports = { fetchJobs, wantsStoredState, externalIdOf, discoverConfig, wdFetch, wdRequest, _brake, WORKDAY_MAX_INFLIGHT, WORKDAY_MAX_WAIT_MS, BRAKE_BASE_MS, BRAKE_MAX_MS, configFromCareerUrl, discoveryMissOutcome, DISCOVERY_MISS_LIMIT, placeOf, workModelOf, PLACE_COUNT, jobIdOf, isReqId };
