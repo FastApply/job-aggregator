@@ -60,6 +60,26 @@ Two link formats need parsing before the gate is used:
   - The logged-in sources (aiapply, Wonsulting, TrueUp, Resumly, Jobloo) run the same gate from the laptop for now, because their cookies are refreshed by hand. They write boards straight to production.
 - **IP:** pulls share the VPS's IP with the crawler. The sources are aggregators, not ATSs, and each keeps its own pacing, so if one blocks us, only that source fails.
 
+## Sources that need a login
+
+As of 2026-12-04:
+
+- **aiapply:** browser cookie. Works (750 searches a day).
+- **Wonsulting:** browser cookie. Works.
+- **TrueUp:** Clerk cookie plus Cloudflare clearance. Expired.
+- **Resumly:** bearer token. Expired.
+- **Jobloo:** bearer token. Expired.
+- **Hirelayer:** 60-second Clerk tokens. Only reachable from the owner's logged-in browser tab.
+
+Every other source needs no login.
+
+1. **Detect.** The runner tells an expired login (401/403, "invalid or expired token", Clerk "session not found") apart from a rate limit (429). On an expired login it stops that source at once and marks it `needs_login`; the other sources keep running. It never retries a dead session, so the account is not hammered.
+2. **Alert.** A Telegram message goes out through `src/utils/notify.js`, the channel health alerts already use. It names the source and exactly what to copy, for example: *"Resumly needs a fresh login: app.resumly.ai, DevTools, Network, any API request, Copy as cURL."* `npm run sources` lists each source's state (ok / needs login / rate limited) and when it last succeeded.
+3. **Refresh.** `npm run session -- <source>` takes the pasted cURL or token and keeps only the cookie or token that source uses. It verifies them with one test request, saves them to the laptop's `.env` (never committed), and the source resumes from its cursor.
+4. **Warn before expiry.** Each login's real lifetime is recorded. Once it is known, a heads-up goes out shortly before the usual expiry.
+
+Not done, by rule: logging in with the owner's password, or getting around Cloudflare or other bot checks. TrueUp's Cloudflare clearance has to come from the owner's browser and may last only hours. Whether to keep TrueUp is the owner's call.
+
 ## Rollout
 
 1. **The gate:** the gate itself, its tests, the Workable and Simplify link parsing, and a migration for `ingest_cursor`.
@@ -68,5 +88,5 @@ Two link formats need parsing before the gate is used:
    - *Exit check:* boards added per day within ±10% of the laptop's.
 3. **The other no-login pulls in the `ingest` app.**
    - *Exit check:* a week without a missed run.
-4. **The logged-in pulls on the laptop switch to the gate.**
+4. **The logged-in pulls on the laptop switch to the gate,** with login detection, Telegram alerts and `npm run session`.
 5. **Retire local staging:** stop `promote-cycle` and the local discovery crawl, then archive `jobs_local` (dump to R2 for 30 days, then drop). This frees 188 GB.
