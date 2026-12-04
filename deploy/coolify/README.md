@@ -25,6 +25,17 @@ were merged into `main` (PR "one codebase") and are retired; do not deploy from 
 behaviour that used to differ by branch is now set by env: in particular set
 `PG_STATEMENT_TIMEOUT=60000` on Worker and Crawler (main's default is 15s, tuned for the API).
 
+**Crawl outcomes and Workday pacing (Worker and Crawler).** Apply migration `0007_crawl_outcomes`
+(`node scripts/db-migrate.js up --yes`) **before** deploying this code: the crawler's claim now
+reads `crawl_fail_streak`, so without the column it claims nothing. Each crawl writes its real
+result to `companies.last_crawl_at`, `last_crawl_ok_at`, `last_crawl_outcome` (`ok`, `partial`,
+`empty`, `error:throttled|timeout|http_NNN|discovery_miss|board_miss|other`), `last_crawl_jobs` and
+`crawl_fail_streak`; `last_synced_at` still only means "claimed". Throttled or timed-out boards back
+off 30 min, 1 h, 2 h, 4 h, then every 6 h until a crawl returns jobs. Every Workday request in a
+process shares one brake (a 429/503 pauses them all: Retry-After, else 60 s doubling to 15 min),
+and at most `WORKDAY_MAX_INFLIGHT` (default 4) Workday requests are in flight at once, whatever
+`CONCURRENCY` is.
+
 Env templates: `web.env.example`, `worker.env.example`, `ingest.env.example`. The values live in Coolify only.
 
 ## The ingest app
