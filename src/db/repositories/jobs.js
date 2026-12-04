@@ -16,6 +16,36 @@ const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
 // retire anything, while a genuinely closed job still clears within roughly a day at
 // current sync cadence rather than waiting on a 5,000/cycle HTTP scan of 5M rows.
 const ABSENT_LIMIT = parseInt(process.env.SYNC_ABSENT_LIMIT || '3', 10);
+// What a removal by the absence counter writes to removed_reason.
+const ABSENT_REASON = `absent_${ABSENT_LIMIT}_syncs`;
+// Mass-removal guard: a sync that would retire more than this share of a company's live jobs,
+// on a company with more than MASS_REMOVAL_MIN_LIVE of them, removes nothing.
+const MASS_REMOVAL_SHARE = 0.5;
+const MASS_REMOVAL_MIN_LIVE = 20;
+
+/**
+ * Platforms whose absence counts are not trusted to remove jobs: ABSENCE_REMOVAL_SKIP_ATS, a comma
+ * list, default 'workday'. Read per call so an env change needs no code path of its own; set it to
+ * the empty string to skip nothing.
+ *
+ * Workday is the default because its counts were shown wrong on 2026-12-04: 3 of 3 reachable
+ * "missing" Workday postings were live. Workday crawls are heavily throttled, and older crawls
+ * dropped postings whose detail call failed, so a posting can be absent from three "successful"
+ * syncs while still open. Counting continues for these platforms (it is harmless and keeps the
+ * numbers observable); only removal is skipped.
+ */
+function absenceRemovalSkipAts(env = process.env) {
+  const raw = env.ABSENCE_REMOVAL_SKIP_ATS === undefined ? 'workday' : env.ABSENCE_REMOVAL_SKIP_ATS;
+  return new Set(String(raw).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+}
+
+/**
+ * The mass-removal guard. True when removing `doomed` of `live` live jobs looks like an adapter
+ * fault (a board that suddenly lists a fraction of itself) rather than an employer closing roles.
+ */
+function massRemovalHeld(doomed, live) {
+  return live > MASS_REMOVAL_MIN_LIVE && doomed > live * MASS_REMOVAL_SHARE;
+}
 
 /**
  * Build WHERE clauses from filters.
@@ -803,6 +833,7 @@ const jobsRepo = {
     //      harmless, so the counter can be observed accumulating for days before anything is
     //      wired to act on it. That ordering is deliberate — the numbers get checked first.
     let removed = 0;
+    let held = null; // why removal was skipped this sync, if it was: 'skip_ats' | 'mass_removal'
     // Postgres only: absent_syncs is added under the isPostgres branch in schema.js, so on
     // SQLite (the local dev database) the column does not exist and these statements would
     // throw on every sync.
@@ -821,13 +852,44 @@ const jobsRepo = {
           [companyId, incomingIds]
         );
         if (process.env.SYNC_ABSENCE_REMOVAL === '1') {
-          const { rows } = await query(
-            `UPDATE jobs SET removed_at = datetime('now')
-              WHERE company_id = ? AND removed_at IS NULL AND absent_syncs >= ?
-              RETURNING id`,
-            [companyId, ABSENT_LIMIT]
-          );
-          removed = rows.length;
+          // Rule A guards (2026-12-04), in order:
+          //   a. platforms in ABSENCE_REMOVAL_SKIP_ATS (default workday) never remove here; their
+          //      counts were shown wrong (see absenceRemovalSkipAts).
+          //   b. nothing is due -> stop. Served by idx_jobs_absent_syncs (partial on
+          //      absent_syncs > 0), so the common case costs one small index read.
+          //   c. the mass-removal guard: more than half of a 20+ job board going at once is held
+          //      and logged. The counter keeps climbing, so a real mass closure is still visible in
+          //      absent3 and the dry run (scripts/removal-dry-run.js) for a person to act on.
+          if (absenceRemovalSkipAts().has(String(ats || '').toLowerCase())) {
+            held = 'skip_ats';
+          } else {
+            const { rows: due } = await query(
+              `SELECT count(*) AS n FROM jobs
+                WHERE company_id = ? AND removed_at IS NULL AND absent_syncs >= ?`,
+              [companyId, ABSENT_LIMIT]
+            );
+            const doomed = Number(due[0] && due[0].n) || 0;
+            if (doomed > 0) {
+              const { rows: lv } = await query(
+                'SELECT count(*) AS n FROM jobs WHERE company_id = ? AND removed_at IS NULL',
+                [companyId]
+              );
+              const live = Number(lv[0] && lv[0].n) || 0;
+              if (massRemovalHeld(doomed, live)) {
+                held = 'mass_removal';
+                logger.warn({ companyId, ats, doomed, live },
+                  'absence removal held: would retire more than half of the board (likely an adapter fault)');
+              } else {
+                const { rows } = await query(
+                  `UPDATE jobs SET removed_at = datetime('now'), removed_reason = ?
+                    WHERE company_id = ? AND removed_at IS NULL AND absent_syncs >= ?
+                    RETURNING id`,
+                  [ABSENT_REASON, companyId, ABSENT_LIMIT]
+                );
+                removed = rows.length;
+              }
+            }
+          }
         }
       } catch (err) {
         // Absence accounting must never fail a sync — the jobs themselves are already committed.
@@ -835,11 +897,15 @@ const jobsRepo = {
       }
     }
 
-    logger.info({ companyId, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, countable }, 'Job sync diff complete');
-    return { added, updated, seen, removed, rejected };
+    logger.info({ companyId, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, countable, held }, 'Job sync diff complete');
+    return { added, updated, seen, removed, rejected, held };
   },
 };
 
 module.exports = jobsRepo;
 module.exports.COUNT_CAP = COUNT_CAP;
 module.exports._buildFilters = buildFilters; // exported for tests
+module.exports.ABSENT_LIMIT = ABSENT_LIMIT;
+module.exports.ABSENT_REASON = ABSENT_REASON;
+module.exports.absenceRemovalSkipAts = absenceRemovalSkipAts;
+module.exports.massRemovalHeld = massRemovalHeld;

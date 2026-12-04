@@ -93,14 +93,18 @@ function classifyCrawlError(message) {
 
 // The outcome columns as one UPDATE, plus any other SET fragments the crawl needs (`extra`, with
 // its own ? params, which follow the outcome's).
+//
+// empty_since (migration 0008) is the clock for removal rule B: when the board's current run of
+// empty answers began. The first empty crawl starts it and later ones keep it (COALESCE); a crawl
+// that returns jobs stops it; an error says nothing about the board's contents and leaves it.
 function outcomeUpdate(id, kind, n = null, extra = null) {
   const set = ['last_crawl_at = NOW()', 'last_crawl_outcome = ?'];
   const params = [kind];
   if (kind === 'ok' || kind === 'partial') {
-    set.push('last_crawl_ok_at = NOW()', 'last_crawl_jobs = ?', 'crawl_fail_streak = 0');
+    set.push('last_crawl_ok_at = NOW()', 'last_crawl_jobs = ?', 'crawl_fail_streak = 0', 'empty_since = NULL');
     params.push(n);
   } else if (kind === 'empty') {
-    set.push('last_crawl_jobs = 0');
+    set.push('last_crawl_jobs = 0', 'empty_since = COALESCE(empty_since, NOW())');
   } else if (/^error:/.test(kind)) {
     set.push('crawl_fail_streak = crawl_fail_streak + 1');
   } else {
@@ -255,6 +259,12 @@ async function crawlCompany(co, deps = {}) {
   if (!incoming.length) {
     // An empty answer is recorded as such, and leaves error_message (and any miss count in it)
     // alone: an empty set is not proof the board is healthy.
+    //
+    // Removal rule B goes here (not built yet; it needs 7 days of empty_since data first): a board
+    // whose answers have been empty since more than EMPTY_DAYS (7) ago, last outcome still 'empty',
+    // has its remaining live jobs retired. syncForCompany never sees an empty set (rule A only
+    // counts non-empty syncs), so these jobs are otherwise never removed. scripts/removal-dry-run.js
+    // lists the candidates today.
     const u = outcomeUpdate(co.id, 'empty');
     await query(u.sql, u.params).catch((e) => console.error(`outcome write failed for ${co.id}: ${e.message}`));
     return { jobs: 0, added: 0, outcome: 'empty' };

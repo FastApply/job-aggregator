@@ -172,3 +172,10 @@ test('migration 0006 owns board_link_cache, with the columns nordic-resolve read
   assert.ok(!/CREATE TABLE/i.test(code.replace(/^\s*\/\/.*$/gm, '')), 'nordic-resolve no longer creates the table at runtime');
   for (const col of ['url_key', 'ats', 'slug', 'career_url', 'domain']) assert.match(code, new RegExp(`\\b${col}\\b`));
 });
+
+test('migration 0008 adds companies.empty_since, nullable with no default (no table rewrite)', () => {
+  const m = load(DIR).find((x) => x.version === '0008');
+  assert.equal(m.name, 'board_empty_since');
+  assert.equal(m.noTransaction, false);
+  assert.deepEqual(m.statements, ['ALTER TABLE companies ADD COLUMN IF NOT EXISTS empty_since timestamptz']);
+});
