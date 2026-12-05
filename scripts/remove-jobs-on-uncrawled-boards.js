@@ -8,10 +8,14 @@
  * soft-removed (removed_at, removed_reason='board_not_crawled'); the company rows (slugs) stay, so
  * a board can be supported or revived later and the crawler brings its jobs back.
  *
- * 'direct' jobs are excluded here: whether the uncrawled-board rule also covers them is pending.
+ * SCOPE=direct removes the other kind of job no crawler keeps fresh: ats='direct' rows, copied from
+ * aggregators (Sprout, Wonsulting, aiapply ...) because their link points at a site we cannot crawl
+ * (employer career sites, ad redirects, unsupported platforms). Owner's decision 2026-12-05: remove
+ * them all (1.97M live), removed_reason='direct_not_crawled'. The ingest gate no longer adds them.
  *
- *   DATABASE_URL=... node scripts/remove-jobs-on-uncrawled-boards.js            # dry run: counts only
- *   DATABASE_URL=... APPLY=1 node scripts/remove-jobs-on-uncrawled-boards.js    # remove, paced
+ *   DATABASE_URL=... node scripts/remove-jobs-on-uncrawled-boards.js                        # dry run
+ *   DATABASE_URL=... APPLY=1 node scripts/remove-jobs-on-uncrawled-boards.js                # boards
+ *   DATABASE_URL=... SCOPE=direct APPLY=1 node scripts/remove-jobs-on-uncrawled-boards.js   # direct jobs
  *
  * Paced on the search outbox: every removed job must also be deleted from the index, so the run
  * waits whenever jobs.index_dirty_at holds MAX_OUTBOX rows (a 1M-row burst once pushed search lag
@@ -26,6 +30,24 @@ const MAX_OUTBOX = parseInt(process.env.MAX_OUTBOX || '40000', 10);
 const POLL_MS = parseInt(process.env.POLL_MS || '20000', 10);
 const COMPANY_CHUNK = parseInt(process.env.COMPANY_CHUNK || '200', 10);
 const REASON = 'board_not_crawled';
+const DIRECT_REASON = 'direct_not_crawled';
+
+// Every live ats='direct' job, in bounded batches (idx_jobs_ats_active covers ats WHERE removed_at IS NULL).
+const REMOVE_DIRECT_SQL = `
+  UPDATE jobs SET removed_at = NOW(), removed_reason = '${DIRECT_REASON}'
+   WHERE id IN (SELECT id FROM jobs WHERE ats = 'direct' AND removed_at IS NULL LIMIT $1)`;
+
+async function removeDirect(q, { batch = BATCH, maxOutbox = MAX_OUTBOX, pollMs = POLL_MS,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} } = {}) {
+  let removed = 0;
+  for (;;) {
+    await waitForOutbox(q, { maxOutbox, pollMs, sleep, log });
+    const r = await q(REMOVE_DIRECT_SQL, [batch]);
+    removed += r.rowCount;
+    if (removed % 100000 < batch) log(`  direct removed ${removed.toLocaleString()}`);
+    if (r.rowCount < batch) return removed;
+  }
+}
 
 // One batch: up to `limit` live, non-direct jobs of the given boards. Selected by primary key in a
 // subquery so the UPDATE stays bounded however many jobs a board holds.
@@ -75,7 +97,7 @@ async function dryRun(q) {
   return rows;
 }
 
-module.exports = { removeAll, dryRun, uncrawledBoards, REMOVE_SQL, REASON };
+module.exports = { removeAll, removeDirect, dryRun, uncrawledBoards, REMOVE_SQL, REMOVE_DIRECT_SQL, REASON, DIRECT_REASON };
 
 if (require.main === module) {
   (async () => {
@@ -86,6 +108,15 @@ if (require.main === module) {
     try {
       await client.query('SET statement_timeout = 0');
       const q = (sql, params) => client.query(sql, params);
+      if (process.env.SCOPE === 'direct') {
+        const { rows: [d] } = await q(`SELECT count(*)::int AS n FROM jobs WHERE ats = 'direct' AND removed_at IS NULL`);
+        console.log(`live ats='direct' jobs: ${d.n.toLocaleString()}`);
+        if (process.env.APPLY !== '1') { console.log('\nDRY RUN: nothing removed. APPLY=1 to remove.'); return; }
+        const t0 = Date.now();
+        const n = await removeDirect(q, { log: (s) => console.log(s) });
+        console.log(`\nremoved ${n.toLocaleString()} direct jobs (removed_reason='${DIRECT_REASON}') in ${Math.round((Date.now() - t0) / 60000)} min.`);
+        return;
+      }
       const rows = await dryRun(q);
       let total = 0;
       console.log('live jobs on boards we do not crawl (direct excluded):');
