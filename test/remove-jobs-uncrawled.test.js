@@ -47,3 +47,21 @@ test('the removal is a tagged soft delete that never touches direct jobs', () =>
   assert.ok(!/DELETE/i.test(REMOVE_SQL));
   assert.equal(REASON, 'board_not_crawled');
 });
+
+test('SCOPE=direct removes every live direct job in bounded, paced batches, tagged direct_not_crawled', async () => {
+  const { removeDirect, REMOVE_DIRECT_SQL, DIRECT_REASON } = require('../scripts/remove-jobs-on-uncrawled-boards');
+  assert.equal(DIRECT_REASON, 'direct_not_crawled');
+  assert.match(REMOVE_DIRECT_SQL, /removed_reason = 'direct_not_crawled'/);
+  assert.match(REMOVE_DIRECT_SQL, /ats = 'direct' AND removed_at IS NULL LIMIT \$1/);
+  assert.ok(!/DELETE/i.test(REMOVE_DIRECT_SQL));
+  let left = 12; let outboxChecks = 0;
+  const q = async (sql, params) => {
+    if (/index_dirty_at IS NOT NULL/.test(sql)) { outboxChecks++; return { rows: [{ n: 0 }] }; }
+    if (/UPDATE jobs SET removed_at/.test(sql)) { const n = Math.min(left, params[0]); left -= n; return { rowCount: n }; }
+    throw new Error(sql);
+  };
+  const n = await removeDirect(q, { batch: 5, sleep: async () => {} });
+  assert.equal(n, 12);
+  assert.equal(left, 0);
+  assert.equal(outboxChecks, 3, 'the outbox is checked before every batch');
+});
