@@ -91,7 +91,30 @@ const SANDBOX_HOSTS = [
   [/^auto\d*\.jobs2web\.com$/, 'successfactors', 'host:jobs2web-qa'],
 ];
 
-/** The vendor test host a URL is on, or null. */
+// Not demo tenants but not employers either: a job marketplace's lead funnels dressed as a
+// company's careers site. Qureos runs Teamtailor tenants that repost other companies' postings word
+// for word under a made-up employer, with a careers-site script that sends Submit to the
+// marketplace (a link decrypted from the page opens in a new tab; the thank-you reads "Level One
+// Complete"). Read 2026-12-05 (supply loop): Urban Ridge Supplies carried Google's "Senior Product
+// Manager, AI Data and Systems Platform" verbatim; the three boards held about 2,100 live rows and
+// took 20 First Apply submissions for 16 candidates since 2026-10-01. Each board is listed by its
+// Teamtailor slug and by its custom domain, because postings are filed under either. Keep it in step
+// with LEAD_FUNNEL_BOARDS / LEAD_FUNNEL_HOSTS in
+// fastapply-backend/src/modules/automations/sandbox-job-board.util.ts.
+const LEAD_FUNNEL_BOARDS = new Set([
+  'teamtailor:urbanridgessupplies-1748849434',
+  'teamtailor:abdulrauf1-1741255834',
+  'teamtailor:qureosinc',
+]);
+const LEAD_FUNNEL_HOSTS = new Map([
+  ['jobs.urbanridgesupplies.com', 'urbanridgessupplies-1748849434'],
+  ['jobs.burjlinebuilders.com', 'abdulrauf1-1741255834'],
+  ['jobs.qureos.com', 'qureosinc'],
+]);
+const isLeadFunnelBoard = (ats, slug) =>
+  LEAD_FUNNEL_BOARDS.has(`${normalizeAts(ats)}:${String(slug || '').trim().toLowerCase()}`);
+
+/** The vendor test host (or marketplace lead-funnel domain) a URL is on, or null. */
 function sandboxHostMatch(rawUrl) {
   if (!rawUrl) return null;
   let url;
@@ -99,6 +122,9 @@ function sandboxHostMatch(rawUrl) {
   const host = url.hostname.toLowerCase();
   for (const [re, ats, rule] of SANDBOX_HOSTS) {
     if (re.test(host)) return { ats, slug: host.split('.')[0], rule };
+  }
+  if (LEAD_FUNNEL_HOSTS.has(host)) {
+    return { ats: 'teamtailor', slug: LEAD_FUNNEL_HOSTS.get(host), rule: 'known:lead-funnel' };
   }
   return null;
 }
@@ -223,6 +249,7 @@ function sandboxMatch({ ats, slug, careerUrl, url } = {}, opts) {
   // A real vendor's slug IS the board name. A feed's slug (`simplify`) or a direct employer's
   // shard is not, so a name rule on it would flag real employers.
   if (slug && SUPPORTED_ATS.has(kind) && !SHARD_SLUG_ATS.has(kind)) {
+    if (isLeadFunnelBoard(kind, slug)) return { ats: kind, slug: String(slug), via: 'slug', rule: 'known:lead-funnel' };
     const rule = sandboxSlugRule(slug, opts);
     if (rule) return { ats: kind, slug: String(slug), via: 'slug', rule };
   }
@@ -231,6 +258,7 @@ function sandboxMatch({ ats, slug, careerUrl, url } = {}, opts) {
     if (host) return { ...host, via };
     const board = boardFromUrl(u);
     if (!board) continue;
+    if (isLeadFunnelBoard(board.ats, board.slug)) return { ats: board.ats, slug: board.slug, via, rule: 'known:lead-funnel' };
     const rule = sandboxSlugRule(board.slug, opts);
     if (rule) return { ats: board.ats, slug: board.slug, via, rule };
   }
@@ -241,5 +269,5 @@ const isSandboxPosting = (posting, opts) => sandboxMatch(posting, opts) !== null
 
 module.exports = {
   sandboxSlugRule, isSandboxSlug, boardFromUrl, sandboxMatch, isSandboxPosting, sandboxHostMatch,
-  ALLOWED_BOARDS, WHOLE_OR_SUFFIX, WHOLE_DELIMITED_ONLY,
+  ALLOWED_BOARDS, WHOLE_OR_SUFFIX, WHOLE_DELIMITED_ONLY, LEAD_FUNNEL_BOARDS, LEAD_FUNNEL_HOSTS,
 };
