@@ -42,14 +42,14 @@ test('crawl errors are classed', () => {
 test('ok and partial: ok_at, job count and a reset streak', () => {
   for (const kind of ['ok', 'partial']) {
     const u = outcomeUpdate(7, kind, 42);
-    assert.equal(u.sql, 'UPDATE companies SET last_crawl_at = NOW(), last_crawl_outcome = ?, last_crawl_ok_at = NOW(), last_crawl_jobs = ?, crawl_fail_streak = 0 WHERE id = ?');
+    assert.equal(u.sql, 'UPDATE companies SET last_crawl_at = NOW(), last_crawl_outcome = ?, last_crawl_ok_at = NOW(), last_crawl_jobs = ?, crawl_fail_streak = 0, empty_since = NULL WHERE id = ?');
     assert.deepEqual(u.params, [kind, 42, 7]);
   }
 });
 
 test('empty: jobs 0, no ok_at, streak and error_message untouched', () => {
   const u = outcomeUpdate(7, 'empty');
-  assert.equal(u.sql, 'UPDATE companies SET last_crawl_at = NOW(), last_crawl_outcome = ?, last_crawl_jobs = 0 WHERE id = ?');
+  assert.equal(u.sql, 'UPDATE companies SET last_crawl_at = NOW(), last_crawl_outcome = ?, last_crawl_jobs = 0, empty_since = COALESCE(empty_since, NOW()) WHERE id = ?');
   assert.deepEqual(u.params, ['empty', 7]);
 });
 
@@ -124,6 +124,38 @@ test('discovery misses still count up and retire on the last one', () => {
   assert.match(last.sql, /status = 'failed'/);
 });
 
+// Rule B's clock (migration 0008). Run against a tiny in-memory model of the one column, so the
+// transitions are checked by what the SQL does, not only by its text.
+function applyEmptySince(sql, before, now) {
+  const m = /empty_since = (NULL|COALESCE\(empty_since, NOW\(\)\))/.exec(sql);
+  if (!m) return before; // untouched
+  return m[1] === 'NULL' ? null : (before === null ? now : before);
+}
+
+test('empty_since: set by the first empty crawl, kept by later ones, cleared by jobs, untouched by errors', () => {
+  const t0 = '2026-12-01T00:00:00Z';
+  const t1 = '2026-12-02T00:00:00Z';
+  let v = null;
+  v = applyEmptySince(outcomeUpdate(7, 'empty').sql, v, t0);
+  assert.equal(v, t0, 'first empty starts the clock');
+  v = applyEmptySince(outcomeUpdate(7, 'empty').sql, v, t1);
+  assert.equal(v, t0, 'a later empty keeps the original start');
+  for (const e of ['error:throttled', 'error:timeout', 'error:board_miss', 'error:other']) {
+    const u = outcomeUpdate(7, e, null, { sql: 'error_message = ?', params: ['x'] });
+    assert.doesNotMatch(u.sql, /empty_since/, `${e} leaves empty_since alone`);
+    v = applyEmptySince(u.sql, v, t1);
+    assert.equal(v, t0);
+  }
+  // errorUpdate (the real error path) does not touch it either, retiring or not.
+  for (const msg of ['Workday HTTP 429', 'socket hang up', 'Workday HTTP 404']) {
+    assert.doesNotMatch(errorUpdate(co(), err(msg), { direct: true, staleMin: 60 }).sql, /empty_since/, msg);
+  }
+  for (const kind of ['ok', 'partial']) {
+    assert.equal(applyEmptySince(outcomeUpdate(7, kind, 3).sql, t0, t1), null, `${kind} clears the clock`);
+    assert.equal(applyEmptySince(outcomeUpdate(7, kind, 3).sql, null, t1), null, `${kind} on a clear clock keeps it clear`);
+  }
+});
+
 // crawlCompany with a fake adapter, query and jobsRepo.
 function harness({ result, timeoutMs }) {
   const calls = [];
@@ -146,7 +178,7 @@ test('an empty set records "empty" and does not clear error_message', async () =
   const r = await crawlCompany(co({ error_message: prev }), h.deps);
   assert.equal(r.outcome, 'empty');
   assert.equal(h.calls.length, 1, 'one UPDATE for the crawl');
-  assert.match(h.calls[0].sql, /last_crawl_outcome = \?, last_crawl_jobs = 0 WHERE id = \?$/);
+  assert.match(h.calls[0].sql, /last_crawl_outcome = \?, last_crawl_jobs = 0, empty_since = COALESCE\(empty_since, NOW\(\)\) WHERE id = \?$/);
   assert.deepEqual(h.calls[0].params, ['empty', 9]);
   assert.ok(!h.calls.some((c) => /error_message/.test(c.sql || '')), 'error_message left alone');
 });
@@ -158,7 +190,7 @@ test('jobs returned: one outcome UPDATE that also clears a stale error', async (
   assert.equal(r.outcome, 'ok');
   const updates = h.calls.filter((c) => c.sql);
   assert.equal(updates.length, 1);
-  assert.match(updates[0].sql, /last_crawl_ok_at = NOW\(\), last_crawl_jobs = \?, crawl_fail_streak = 0, error_message = NULL WHERE id = \?$/);
+  assert.match(updates[0].sql, /last_crawl_ok_at = NOW\(\), last_crawl_jobs = \?, crawl_fail_streak = 0, empty_since = NULL, error_message = NULL WHERE id = \?$/);
   assert.deepEqual(updates[0].params, ['ok', 2, 9]);
 
   h = harness({ result: { jobs, meta: { capped: true } } });

@@ -39,6 +39,31 @@ resets it), and other tenants keep crawling. A request whose host is paused long
 the board backs off, instead of waiting into the crawler's timeout. At most `WORKDAY_MAX_INFLIGHT`
 (default 4) Workday requests are in flight at once across all hosts, whatever `CONCURRENCY` is.
 
+**Job removal (Worker and Crawler).** Set `SYNC_ABSENCE_REMOVAL=1` and
+`ABSENCE_REMOVAL_SKIP_ATS=workday` on both. Apply migration `0008_board_empty_since` **before**
+deploying this code: every crawl outcome UPDATE now writes `companies.empty_since`, and without the
+column those writes fail (logged, not fatal) and the outcome columns stop updating.
+
+- *Rule A, absence (live once armed).* Every successful, non-partial, non-empty sync adds 1 to
+  `absent_syncs` on each live job the board no longer lists (and resets it on the ones it does). A
+  job at 3 (`SYNC_ABSENT_LIMIT`) is retired with `removed_reason = 'absent_3_syncs'`. Two guards:
+  platforms in `ABSENCE_REMOVAL_SKIP_ATS` keep counting but never remove, and a sync that would
+  retire more than half of a board with more than 20 live jobs removes nothing and logs
+  `absence removal held` (a board that suddenly lists a fraction of itself is an adapter fault far
+  more often than an employer closing everything; the count keeps climbing so it stays visible).
+- *Why Workday is skipped.* A verification sample on 2026-12-04 found 3 of 3 reachable "missing"
+  Workday postings still live, while non-Workday counts held up. Workday crawls are heavily
+  throttled and older crawls dropped postings whose detail call failed, so a Workday posting can
+  miss three "successful" syncs while still open. Take `workday` off the list only after a fresh
+  sample of its `absent_syncs >= 3` jobs checks out.
+- *Rule B, empty boards (clock only, no removal yet).* The absence counter never reads an empty
+  answer, so a board that closed for good keeps its jobs. `empty_since` records when a board's run of
+  `empty` outcomes began (cleared by `ok`/`partial`, untouched by errors); after 7 days of data the
+  plan is to retire the jobs of boards empty for 7+ days.
+- *Check before arming or changing either.* `DATABASE_URL=<prod> node scripts/removal-dry-run.js`
+  (read-only) prints what rule A would remove now by platform, which companies the guard holds, and
+  the rule B candidates with their live job counts.
+
 Env templates: `web.env.example`, `worker.env.example`, `ingest.env.example`. The values live in Coolify only.
 
 ## The ingest app
