@@ -213,10 +213,3 @@ test('posting_key is not watched by the search-index trigger, so filling it neve
   assert.ok(!/posting_key/.test(schema.slice(start, schema.indexOf('LANGUAGE plpgsql', start))), 'nor in schema.js');
 });
 
-test('migration 0011 indexes live posting_keys online, not unique until Phase 2 merges duplicate boards', () => {
-  const m = load(DIR).find((x) => x.version === '0011');
-  assert.equal(m.name, 'jobs_posting_key_index');
-  assert.equal(m.noTransaction, true);
-  assert.deepEqual(m.statements, ['CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_posting_key_live ON jobs (posting_key) WHERE removed_at IS NULL']);
-  assert.ok(!/UNIQUE/i.test(m.statements[0]));
-});

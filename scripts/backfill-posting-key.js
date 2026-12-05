@@ -31,7 +31,7 @@
  */
 const { Pool } = require('pg');
 
-const BATCH = parseInt(process.env.BATCH || '20000', 10);
+const BATCH = parseInt(process.env.BATCH || '5000', 10); // ~5s of row locks per batch on production; crawls touching those rows wait
 const PAUSE_MS = parseInt(process.env.PAUSE_MS || '200', 10);
 const MAX_OUTBOX = parseInt(process.env.MAX_OUTBOX || '40000', 10);
 const POLL_MS = parseInt(process.env.POLL_MS || '20000', 10);

@@ -83,12 +83,10 @@ column those writes fail (logged, not fatal) and the outcome columns stop updati
    copy, ~800 rows/s, every update writing an entry in each jobs index), and a crawl upserting one
    of those rows waits that long: start with `BATCH=5000` in production and watch crawl latency.
    Expect a dead tuple per filled row; autovacuum cleans up behind it.
-4. `0011_jobs_posting_key_index`: `CREATE INDEX CONCURRENTLY ... (posting_key) WHERE removed_at IS
-   NULL`.
-
-`db-migrate.js up` applies every pending file, so to keep 0011 after the backfill, apply from a
-checkout without 0011 first (or accept 0011 early: everything still works, the backfill's updates
-just stop being HOT and write an index entry each).
+4. `0011_jobs_posting_key_index` ships in a follow-up PR, merged only after the backfill finishes:
+   `CREATE INDEX CONCURRENTLY ... (posting_key) WHERE removed_at IS NULL`. Building it first would
+   halve the backfill's speed (every update would also write that index). `db-migrate.js up`
+   applies every pending file, which is why the index is not in the same PR.
 
 The index is **not unique**: one board still exists as several company rows, so one posting can be
 live under each. `node scripts/posting-key-duplicates.js` (read-only) counts them and lists the
