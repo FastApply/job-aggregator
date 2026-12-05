@@ -179,3 +179,37 @@ test('migration 0008 adds companies.empty_since, nullable with no default (no ta
   assert.equal(m.noTransaction, false);
   assert.deepEqual(m.statements, ['ALTER TABLE companies ADD COLUMN IF NOT EXISTS empty_since timestamptz']);
 });
+
+test('migration 0009 builds the url hash index online', () => {
+  const m = load(DIR).find((x) => x.version === '0009');
+  assert.equal(m.name, 'jobs_url_hash_index');
+  assert.equal(m.noTransaction, true);
+  assert.deepEqual(m.statements, ['CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_url_hash ON jobs USING hash (url)']);
+});
+
+test('migration 0010 adds posting_key (nullable, no default) and its trigger, in one transaction', () => {
+  const m = load(DIR).find((x) => x.version === '0010');
+  assert.equal(m.name, 'jobs_posting_key');
+  assert.equal(m.noTransaction, false, 'trigger function and trigger go in a transactional file');
+  assert.equal(m.statements.length, 3);
+  const [col, fn, trig] = m.statements;
+  assert.equal(col, 'ALTER TABLE jobs ADD COLUMN IF NOT EXISTS posting_key text');
+  // the whole plpgsql function is ONE statement despite its inner semicolons
+  assert.match(fn, /^CREATE OR REPLACE FUNCTION jobs_set_posting_key\(\) RETURNS trigger AS \$\$[\s\S]*END \$\$ LANGUAGE plpgsql$/);
+  assert.match(fn, /c\.ats \|\| ':' \|\| lower\(c\.ats_slug\) \|\| ':' \|\| NEW\.external_id\s+INTO NEW\.posting_key/);
+  assert.match(fn, /WHERE c\.id = NEW\.company_id/);
+  assert.match(trig, /^CREATE OR REPLACE TRIGGER trig_jobs_posting_key\s+BEFORE INSERT OR UPDATE OF company_id, external_id ON jobs\s+FOR EACH ROW EXECUTE FUNCTION jobs_set_posting_key\(\)$/);
+});
+
+test('posting_key is not watched by the search-index trigger, so filling it never re-queues indexing', () => {
+  const defs = load(DIR).filter((x) => x.statements.some((s) => /FUNCTION jobs_mark_index_dirty\(\)/.test(s)));
+  assert.ok(defs.length >= 1);
+  const latest = defs[defs.length - 1].statements.find((s) => /FUNCTION jobs_mark_index_dirty\(\)/.test(s));
+  assert.ok(defs[defs.length - 1].version < '0010', 'no later migration redefines the index trigger');
+  assert.match(latest, /NEW\.url/, 'sanity: this is the watched-column list');
+  assert.ok(!/posting_key/.test(latest), 'posting_key not in the watched columns');
+  const schema = fs.readFileSync(path.join(__dirname, '../src/db/schema.js'), 'utf8');
+  const start = schema.indexOf('FUNCTION jobs_mark_index_dirty');
+  assert.ok(!/posting_key/.test(schema.slice(start, schema.indexOf('LANGUAGE plpgsql', start))), 'nor in schema.js');
+});
+
