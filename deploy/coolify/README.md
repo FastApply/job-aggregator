@@ -64,6 +64,37 @@ column those writes fail (logged, not fatal) and the outcome columns stop updati
   (read-only) prints what rule A would remove now by platform, which companies the guard holds, and
   the rule B candidates with their live job counts.
 
+**Job identity, Phase 1.5 (`jobs.posting_key`, URL lookup).** No code depends on these yet. Order:
+
+1. `0009_jobs_url_hash_index`: `CREATE INDEX CONCURRENTLY ... USING hash (url)`. Does not block
+   writes but reads the whole table and can take a long time (37 s on the idle 13.7M-row laptop
+   copy; expect far longer under production load). Run it once the large removal cleanup has
+   finished. A failed build leaves an INVALID index: `DROP INDEX CONCURRENTLY idx_jobs_url_hash`
+   and rerun.
+2. `0010_jobs_posting_key`: the nullable column plus a trigger that keys every new row (and a row
+   whose company_id or external_id changes) as `<ats>:<lower(ats_slug)>:<external_id>`.
+   Catalog-only, milliseconds; lock_timeout 5s.
+3. `scripts/backfill-posting-key.js`: dry run first (counts), then `APPLY=1` for live rows, then
+   optionally `APPLY=1 ALL=1` for removed ones. Primary-key ranges of `BATCH` (20000) rows,
+   `FOR UPDATE SKIP LOCKED` (never waits on a crawl), `PAUSE_MS` (200) between batches, waits while
+   the search outbox is at `MAX_OUTBOX`. posting_key is not an index-watched column, so nothing is
+   queued for re-indexing. Safe to stop and rerun; it prints how many live rows it left.
+   Each batch holds its rows' locks until it commits (about 15 s per 12k live rows on the laptop
+   copy, ~800 rows/s, every update writing an entry in each jobs index), and a crawl upserting one
+   of those rows waits that long: start with `BATCH=5000` in production and watch crawl latency.
+   Expect a dead tuple per filled row; autovacuum cleans up behind it.
+4. `0011_jobs_posting_key_index`: `CREATE INDEX CONCURRENTLY ... (posting_key) WHERE removed_at IS
+   NULL`.
+
+`db-migrate.js up` applies every pending file, so to keep 0011 after the backfill, apply from a
+checkout without 0011 first (or accept 0011 early: everything still works, the backfill's updates
+just stop being HOT and write an index entry each).
+
+The index is **not unique**: one board still exists as several company rows, so one posting can be
+live under each. `node scripts/posting-key-duplicates.js` (read-only) counts them and lists the
+company groups; merging those rows is Phase 2. Only when it reports zero does a UNIQUE index on
+posting_key (CONCURRENTLY, then drop `idx_jobs_posting_key_live`) become the constraint.
+
 Env templates: `web.env.example`, `worker.env.example`, `ingest.env.example`. The values live in Coolify only.
 
 ## The ingest app
