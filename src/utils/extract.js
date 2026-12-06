@@ -15,7 +15,10 @@ const { jobStatesHybrid } = require('./hybrid-work');
 // Verdict audit, 2026-11-20 11h: Ramp's "Fertility HRA (up to $10,000 per year)" and Lennar's "up to
 // $30,000 in Adoption Assistance" were stored as $10,000 and $30,000 a year and refused against
 // the candidates' salary floors. Same words as BENEFIT_NAMED in the backend.
-const NOT_PAY = /\b(?:bonus(?:es)?|commissions?|sign(?:ing|[\s-]on)|stipend|allowance|tuition|reimburs\w*|relocation|referral|revenue|budget|funding|raised|valuation|quota|equity|401\(?k\)?|deposit|fees?|hra|hsa|fsa|lsa|fertility|adoption|surrogacy|family[\s-]forming|childcare|wellness|assistance|(?:life|disability|ad&d|accident)\s+insurance|insurance\s+coverage)\b/i;
+// Verdict audit, 2026-12-06 02h: ARCO's "Scholarship for associates' children up to $28,000 per
+// child" was stored as its Project Manager's "$28,000/yr" and refused against a $103,500 floor.
+// Same word as NOT_THE_PAY in the backend.
+const NOT_PAY = /\b(?:bonus(?:es)?|commissions?|sign(?:ing|[\s-]on)|stipend|allowance|tuition|reimburs\w*|relocation|referral|revenue|budget|funding|raised|valuation|quota|equity|401\(?k\)?|deposit|fees?|hra|hsa|fsa|lsa|fertility|adoption|surrogacy|family[\s-]forming|childcare|wellness|assistance|(?:life|disability|ad&d|accident)\s+insurance|insurance\s+coverage|scholarships?)\b/i;
 // Money named for what it is just after the figure. Verdict audit, 2026-11-23 03h: HireBoost's Paid
 // Media Manager ("campaigns ... averaging $30K–$50K/month in ad spend per client portfolio"; "Salary:
 // $3,000–$3,500 USD/month") was stored as paying $30,000 - $50,000 a month and passed a $55,000
@@ -32,6 +35,9 @@ const TOWARDS_AFTER = /^[^.;•$£€\d]{0,30}?\btowards?\b/i;
 // was stored as a £550 monthly salary (same run). Same reach as NEAR_BEFORE in the backend.
 const NEAR_BEFORE = 30;
 const STUDENT_DEBT = /\b(?:student\s+(?:debt|loans?)|debt)\b(?:\s+pay\s*down)?/gi;
+// A benefit with the word "salary" in it, read like STUDENT_DEBT: an Australian "Salary packaging up
+// to $15,900 tax free" is a capped tax benefit, not pay (verdict audit, 2026-12-06 02h).
+const SALARY_BENEFIT = /\bsalary\s+(?:packaging|sacrific\w*)\b/gi;
 const OTHER_MONEY_REACH = 200;
 const SENTENCE_START = /(?:[.!?]\s+(?=[A-Z])|\n|•)/g;
 const MONEY_FIGURE = /(?:[$£€]|[AC]\$)\s*\d[\d,]*(?:\.\d+)?\s*[kK]?/g;
@@ -48,7 +54,7 @@ function isOtherMoney(text, match) {
   for (const m of head.matchAll(SENTENCE_START)) from = m.index + m[0].length;
   for (const m of head.matchAll(MONEY_FIGURE)) from = Math.max(from, m.index + m[0].length);
   const raw = head.slice(from);
-  const before = raw.replace(STUDENT_DEBT, ' ');
+  const before = raw.replace(STUDENT_DEBT, ' ').replace(SALARY_BENEFIT, ' ');
   const tail = text.slice(match.index + match[0].length).split(/[.!?]\s|\n|•/, 1)[0].slice(0, 60);
   const near = before.slice(-NEAR_BEFORE);
   const namedNear = NOT_PAY.test(near) && !IS_PAY.test(near);
