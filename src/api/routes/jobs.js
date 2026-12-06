@@ -7,6 +7,9 @@ const { recordSearchDemand, getTopDemand } = require('../searchDemand');
 const { parsePostedWindow } = require('../../utils/posted-window');
 const logger = require('../../logger');
 const retire = require('../../db/repositories/jobs-retire');
+// Live and confirmed by a crawl within the window (migration 0013); SEARCHABLE_BARE for unaliased jobs.
+const { SEARCHABLE } = require('../../db/repositories/jobs');
+const SEARCHABLE_BARE = SEARCHABLE.replace(/j\./g, '');
 
 const router = Router();
 
@@ -218,7 +221,7 @@ router.get('/api/companies', async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;
   const offset = (page - 1) * limit;
 
-  const clauses = ['j.removed_at IS NULL'];
+  const clauses = [SEARCHABLE];
   const params = [];
 
   if (req.query.q) {
@@ -279,7 +282,7 @@ router.get('/api/companies/:id', async (req, res) => {
       COUNT(j.id) as job_count,
       COUNT(j.id) FILTER (WHERE j.is_remote = true) as remote_job_count,
       COUNT(j.id) FILTER (WHERE j.visa_sponsorship = 'yes') as visa_job_count
-    FROM companies c LEFT JOIN jobs j ON j.company_id = c.id AND j.removed_at IS NULL
+    FROM companies c LEFT JOIN jobs j ON j.company_id = c.id AND ${SEARCHABLE}
     WHERE c.id = ?
     GROUP BY c.id`,
     [req.params.id]
@@ -323,16 +326,16 @@ async function loadFacets() {
 
   const [empTypes, expLevels, atsPlatforms, workModes] = await Promise.all([
     query(`SELECT employment_type, COUNT(*) as count FROM jobs
-      WHERE removed_at IS NULL AND employment_type IS NOT NULL
+      WHERE ${SEARCHABLE_BARE} AND employment_type IS NOT NULL
       GROUP BY employment_type ORDER BY count DESC`),
     query(`SELECT experience_level, COUNT(*) as count FROM jobs
-      WHERE removed_at IS NULL AND experience_level IS NOT NULL
+      WHERE ${SEARCHABLE_BARE} AND experience_level IS NOT NULL
       GROUP BY experience_level ORDER BY count DESC`),
     query(`SELECT ats, COUNT(*) as count FROM jobs
-      WHERE removed_at IS NULL
+      WHERE ${SEARCHABLE_BARE}
       GROUP BY ats ORDER BY count DESC`),
     query(`SELECT workplace_type, COUNT(*) as count FROM jobs
-      WHERE removed_at IS NULL AND workplace_type IS NOT NULL
+      WHERE ${SEARCHABLE_BARE} AND workplace_type IS NOT NULL
       GROUP BY workplace_type ORDER BY count DESC`),
   ]);
   return {

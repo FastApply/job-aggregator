@@ -51,8 +51,12 @@ function massRemovalHeld(doomed, live) {
  * Build WHERE clauses from filters.
  * Returns { clauses: string[], params: any[], needsJoin: boolean }
  */
+// What search shows: live, and confirmed by a crawl within the window (migration 0013,
+// src/tasks/mark-unverified.js). SQLite (local dev) has no unverified_at column.
+const SEARCHABLE = isPostgres ? 'j.removed_at IS NULL AND j.unverified_at IS NULL' : 'j.removed_at IS NULL';
+
 function buildFilters(filters = {}) {
-  const clauses = ['j.removed_at IS NULL'];
+  const clauses = [SEARCHABLE];
   const params = [];
   let needsJoin = false;
 
@@ -525,7 +529,7 @@ const jobsRepo = {
     const { clauses, params, needsJoin } = buildFilters(filters);
 
     // For unfiltered counts on Postgres, use fast estimated count
-    const isUnfiltered = clauses.length === 1 && clauses[0] === 'j.removed_at IS NULL';
+    const isUnfiltered = clauses.length === 1 && clauses[0] === SEARCHABLE;
     if (isUnfiltered && isPostgres) {
       const { rows } = await query(
         "SELECT reltuples::bigint AS count FROM pg_class WHERE relname = 'jobs'"
@@ -909,3 +913,4 @@ module.exports.ABSENT_LIMIT = ABSENT_LIMIT;
 module.exports.ABSENT_REASON = ABSENT_REASON;
 module.exports.absenceRemovalSkipAts = absenceRemovalSkipAts;
 module.exports.massRemovalHeld = massRemovalHeld;
+module.exports.SEARCHABLE = SEARCHABLE;
