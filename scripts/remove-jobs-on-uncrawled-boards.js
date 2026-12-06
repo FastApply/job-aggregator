@@ -16,6 +16,11 @@
  *   DATABASE_URL=... node scripts/remove-jobs-on-uncrawled-boards.js                        # dry run
  *   DATABASE_URL=... APPLY=1 node scripts/remove-jobs-on-uncrawled-boards.js                # boards
  *   DATABASE_URL=... SCOPE=direct APPLY=1 node scripts/remove-jobs-on-uncrawled-boards.js   # direct jobs
+ *   DATABASE_URL=... SCOPE=simplify APPLY=1 node scripts/remove-jobs-on-uncrawled-boards.js # simplify jobs
+ *
+ * SCOPE=simplify: ats='simplify' rows, a one-time import of Simplify's corpus (last added 2026-09-16)
+ * hung off placeholder companies no crawler reads, so none was seen since. Owner's decision
+ * 2026-12-06: remove them (653k live), removed_reason='simplify_not_crawled', boards kept.
  *
  * Paced on the search outbox: every removed job must also be deleted from the index, so the run
  * waits whenever jobs.index_dirty_at holds MAX_OUTBOX rows (a 1M-row burst once pushed search lag
@@ -32,22 +37,30 @@ const COMPANY_CHUNK = parseInt(process.env.COMPANY_CHUNK || '200', 10);
 const REASON = 'board_not_crawled';
 const DIRECT_REASON = 'direct_not_crawled';
 
-// Every live ats='direct' job, in bounded batches (idx_jobs_ats_active covers ats WHERE removed_at IS NULL).
-const REMOVE_DIRECT_SQL = `
-  UPDATE jobs SET removed_at = NOW(), removed_reason = '${DIRECT_REASON}'
-   WHERE id IN (SELECT id FROM jobs WHERE ats = 'direct' AND removed_at IS NULL LIMIT $1)`;
+// Platforms no crawler of ours refreshes: every live job of that ats goes, in bounded batches
+// (idx_jobs_ats_active covers ats WHERE removed_at IS NULL).
+const ATS_SCOPES = { direct: 'direct_not_crawled', simplify: 'simplify_not_crawled' };
+const removeAtsSql = (ats) => {
+  if (!ATS_SCOPES[ats]) throw new Error(`unknown scope ${ats}`);
+  return `
+  UPDATE jobs SET removed_at = NOW(), removed_reason = '${ATS_SCOPES[ats]}'
+   WHERE id IN (SELECT id FROM jobs WHERE ats = '${ats}' AND removed_at IS NULL LIMIT $1)`;
+};
+const REMOVE_DIRECT_SQL = removeAtsSql('direct');
 
-async function removeDirect(q, { batch = BATCH, maxOutbox = MAX_OUTBOX, pollMs = POLL_MS,
+async function removeAts(q, ats, { batch = BATCH, maxOutbox = MAX_OUTBOX, pollMs = POLL_MS,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} } = {}) {
+  const sql = removeAtsSql(ats);
   let removed = 0;
   for (;;) {
     await waitForOutbox(q, { maxOutbox, pollMs, sleep, log });
-    const r = await q(REMOVE_DIRECT_SQL, [batch]);
+    const r = await q(sql, [batch]);
     removed += r.rowCount;
-    if (removed % 100000 < batch) log(`  direct removed ${removed.toLocaleString()}`);
+    if (removed % 100000 < batch) log(`  ${ats} removed ${removed.toLocaleString()}`);
     if (r.rowCount < batch) return removed;
   }
 }
+const removeDirect = (q, opts) => removeAts(q, 'direct', opts);
 
 // One batch: up to `limit` live, non-direct jobs of the given boards. Selected by primary key in a
 // subquery so the UPDATE stays bounded however many jobs a board holds.
@@ -97,7 +110,7 @@ async function dryRun(q) {
   return rows;
 }
 
-module.exports = { removeAll, removeDirect, dryRun, uncrawledBoards, REMOVE_SQL, REMOVE_DIRECT_SQL, REASON, DIRECT_REASON };
+module.exports = { removeAll, removeDirect, removeAts, removeAtsSql, ATS_SCOPES, dryRun, uncrawledBoards, REMOVE_SQL, REMOVE_DIRECT_SQL, REASON, DIRECT_REASON };
 
 if (require.main === module) {
   (async () => {
@@ -108,13 +121,15 @@ if (require.main === module) {
     try {
       await client.query('SET statement_timeout = 0');
       const q = (sql, params) => client.query(sql, params);
-      if (process.env.SCOPE === 'direct') {
-        const { rows: [d] } = await q(`SELECT count(*)::int AS n FROM jobs WHERE ats = 'direct' AND removed_at IS NULL`);
-        console.log(`live ats='direct' jobs: ${d.n.toLocaleString()}`);
+      const scope = process.env.SCOPE;
+      if (scope) {
+        if (!ATS_SCOPES[scope]) throw new Error(`SCOPE must be one of ${Object.keys(ATS_SCOPES).join(', ')}`);
+        const { rows: [d] } = await q(`SELECT count(*)::int AS n FROM jobs WHERE ats = $1 AND removed_at IS NULL`, [scope]);
+        console.log(`live ats='${scope}' jobs: ${d.n.toLocaleString()}`);
         if (process.env.APPLY !== '1') { console.log('\nDRY RUN: nothing removed. APPLY=1 to remove.'); return; }
         const t0 = Date.now();
-        const n = await removeDirect(q, { log: (s) => console.log(s) });
-        console.log(`\nremoved ${n.toLocaleString()} direct jobs (removed_reason='${DIRECT_REASON}') in ${Math.round((Date.now() - t0) / 60000)} min.`);
+        const n = await removeAts(q, scope, { log: (s) => console.log(s) });
+        console.log(`\nremoved ${n.toLocaleString()} ${scope} jobs (removed_reason='${ATS_SCOPES[scope]}') in ${Math.round((Date.now() - t0) / 60000)} min.`);
         return;
       }
       const rows = await dryRun(q);

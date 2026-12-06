@@ -65,3 +65,21 @@ test('SCOPE=direct removes every live direct job in bounded, paced batches, tagg
   assert.equal(left, 0);
   assert.equal(outboxChecks, 3, 'the outbox is checked before every batch');
 });
+
+test('SCOPE=simplify removes ats=simplify jobs tagged simplify_not_crawled; unknown scopes are refused', async () => {
+  const { removeAts, removeAtsSql, ATS_SCOPES } = require('../scripts/remove-jobs-on-uncrawled-boards');
+  assert.equal(ATS_SCOPES.simplify, 'simplify_not_crawled');
+  const sql = removeAtsSql('simplify');
+  assert.match(sql, /removed_reason = 'simplify_not_crawled'/);
+  assert.match(sql, /ats = 'simplify' AND removed_at IS NULL LIMIT \$1/);
+  assert.ok(!/DELETE/i.test(sql));
+  assert.throws(() => removeAtsSql("greenhouse'; --"), /unknown scope/);
+  let left = 7; let seen = '';
+  const q = async (s, params) => {
+    if (/index_dirty_at IS NOT NULL/.test(s)) return { rows: [{ n: 0 }] };
+    if (/UPDATE jobs SET removed_at/.test(s)) { seen = s; const n = Math.min(left, params[0]); left -= n; return { rowCount: n }; }
+    throw new Error(s);
+  };
+  assert.equal(await removeAts(q, 'simplify', { batch: 3, sleep: async () => {} }), 7);
+  assert.match(seen, /ats = 'simplify'/);
+});
