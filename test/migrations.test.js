@@ -221,3 +221,11 @@ test('migration 0011 indexes live posting_keys online, not unique until Phase 2 
   assert.deepEqual(m.statements, ['CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_posting_key_live ON jobs (posting_key) WHERE removed_at IS NULL']);
   assert.ok(!/UNIQUE/i.test(m.statements[0]));
 });
+
+test('migration 0012 also fires the posting_key trigger on removed_at, so a revived job gets its key', () => {
+  const m = load(DIR).find((x) => x.version === '0012');
+  assert.equal(m.name, 'posting_key_on_revive');
+  assert.equal(m.noTransaction, false);
+  assert.equal(m.statements.length, 1, 'trigger only: no table scan inside the migration');
+  assert.match(m.statements[0], /^CREATE OR REPLACE TRIGGER trig_jobs_posting_key\s+BEFORE INSERT OR UPDATE OF company_id, external_id, removed_at ON jobs\s+FOR EACH ROW EXECUTE FUNCTION jobs_set_posting_key\(\)$/);
+});

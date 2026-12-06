@@ -26,7 +26,7 @@
  * Rows whose company has no ats or slug (or an empty external_id) cannot be keyed and stay NULL;
  * the dry run counts them.
  *
- * Env: APPLY, ALL, BATCH (20000), PAUSE_MS (200), MAX_OUTBOX (40000), POLL_MS (20000),
+ * Env: APPLY, ALL, BATCH (5000), PAUSE_MS (200), MAX_OUTBOX (40000), POLL_MS (20000),
  *      MIN_ID (1), MAX_ID (current max id).
  */
 const { Pool } = require('pg');
