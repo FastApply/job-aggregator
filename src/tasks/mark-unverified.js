@@ -48,7 +48,10 @@ const BOARDS_SQL = `
      AND (last_crawl_ok_at IS NULL
           OR last_crawl_ok_at < now() - make_interval(days => $2)
           OR last_crawl_outcome = 'partial'
-          OR ats = ANY($3::text[]))
+          OR ats = ANY($3::text[])
+          -- a main board crawled through several sites: absence is not counted for it
+          -- (src/db/repositories/jobs.js, held 'multi_source'), so this pass is its cleanup.
+          OR id IN (SELECT canonical_id FROM companies WHERE canonical_id IS NOT NULL AND status = 'active'))
    ORDER BY id LIMIT 5000`;
 
 // Up to $4 stale jobs of one chunk of boards. Sets index_dirty_at itself: unverified_at is not a
