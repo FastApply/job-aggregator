@@ -128,6 +128,24 @@ check: within ±10%; count by `origin`: `ingest:<source>` here, `local_promote` 
 promoter). The overlap is harmless: both sides match boards on `(ats, lower(ats_slug))` before
 inserting, and on `career_url` at insert. Stop the laptop cron only after the week passes the check.
 
+## Unverified jobs leave search (Phase 1.6)
+
+A live job no crawl has confirmed for `UNVERIFIED_AFTER_DAYS` (7) is marked `jobs.unverified_at` by the
+worker (`src/tasks/mark-unverified.js`) and deleted from the index; the API's Postgres paths filter it
+too. A crawl that sees it again clears the mark (trigger, migration 0013) and it is back within one
+sync tick. Nothing is deleted.
+
+Rollout order matters: the web and worker code read `unverified_at`, so the column must exist first.
+1. `node scripts/db-migrate.js up --yes` (0013 column + trigger, seconds; 0014 partial index, online).
+2. Deploy web and worker (stop the worker first).
+3. Worker env: `UNVERIFIED_MARK=1`. Optional: `UNVERIFIED_EXEMPT_ATS` (default `workday`; set to empty
+   once Workday crawls work), `UNVERIFIED_AFTER_DAYS` (7).
+
+The first pass marks the backlog paced on the search outbox (40k), so expect a few hours. Count:
+`SELECT ats, count(*) FROM jobs WHERE unverified_at IS NOT NULL AND removed_at IS NULL GROUP BY 1`.
+Undo: unset `UNVERIFIED_MARK`, then `UPDATE jobs SET unverified_at = NULL, index_dirty_at = now() WHERE
+unverified_at IS NOT NULL` in batches.
+
 ## The one rule: exactly one worker
 
 Search stays current through one outbox column, `jobs.index_dirty_at`. The worker ships dirty rows

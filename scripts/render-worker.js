@@ -355,3 +355,31 @@ async function runQualityReport() {
   setTimeout(runQualityReport, 15 * 60 * 1000);
 }
 if (process.env.QUALITY_REPORT_HOUR) setTimeout(runQualityReport, 10 * 60 * 1000);
+
+// Freshness, Phase 1.6 (src/tasks/mark-unverified.js): hide from search the live jobs no crawl has
+// confirmed for UNVERIFIED_AFTER_DAYS, Workday exempt by default. One pass, then the next an hour
+// after it ends. Off unless UNVERIFIED_MARK=1, and a no-op until migration 0013 is applied. Its own
+// connection without a statement timeout: a pass waits on the search outbox between chunks.
+async function runMarkUnverified() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'mark-unverified' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const { rows: [c] } = await q(`SELECT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name = 'jobs' AND column_name = 'unverified_at') AS ok`);
+    if (!c.ok) logger.warn('mark-unverified: jobs.unverified_at missing, apply migration 0013 first');
+    else {
+      const t0 = Date.now();
+      const r = await require('../src/tasks/mark-unverified').markUnverified(q, {
+        log: (m) => logger.info(m), shouldStop: () => shuttingDown });
+      logger.info({ ...r, minutes: Math.round((Date.now() - t0) / 60000) }, 'mark-unverified pass done');
+    }
+  } catch (e) { logger.error({ err: e.message }, 'mark-unverified error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runMarkUnverified, 60 * 60 * 1000);
+}
+if (process.env.UNVERIFIED_MARK === '1') setTimeout(runMarkUnverified, 7 * 60 * 1000);

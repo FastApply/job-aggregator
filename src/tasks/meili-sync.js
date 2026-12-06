@@ -12,7 +12,8 @@
  * upserts on primary key so a duplicate costs nothing.
  *
  * Soft-deleted rows (removed_at set) are deleted from the index rather than indexed, so the
- * board never surfaces a dead posting.
+ * board never surfaces a dead posting. So are unverified rows (unverified_at set, migration 0013):
+ * live, but no crawl has confirmed them within the window.
  */
 const { query } = require('../db/connection');
 const meili = require('../utils/meili');
@@ -78,7 +79,7 @@ async function syncMeili() {
               j.is_remote, j.remote_worldwide, j.ats, j.url,
               j.salary_min, j.salary_max, j.salary_currency, j.salary_interval,
               j.salary_min_annual, j.salary_max_annual,
-              j.posted_at, j.first_seen_at, j.removed_at, j.company_id,
+              j.posted_at, j.first_seen_at, j.removed_at, j.unverified_at, j.company_id,
               j.index_dirty_at::text AS dirty_txt,
               c.company_name, c.domain, c.ats_slug, c.logo_url
          FROM jobs j
@@ -92,9 +93,11 @@ async function syncMeili() {
     // A feed twin of a live ATS row is never indexed (see utils/feed-twins.js): its labels and
     // location are the feed's, and an unlabeled twin slips through the very filter the ATS row
     // fails. It is deleted from the index like a dead row, so a twin already there leaves too.
-    const twins = await findFeedTwins(rows.filter((r) => !r.removed_at), query);
-    const live = rows.filter((r) => !r.removed_at && !twins.has(r.id));
-    const dead = rows.filter((r) => r.removed_at || twins.has(r.id));
+    // An unverified job (no crawl confirmed it within the window, src/tasks/mark-unverified.js)
+    // leaves the index the same way, and returns when a crawl sees it and the trigger re-dirties it.
+    const twins = await findFeedTwins(rows.filter((r) => !r.removed_at && !r.unverified_at), query);
+    const live = rows.filter((r) => !r.removed_at && !r.unverified_at && !twins.has(r.id));
+    const dead = rows.filter((r) => r.removed_at || r.unverified_at || twins.has(r.id));
 
     if (live.length) await meili.addDocuments(live.map(meili.toDocument));
     if (dead.length) await meili.deleteDocuments(dead.map((r) => r.id));
@@ -162,7 +165,7 @@ async function syncDirtyCompanies() {
                 j.posted_at, j.first_seen_at, j.company_id,
                 c.company_name, c.domain, c.ats_slug, c.logo_url
            FROM jobs j JOIN companies c ON c.id = j.company_id
-          WHERE j.company_id = $1 AND j.removed_at IS NULL AND j.id > $2
+          WHERE j.company_id = $1 AND j.removed_at IS NULL AND j.unverified_at IS NULL AND j.id > $2
           ORDER BY j.id LIMIT 1000`,
         [co.id, after]
       );
