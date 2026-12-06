@@ -23,8 +23,8 @@ function fake({ boards, jobs, outbox = [0] }) {
         && (b.okAt == null || b.okAt < days(d) || b.outcome === 'partial' || always.includes(b.ats))).map((b) => ({ id: b.id })) };
     }
     if (sql === MARK_SQL) {
-      const [ids, d, exempt] = params; let n = 0;
-      for (const j of jobs) if (ids.includes(j.board) && !j.removed && !j.unverified && j.seen < days(d) && !exempt.includes(j.ats)) { j.unverified = true; j.dirty = true; n++; }
+      const [ids, d, exempt, limit] = params; let n = 0;
+      for (const j of jobs) if (n < limit && ids.includes(j.board) && !j.removed && !j.unverified && j.seen < days(d) && !exempt.includes(j.ats)) { j.unverified = true; j.dirty = true; n++; }
       return { rowCount: n };
     }
     throw new Error(`unexpected ${sql}`);
@@ -90,6 +90,17 @@ test('waits while the search outbox is over the limit, and stops cleanly on shut
   assert.equal(r.marked, 0);
 });
 
+test('a board chunk with more stale jobs than one batch is marked in capped statements, checking the outbox between them', async () => {
+  const boards = [{ id: 1, ats: 'workable', okAt: null }];
+  const jobs = Array.from({ length: 7 }, () => ({ board: 1, ats: 'workable', seen: D(30) }));
+  const f = fake({ boards, jobs });
+  const r = await markUnverified(f.q, { env: {}, batch: 3, sleep: async () => {} });
+  assert.equal(r.marked, 7);
+  assert.equal(f.calls.filter((c) => c === 'mark').length, 3, '3 + 3 + 1');
+  const marks = f.calls.map((c, i) => (c === 'mark' ? i : -1)).filter((i) => i >= 0);
+  assert.ok(marks.every((i) => f.calls[i - 1] === 'outbox'), 'the outbox is checked before every statement');
+});
+
 test('config: 7 days and Workday exempt by default', () => {
   assert.deepEqual(config({}), { days: 7, exempt: ['workday'], always: [] });
   assert.deepEqual(config({ ABSENCE_REMOVAL_SKIP_ATS: 'Workday, taleo' }).always, ['taleo']);
@@ -99,6 +110,7 @@ test('the SQL: marks set index_dirty_at themselves and never touch removed or ex
   assert.match(MARK_SQL, /SET unverified_at = now\(\), index_dirty_at = now\(\)/);
   assert.match(MARK_SQL, /removed_at IS NULL AND unverified_at IS NULL/);
   assert.match(MARK_SQL, /ats <> ALL\(\$3::text\[\]\)/);
+  assert.match(MARK_SQL, /LIMIT \$4\)/);
   assert.match(UNMARK_SQL, /SET unverified_at = NULL, index_dirty_at = now\(\)/);
   assert.match(BOARDS_SQL, /last_crawl_outcome = 'partial'/);
   assert.ok(![MARK_SQL, UNMARK_SQL].some((s) => /DELETE|removed_at = /i.test(s)), 'nothing is removed');
