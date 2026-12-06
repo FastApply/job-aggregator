@@ -23,12 +23,16 @@
  * Paced on the search outbox like every bulk writer here: each marked job is an index delete.
  *
  * Env: UNVERIFIED_AFTER_DAYS (7), UNVERIFIED_EXEMPT_ATS ('workday'), UNVERIFIED_CHUNK (300 boards),
- *      MAX_OUTBOX (40000), POLL_MS (20000).
+ *      UNVERIFIED_BATCH (5000 jobs per statement), MAX_OUTBOX (40000), POLL_MS (20000).
  */
 const MAX_OUTBOX = parseInt(process.env.MAX_OUTBOX || '40000', 10);
 const POLL_MS = parseInt(process.env.POLL_MS || '20000', 10);
 const CHUNK = parseInt(process.env.UNVERIFIED_CHUNK || '300', 10);
 const UNMARK_BATCH = 5000;
+// Jobs per statement. A chunk of boards can hold tens of thousands of stale jobs (the first pass in
+// prod pushed the outbox to 71k on a 40k limit), so each statement is capped and the outbox is
+// checked between statements, not only between board chunks.
+const MARK_BATCH = parseInt(process.env.UNVERIFIED_BATCH || '5000', 10);
 
 const list = (v) => String(v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
@@ -47,12 +51,15 @@ const BOARDS_SQL = `
           OR ats = ANY($3::text[]))
    ORDER BY id LIMIT 5000`;
 
-// One chunk of boards. Sets index_dirty_at itself: unverified_at is not a watched column.
+// Up to $4 stale jobs of one chunk of boards. Sets index_dirty_at itself: unverified_at is not a
+// watched column.
 const MARK_SQL = `
   UPDATE jobs SET unverified_at = now(), index_dirty_at = now()
-   WHERE company_id = ANY($1::int[]) AND removed_at IS NULL AND unverified_at IS NULL
-     AND last_seen_at < now() - make_interval(days => $2)
-     AND ats <> ALL($3::text[])`;
+   WHERE id IN (SELECT id FROM jobs
+                 WHERE company_id = ANY($1::int[]) AND removed_at IS NULL AND unverified_at IS NULL
+                   AND last_seen_at < now() - make_interval(days => $2)
+                   AND ats <> ALL($3::text[])
+                 LIMIT $4)`;
 
 // Marks that no longer apply: the platform became exempt, or the window grew. A job seen again is
 // cleared by the trigger already; this is the safety net for everything else.
@@ -75,7 +82,7 @@ async function waitForOutbox(q, { maxOutbox, pollMs, sleep, log }) {
 }
 
 /** One full pass: un-mark what no longer applies, then mark stale jobs board chunk by chunk. */
-async function markUnverified(q, { env = process.env, chunk = CHUNK, maxOutbox = MAX_OUTBOX, pollMs = POLL_MS,
+async function markUnverified(q, { env = process.env, chunk = CHUNK, batch = MARK_BATCH, maxOutbox = MAX_OUTBOX, pollMs = POLL_MS,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, shouldStop = () => false } = {}) {
   const { days, exempt, always } = config(env);
   let unmarked = 0;
@@ -92,11 +99,14 @@ async function markUnverified(q, { env = process.env, chunk = CHUNK, maxOutbox =
     if (!rows.length) break;
     after = rows[rows.length - 1].id;
     for (let i = 0; i < rows.length; i += chunk) {
-      if (shouldStop()) return { marked, unmarked, boards, stopped: true };
-      await waitForOutbox(q, { maxOutbox, pollMs, sleep, log });
       const ids = rows.slice(i, i + chunk).map((b) => b.id);
-      const r = await q(MARK_SQL, [ids, days, exempt]);
-      marked += r.rowCount;
+      for (;;) {
+        if (shouldStop()) return { marked, unmarked, boards, stopped: true };
+        await waitForOutbox(q, { maxOutbox, pollMs, sleep, log });
+        const r = await q(MARK_SQL, [ids, days, exempt, batch]);
+        marked += r.rowCount;
+        if (r.rowCount < batch) break;
+      }
       boards += ids.length;
     }
   }
