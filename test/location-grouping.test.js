@@ -51,7 +51,7 @@ test('an ambiguous country name keeps both readings of the region, inside the ci
   const f = filterFor('Atlanta, Georgia');
   assert.match(f, /^\(\(\(location_tokens = "atlanta"\) AND \(/);
   assert.match(f, /location_countries = "ge"/);
-  assert.match(f, /location_tokens = "ga" AND location_countries = "us"/);
+  assert.match(f, /location_tokens = "ga" AND \(location_countries = "us"/);
 });
 
 test('palestine is deliberately NOT ambiguous — ramallah binds to it', () => {

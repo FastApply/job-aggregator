@@ -94,6 +94,9 @@ test('a multi-word city whose name holds a state code keeps its bare postings', 
 
 // ---- The database fallback (jobs.js), run for real against an in-memory table ----------------
 
+let sqliteMissing = false;
+try { require('better-sqlite3'); } catch { sqliteMissing = 'better-sqlite3 is not installed'; }
+
 function databaseFinds(search, postings) {
   const Database = require('better-sqlite3');
   const { _buildFilters } = require('../src/db/repositories/jobs');
@@ -105,7 +108,7 @@ function databaseFinds(search, postings) {
   return db.prepare(`SELECT location FROM jobs j WHERE ${where}`).all(...params).map((r) => r.location);
 }
 
-test('the database fallback reads City, Region the same way', () => {
+test('the database fallback reads City, Region the same way', { skip: sqliteMissing }, () => {
   const postings = ['Portland, OR', 'Portland, Oregon', 'Portland', 'Portland, United States',
     'Portland, ME', 'Eugene, OR', 'New York, NY or San Carlos, CA'];
   assert.deepEqual(databaseFinds('Portland, Oregon', postings),
@@ -129,4 +132,72 @@ test('the re-index script picks only the postings whose tokens change', () => {
   assert.equal(needsResend({ location: 'Portland, OR' }), false);
   assert.equal(needsResend({ location: 'Austin, TX' }), false);
   assert.equal(needsResend({ location: null }), false);
+});
+
+// ---- Real postings carry work modes, codes without a country, and shared codes ----------------
+
+test('a work mode beside the city or its state code does not hide the posting', () => {
+  expectSearch('Portland, Oregon', {
+    shows: ['Portland, OR (Hybrid)', 'Portland, OR - Remote', 'Portland, OR, Remote', 'Portland OR',
+      'OR - Portland', 'Portland (On-site)', 'Portland - On-site', 'Portland (Remote in US)',
+      'Portland Or, United States'],
+  });
+  expectSearch('London, Ontario', { shows: ['London, ON (Hybrid)', 'London, ON - Remote'] });
+});
+
+test('a state code another country also uses keeps that city', () => {
+  expectSearch('Chennai, TN', { shows: ['Chennai, India', 'Chennai, TN, IN', 'Chennai'] });
+  expectSearch('Bhubaneswar, OR', { shows: ['Bhubaneswar, India'] });
+});
+
+test('Washington, DC is not Washington state', () => {
+  for (const search of ['Washington, DC', 'Washington, District of Columbia']) {
+    expectSearch(search, {
+      shows: ['Washington, DC', 'Washington, District of Columbia, United States'],
+      hides: ['Seattle, WA', 'Seattle, Washington', 'Spokane, Washington, United States'],
+    });
+  }
+});
+
+test('a state named inside the city, or inside another state, does not count', () => {
+  expectSearch('Kansas City, Kansas', {
+    shows: ['Kansas City, KS', 'Kansas City, Kansas'],
+    hides: ['Kansas City, MO', 'Kansas City, Missouri'],
+  });
+  expectSearch('Charleston, Virginia', { hides: ['Charleston, West Virginia', 'Charleston, WV'] });
+});
+
+test('naming the country keeps a posting that names only the city', { skip: sqliteMissing }, () => {
+  expectSearch('Portland, Oregon, United States', { shows: ['Portland', 'Portland, OR'] });
+  assert.deepEqual(
+    databaseFinds('Portland, Oregon, United States', ['Portland, OR', 'Portland, Oregon', 'Portland', 'Portland, ME']),
+    ['Portland, OR', 'Portland, Oregon', 'Portland']);
+});
+
+test('a remote search widens to the country of the city and its region, not of each word', () => {
+  const widened = (location, extra = {}) => {
+    const { filter } = buildFilter({ location, remote: 'true', ...extra });
+    return { filter, remote: filter.includes('remote_worldwide') };
+  };
+  assert.equal(widened('London, Ontario').remote, true);
+  assert.equal(widened('Portland, Oregon').remote, true);
+  const tbilisi = widened('Tbilisi, Georgia', {
+    _placeCountries: { 'tbilisi, georgia': ['ge'], georgia: ['us'] },
+  });
+  assert.equal(tbilisi.remote, true);
+  assert.ok(!/OR location_countries = "us" OR remote_worldwide/.test(tbilisi.filter));
+  assert.match(tbilisi.filter, /location_countries = "ge" OR remote_worldwide/);
+});
+
+test('the words "on" and "in" are not indexed as Ontario and Indiana', () => {
+  for (const posting of ['Portland (On-site)', 'ON-SITE, Portland', 'Remote in US']) {
+    const tokens = locationTokens(posting);
+    assert.equal(tokens.includes('on') || tokens.includes('in'), false, posting);
+  }
+  assert.equal(locationTokens('London, ON').includes('on'), true);
+  assert.equal(locationTokens('Portland, IN').includes('in'), true);
+  const { needsResend } = require('../scripts/requeue-or-word');
+  assert.equal(needsResend({ location: 'Portland (On-site)' }), true);
+  assert.equal(needsResend({ location: 'Remote in US' }), true);
+  assert.equal(needsResend({ location: 'London, ON' }), false);
 });

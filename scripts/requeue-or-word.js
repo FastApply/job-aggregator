@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Re-send the search documents whose location holds the word "or".
+ * Re-send the search documents whose location holds the word "or", "on" or "in".
  *
  *   DATABASE_URL=... NODE_ENV=production node scripts/requeue-or-word.js          # SHADOW
  *   DATABASE_URL=... NODE_ENV=production APPLY=1 node scripts/requeue-or-word.js  # armed
  *
- * locationTokens no longer indexes the English word "or" as Oregon's code (location-countries.js).
- * Documents already in the index keep the token until they are shipped again, and until then an
- * Oregon search still returns "New York, NY or San Carlos, CA".
+ * locationTokens no longer indexes these everyday words as Oregon's, Ontario's and Indiana's codes
+ * (location-countries.js). Documents already in the index keep the token until they are shipped
+ * again: until then an Oregon search still returns "New York, NY or San Carlos, CA", and
+ * "Portland, Oregon" misses "Portland (On-site)".
  *
  * Marks rows through the index_dirty_at outbox, throttled on outbox depth, so the worker's normal
  * sync loop ships them. Walks the primary key, resumable from CKPT.
@@ -21,7 +22,7 @@ const db = require('../src/db/connection');
 const longQuery = db.queryWithTimeout
   ? (sql, params) => db.queryWithTimeout(sql, params, 120000)
   : (sql, params) => db.query(sql, params);
-const { locationTokens } = require('../src/utils/location-countries');
+const { locationTokens, WORD_CODES } = require('../src/utils/location-countries');
 
 const APPLY = process.env.APPLY === '1';
 const BATCH = parseInt(process.env.BATCH || '20000', 10);
@@ -30,11 +31,7 @@ const POLL_MS = parseInt(process.env.POLL_MS || '20000', 10);
 const CKPT = process.env.CKPT || '/tmp/or-word-requeue.pos';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Each statement on its own dedicated client with a raised timeout. The first shadow run
-// (2026-09-26) died at 30% with "Query read timeout": a session-level `SET statement_timeout = 0`
-// only reaches whichever pooled connection ran it, so later queries kept the pool's 20s
-// client-side abort — which one slow range over the SSH tunnel exceeded. Retried with backoff,
-// as seed-salary-reindex.js does, so a blip costs a few seconds instead of the run.
+// Retried with backoff, so one slow range does not end the run.
 async function run(sql, params = []) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -47,10 +44,11 @@ async function run(sql, params = []) {
   }
 }
 
-/** Pure. Does this row's document lose the "or" token? */
+/** Pure. Does this row's document lose one of those tokens? */
 function needsResend(row) {
   const location = String(row.location || '');
-  return /\bor\b/i.test(location) && !locationTokens(location).includes('or');
+  const tokens = locationTokens(location);
+  return WORD_CODES.some((word) => new RegExp(`\\b${word}\\b`, 'i').test(location) && !tokens.includes(word));
 }
 
 async function outboxDepth() {

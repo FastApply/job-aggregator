@@ -304,28 +304,34 @@ function buildFilters(filters = {}) {
       return { sql: `(${countryEntries.map((e) => e.sql).join(' OR ')})`, entries: countryEntries };
     };
 
-    // "Portland, Oregon": the city AND the region, or a posting naming only the city. Mirrors
-    // cityRegionGroup in jobs-search.js; this path has no country column, so "only the city" is
-    // the city alone or followed by the region's country.
+    // "Portland, Oregon": the city AND the region, or a posting naming only the city. The same
+    // reading as cityRegionGroup in jobs-search.js, but narrower: this path has no country column,
+    // so "only the city" is the city alone or followed by the region's country.
     const cityRegionSql = (place) => {
       const like = (pattern) => ({ sql: 'j.location ILIKE ?', param: pattern });
       const countryNames = (codes) => codes.map((code) => NAME.get(code)).filter(Boolean);
       const any = (entries) => `(${entries.map((e) => e.sql).join(' OR ')})`;
 
       const city = clausesForTerm(place.city);
+      const named = (name) => (name === 'virginia'
+        ? {
+          sql: '(j.location ILIKE ? AND NOT j.location ILIKE ?)',
+          params: ['%virginia%', '%west virginia%'],
+        }
+        : like(`%${name}%`));
       const region = [
-        ...place.names.map((name) => like(`%${name}%`)),
+        ...place.names.map(named),
         // Capitals only, so Oregon's "OR" is not the word "or".
-        ...place.codes.map(([code]) => (isPostgres
-          ? { sql: "j.location ~ ('\\y' || ? || '\\y')", param: code.toUpperCase() }
-          : like(`%, ${code}%`))),
+        ...place.codes.flatMap(([code]) => (isPostgres
+          ? [{ sql: "j.location ~ ('\\y' || ? || '\\y')", param: code.toUpperCase() }]
+          : [like(`%, ${code}`), like(`%, ${code},%`), like(`%, ${code} %`)])),
         ...countryNames(place.countries).map((name) => like(`%${name}%`)),
-        like(place.city),
-        ...countryNames(place.within).map((name) => like(`${place.city}, ${name}`)),
+        ...(place.strict ? [] : [
+          like(place.city),
+          ...countryNames(place.within).map((name) => like(`${place.city}, ${name}`)),
+        ]),
       ];
-      const country = place.country ? countryNames([place.country]).flatMap(clausesForTerm) : [];
-      const sql = [any(city), any(region), ...(country.length ? [any(country)] : [])].join(' AND ');
-      return { sql: `(${sql})`, entries: [...city, ...region, ...country] };
+      return { sql: `(${any(city)} AND ${any(region)})`, entries: [...city, ...region] };
     };
 
     // Read one caller-supplied element into its closed groups. A country can close a run of
@@ -405,7 +411,7 @@ function buildFilters(filters = {}) {
     });
     if (groups.length > 0) {
       clauses.push(`(${groups.map((g) => g.sql).join(' OR ')})`);
-      for (const g of groups) for (const e of g.entries) params.push(e.param);
+      for (const g of groups) for (const e of g.entries) params.push(...(e.params || [e.param]));
     }
   }
 

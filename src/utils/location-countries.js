@@ -705,20 +705,31 @@ function locationTokens(text) {
       if (group) for (const a of group) out.add(a);
     }
   }
-  if (!writesOregon(text)) out.delete('or');
+  for (const code of WORD_CODES) if (!writesCode(text, code)) out.delete(code);
   return [...out];
 }
 
+// State and province codes that are also everyday words in a location: "or", "on-site", "in US".
+const WORD_CODES = ['or', 'on', 'in'];
+
 /**
- * "or" is Oregon in capitals ("Portland, OR") or standing alone ("Portland, Or"). Otherwise it is
- * the English word, and "New York, NY or San Carlos, CA" must not be found by an Oregon search.
+ * Such a word is the code in capitals ("London, ON"), standing alone ("Portland, Or"), or
+ * capitalised before a comma, a postcode or the end ("Salem Or 97301"). Otherwise it is the word,
+ * and "New York, NY or San Carlos, CA" must not be found by an Oregon search.
  */
-function writesOregon(text) {
+function writesCode(text, code) {
   const raw = String(text);
-  return /\bOR\b/.test(raw) || raw.split(/[,/|]|\s+-\s+/).some((seg) => /^\s*or\.?(\s+\d{5})?\s*$/i.test(seg));
+  const upper = code.toUpperCase();
+  const capitalised = upper[0] + code.slice(1);
+  const alone = new RegExp(`^\\s*${code}\\.?(\\s+\\d{5})?\\s*$`, 'i');
+  return new RegExp(`\\b${upper}\\b(?![- ]?SITE)`).test(raw)
+    || new RegExp(`\\b${capitalised}(?=\\s*(,|$|\\d{5}))`).test(raw)
+    || raw.split(/[,/|]|\s+-\s+/).some((seg) => alone.test(seg));
 }
 
 module.exports.locationTokens = locationTokens;
+module.exports.WORD_CODES = WORD_CODES;
+module.exports.FOREIGN_BY_CITY_STATE = FOREIGN_BY_CITY_STATE;
 module.exports.norm = norm;
 // Whether the trailing-US-state rule decides this location's countries. Every tag the rule
 // changed on 2026-09-26 went through it, so this is exactly the set of stored documents that

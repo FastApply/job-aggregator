@@ -7,7 +7,9 @@
  * ("Lagos, Nigeria", "Georgia, United States", "California, Texas", "New York, NY") returns null
  * and is read as before.
  */
-const { resolveCountry, norm, NAME, AMBIGUOUS_COUNTRY_NAMES } = require('./location-countries');
+const {
+  resolveCountry, norm, NAME, AMBIGUOUS_COUNTRY_NAMES, FOREIGN_BY_CITY_STATE,
+} = require('./location-countries');
 const { US_STATE_CODES } = require('./location-places');
 const { NAME_TO_CODE } = require('./location-subdivisions');
 const { regionCountries } = require('./location-regions');
@@ -49,17 +51,39 @@ function regionReadings(term) {
   };
 }
 
+// "Washington, DC": the city is also a state's name, so only the district itself counts.
+const DISTRICT = new Set(['dc', 'district of columbia']);
+const DISTRICT_READING = {
+  names: ['district of columbia', 'd c'], codes: [['dc', 'us']], countries: [], strict: true,
+};
+
+/** The readings of a region for one city. */
+function readingsFor(city, region) {
+  const readings = regionReadings(region);
+  if (!readings) return null;
+  // "Chennai, TN" is in India: the same pairs the indexer reads as foreign.
+  const foreign = FOREIGN_BY_CITY_STATE.get(`${fold(city)}|${fold(region)}`);
+  const countries = foreign
+    ? [...new Set([...readings.countries, foreign])] : readings.countries;
+  // "Kansas City, Kansas": the name is already in the city, so it says nothing about the state.
+  const words = new Set(fold(city).split(' '));
+  return { ...readings, countries, names: readings.names.filter((n) => !words.has(n)) };
+}
+
 /**
- * { city, names, codes, countries, within, country } or null.
+ * { city, names, codes, countries, within, country, strict } or null.
  * `within` is every country the region can be in; `country` is the third part, when given.
+ * `strict` means a posting naming only the city is not enough.
  */
 function cityRegion(element) {
   const text = String(element);
   if (text.includes('|')) return null;
   const parts = text.split(',').map((p) => p.trim()).filter(Boolean);
-  if (parts.length < 2 || parts.length > 3 || !isCity(parts[0])) return null;
+  if (parts.length < 2 || parts.length > 3) return null;
+  const district = fold(parts[0]) === 'washington' && DISTRICT.has(fold(parts[1]));
+  if (!district && !isCity(parts[0])) return null;
 
-  const readings = regionReadings(parts[1]);
+  const readings = district ? DISTRICT_READING : readingsFor(parts[0], parts[1]);
   if (!readings) return null;
   const within = [...new Set([...readings.codes.map(([, c]) => c), ...readings.countries])];
 
