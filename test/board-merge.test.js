@@ -123,6 +123,10 @@ test('Postgres: merge, trigger redirect and an upsert after the merge', { skip: 
     await job('5', main); await job('6', main);                      // 3 live each: the lower id is the main board
     await job('R-1', wdA); await job('R-1', wdB); await job('R-2', wdA);
 
+    // The main board's copy of '1' has no text and an older sighting: the merge refreshes it from the copy.
+    await q(`UPDATE jobs SET description = NULL, last_seen_at = now() - interval '3 days' WHERE company_id = $1 AND external_id = '1'`, [main]);
+    await q(`UPDATE jobs SET description = 'from copy' WHERE company_id = $1 AND external_id = '1'`, [dup]);
+
     const dry = await mergeDuplicateBoards(q, { apply: false });
     assert.equal(dry.workdaySlugsRepaired, 1);
     assert.equal((await q("SELECT count(*)::int n FROM jobs WHERE removed_at IS NULL")).rows[0].n, 9, 'a dry run writes nothing');
@@ -137,6 +141,11 @@ test('Postgres: merge, trigger redirect and an upsert after the merge', { skip: 
     assert.equal(new Set(live.map((r) => r.posting_key)).size, live.length, 'no posting twice');
     assert.equal((await q(`SELECT count(*)::int n FROM jobs WHERE removed_reason = $1`, [REASON])).rows[0].n, 3);
     assert.equal((await q('SELECT status FROM companies WHERE id = $1', [dup])).rows[0].status, 'merged');
+    const refreshed = (await q(`SELECT description, last_seen_at > now() - interval '1 day' AS fresh FROM jobs
+                                 WHERE company_id = $1 AND external_id = '1'`, [main])).rows[0];
+    assert.deepEqual(refreshed, { description: 'from copy', fresh: true }, 'refresh copies text and the newer sighting');
+    const revived = (await q(`SELECT removed_reason, absent_syncs, description FROM jobs WHERE company_id = $1 AND external_id = '2'`, [main])).rows[0];
+    assert.deepEqual(revived, { removed_reason: null, absent_syncs: 0, description: 'd' });
     const wd = (await q('SELECT id, ats_slug, status, canonical_id FROM companies WHERE ats = $1 ORDER BY id', ['workday'])).rows;
     assert.ok(wd.every((r) => r.ats_slug === 'bigco'));
     assert.ok(wd.every((r) => r.status === 'active'), 'two different sites: both stay crawled');

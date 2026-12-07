@@ -227,6 +227,12 @@ async function loadGroups(q, hasCanonical) {
   return [...groups.values()];
 }
 
+const chunks = (list, size = 5000) => {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+};
+
 async function applyGroup(q, plan, jobs) {
   await q('BEGIN');
   try {
@@ -239,16 +245,22 @@ async function applyGroup(q, plan, jobs) {
       await q(`UPDATE jobs SET removed_at = now(), removed_reason = '${REASON}'
                 WHERE id = ANY($1::int[]) AND removed_at IS NULL`, [jobs.retire]);
     }
-    for (const r of jobs.revive) {
+    // One statement per chunk, not per row: the merge runs over a tunnel (~200 ms a round trip) and a
+    // Workday group can refresh 20k rows inside this transaction.
+    for (const part of chunks(jobs.revive)) {
       await q(`UPDATE jobs m SET removed_at = NULL, removed_reason = NULL, absent_syncs = 0,
-                      last_seen_at = greatest(m.last_seen_at, $2::timestamp), unverified_at = $3,
-                      description = coalesce(m.description, (SELECT description FROM jobs WHERE id = $4))
-                WHERE m.id = $1`, [r.id, r.last_seen_at, r.unverified_at, r.from]);
+                      last_seen_at = greatest(m.last_seen_at, v.seen), unverified_at = v.unverified,
+                      description = coalesce(m.description, (SELECT s.description FROM jobs s WHERE s.id = v.src))
+                 FROM unnest($1::int[], $2::timestamp[], $3::timestamptz[], $4::int[]) AS v(id, seen, unverified, src)
+                WHERE m.id = v.id`,
+        [part.map((r) => r.id), part.map((r) => r.last_seen_at), part.map((r) => r.unverified_at), part.map((r) => r.from)]);
     }
-    for (const r of jobs.refresh) {
-      await q(`UPDATE jobs m SET last_seen_at = greatest(m.last_seen_at, $2::timestamp),
-                      description = coalesce(m.description, (SELECT description FROM jobs WHERE id = $3))
-                WHERE m.id = $1`, [r.id, r.last_seen_at, r.from]);
+    for (const part of chunks(jobs.refresh)) {
+      await q(`UPDATE jobs m SET last_seen_at = greatest(m.last_seen_at, v.seen),
+                      description = coalesce(m.description, (SELECT s.description FROM jobs s WHERE s.id = v.src))
+                 FROM unnest($1::int[], $2::timestamp[], $3::int[]) AS v(id, seen, src)
+                WHERE m.id = v.id`,
+        [part.map((r) => r.id), part.map((r) => r.last_seen_at), part.map((r) => r.from)]);
     }
     if (jobs.move.length) {
       await q('UPDATE jobs SET company_id = $1 WHERE id = ANY($2::int[]) AND removed_at IS NULL', [plan.main, jobs.move]);
