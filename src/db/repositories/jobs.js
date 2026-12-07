@@ -320,7 +320,10 @@ function buildFilters(filters = {}) {
         }
         : like(`%${name}%`));
       const region = [
-        ...place.names.map(named),
+        // "d c" as a substring also matches "and Chicago".
+        ...place.names.filter((name) => name !== 'd c').map(named),
+        // "Oklahoma City, Oklahoma": the state's name is also in the city's.
+        ...place.repeated.map((name) => like(`${place.city}, ${name}%`)),
         // Capitals only, so Oregon's "OR" is not the word "or".
         ...place.codes.flatMap(([code]) => (isPostgres
           ? [{ sql: "j.location ~ ('\\y' || ? || '\\y')", param: code.toUpperCase() }]

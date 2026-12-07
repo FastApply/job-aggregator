@@ -60,7 +60,12 @@ function regionReadings(term) {
 const DISTRICT = new Set(['dc', 'district of columbia']);
 const DISTRICT_READING = {
   names: ['district of columbia', 'd c', 'd.c'], codes: [['dc', 'us']], countries: [], strict: true,
+  repeated: [],
 };
+const WASHINGTON = new Set(['washington', 'washington dc', 'washington d c']);
+
+// Names a search box takes that postings write another way.
+const CITY_ALIASES = new Map([['nyc', 'new york'], ['new york city', 'new york']]);
 
 /** The readings of a region for one city. */
 function readingsFor(city, region) {
@@ -72,7 +77,12 @@ function readingsFor(city, region) {
     ? [...new Set([...readings.countries, foreign])] : readings.countries;
   // "Kansas City, Kansas": the name is already in the city, so it says nothing about the state.
   const words = new Set(fold(city).split(' '));
-  return { ...readings, countries, names: readings.names.filter((n) => !words.has(n)) };
+  return {
+    ...readings,
+    countries,
+    names: readings.names.filter((n) => !words.has(n)),
+    repeated: readings.names.filter((n) => words.has(n)),
+  };
 }
 
 /**
@@ -85,10 +95,11 @@ function cityRegion(element) {
   if (text.includes('|')) return null;
   const parts = text.split(',').map((p) => p.trim()).filter(Boolean);
   if (parts.length < 2 || parts.length > 3) return null;
-  const district = fold(parts[0]) === 'washington' && DISTRICT.has(fold(parts[1]));
-  if (!district && !isCity(parts[0])) return null;
+  const district = WASHINGTON.has(fold(parts[0])) && DISTRICT.has(fold(parts[1]));
+  const city = district ? 'washington' : CITY_ALIASES.get(fold(parts[0])) || parts[0];
+  if (!district && city === parts[0] && !isCity(city)) return null;
 
-  const readings = district ? DISTRICT_READING : readingsFor(parts[0], parts[1]);
+  const readings = district ? DISTRICT_READING : readingsFor(city, parts[1]);
   if (!readings) return null;
   const within = [...new Set([...readings.codes.map(([, c]) => c), ...readings.countries])];
 
@@ -98,7 +109,7 @@ function cityRegion(element) {
     if (!named || !within.includes(named.code)) return null;
     country = named.code;
   }
-  return { city: parts[0], ...readings, within, country };
+  return { city, ...readings, within, country };
 }
 
 /**

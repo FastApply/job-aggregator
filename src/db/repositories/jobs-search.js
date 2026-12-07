@@ -144,13 +144,21 @@ function cityRegionGroup(place) {
       `(location_tokens = ${q(code)} AND (${[inCountry(country), ...unknown].join(' OR ')}))`)),
     ...place.countries.map(inCountry),
   ];
+  // "US-CA-San Francisco" and "San Francisco CA" carry the city's words and no token for the
+  // whole name, so those need the region as well.
+  const words = norm(place.city).split(/[^a-z0-9']+/).filter((w) => w.length > 1);
+  const byWords = words.length > 1
+    ? `(${words.map((w) => `location_tokens = ${q(w)}`).join(' AND ')}) AND (${region.join(' OR ')})`
+    : null;
+
   if (!place.strict) {
     const elsewhere = otherRegionTerms(place.city).map(q).join(', ');
     const where = [...place.within.map(inCountry), ...unknown];
     region.push(`(NOT location_tokens IN [${elsewhere}] AND (${where.join(' OR ')}))`);
   }
 
-  const group = `(${cityClauses.join(' OR ')}) AND (${region.join(' OR ')})`;
+  const whole = `(${cityClauses.join(' OR ')}) AND (${region.join(' OR ')})`;
+  const group = byWords ? `((${whole}) OR (${byWords}))` : whole;
   if (!place.country) return `(${group})`;
   return `(${group} AND (${[inCountry(place.country), ...unknown].join(' OR ')}))`;
 }

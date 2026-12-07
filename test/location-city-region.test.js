@@ -239,3 +239,34 @@ test('the database fallback keeps the spellings that name no other state', { ski
   assert.deepEqual(databaseFinds('Portland, Oregon', postings), postings.slice(0, 4));
   assert.deepEqual(databaseFinds('Washington, DC', ['Washington, D.C.', 'Seattle, WA']), ['Washington, D.C.']);
 });
+
+// ---- Real address shapes ------------------------------------------------------------------------
+
+test('hyphenated work modes are not Indiana or Ontario', () => {
+  expectSearch('Portland, Oregon', {
+    shows: ['Portland (In-Person)', 'Portland (In-Office)', 'Portland - In-Office', 'Portland (On-Campus)',
+      'Portland (On-Prem)', 'Portland (ON PREMISES)', 'Portland (On - Site)'],
+  });
+});
+
+test('a city of several words is found in the dashed and unpunctuated forms', () => {
+  expectSearch('San Francisco, CA', {
+    shows: ['US-CA-San Francisco', 'USA-CA-San Francisco-Market St', 'San Francisco CA'],
+    hides: ['US-CA-San Diego', 'South San Jose, CA'],
+  });
+});
+
+test('other names for a city still find it', () => {
+  expectSearch('NYC, NY', { shows: ['New York, NY'] });
+  expectSearch('New York City, NY', { shows: ['New York, NY'] });
+});
+
+test('lowercase usa-in keeps Indiana', () => {
+  assert.equal(locationTokens('usa-in-indianapolis').includes('in'), true);
+});
+
+test('the database fallback finds a city whose name holds its state', { skip: sqliteMissing }, () => {
+  for (const place of ['Oklahoma City, Oklahoma', 'Virginia Beach, Virginia', 'Kansas City, Kansas']) {
+    assert.deepEqual(databaseFinds(place, [place]), [place]);
+  }
+});
