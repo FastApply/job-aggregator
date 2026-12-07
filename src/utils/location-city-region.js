@@ -8,26 +8,30 @@
  * and is read as before.
  */
 const {
-  resolveCountry, norm, NAME, AMBIGUOUS_COUNTRY_NAMES, FOREIGN_BY_CITY_STATE,
+  resolveCountry, norm, NAME, FOREIGN_BY_CITY_STATE,
 } = require('./location-countries');
 const { US_STATE_CODES } = require('./location-places');
 const { NAME_TO_CODE } = require('./location-subdivisions');
 const { regionCountries } = require('./location-regions');
 
-// Every state and province, as [name, code, country].
+// Every state and province, as [name, code, country]. Montana and Victoria are left out of the
+// indexer's tables (their codes are also Malta's, and Victoria is also a city), not out of this.
 const SUBDIVISIONS = [
+  ['montana', 'mt', 'us'],
+  ['victoria', 'vic', 'au'],
   ...Object.entries(US_STATE_CODES).map(([name, code]) => [name, code, 'us']),
   ...Object.entries(NAME_TO_CODE).map(([name, [code, country]]) => [name, code, country]),
 ];
 const SUBDIVISION_TERMS = new Set(SUBDIVISIONS.flatMap(([name, code]) => [name, code]));
 
-const NOT_A_CITY = new Set(['remote', 'hybrid', 'onsite', 'on site', 'anywhere', 'worldwide']);
+const NOT_A_CITY = new Set(['remote', 'hybrid', 'onsite', 'on site', 'on-site', 'anywhere', 'worldwide']);
 
 const fold = (term) => norm(term).replace(/\./g, '').replace(/\s+/g, ' ').trim();
 
 function isCity(term) {
   const t = fold(term);
-  return !!t && !NOT_A_CITY.has(t) && !SUBDIVISION_TERMS.has(t)
+  // Victoria is a state and the capital of British Columbia.
+  return !!t && !NOT_A_CITY.has(t) && (t === 'victoria' || !SUBDIVISION_TERMS.has(t))
     && !resolveCountry(term) && !regionCountries(term);
 }
 
@@ -36,8 +40,9 @@ function regionReadings(term) {
   const t = fold(term);
   const matches = SUBDIVISIONS.filter(([name, code]) => name === t || code === t);
   const countries = new Set();
-  // "Georgia" is a US state and a country.
-  if (AMBIGUOUS_COUNTRY_NAMES.has(t)) countries.add(resolveCountry(t).code);
+  // "Georgia" is a US state and a country. Other ambiguous country names are not regions:
+  // "Fort Wayne, Angola" is two towns.
+  if (t === 'georgia') countries.add(resolveCountry(t).code);
   // "CA" in "Toronto, CA" and "DE" in "Berlin, DE" are countries as well as states.
   if (t.length === 2 && matches.length && NAME.has(t)) countries.add(t);
   if (!matches.length && !countries.size) return null;
@@ -54,7 +59,7 @@ function regionReadings(term) {
 // "Washington, DC": the city is also a state's name, so only the district itself counts.
 const DISTRICT = new Set(['dc', 'district of columbia']);
 const DISTRICT_READING = {
-  names: ['district of columbia', 'd c'], codes: [['dc', 'us']], countries: [], strict: true,
+  names: ['district of columbia', 'd c', 'd.c'], codes: [['dc', 'us']], countries: [], strict: true,
 };
 
 /** The readings of a region for one city. */
@@ -103,6 +108,8 @@ function cityRegion(element) {
 function otherRegionTerms(city) {
   const folded = fold(city);
   const own = new Set([folded, ...folded.split(/[^a-z0-9']+/)]);
+  // The city of Victoria is not in the state of that name, and "VIC" says nothing about it.
+  if (folded === 'victoria') own.add('vic');
   return [...SUBDIVISION_TERMS].filter((t) => !own.has(t));
 }
 

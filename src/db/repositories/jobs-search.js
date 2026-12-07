@@ -14,7 +14,7 @@
 const meili = require('../../utils/meili');
 const logger = require('../../logger');
 const { isShortAlias } = require('../../utils/location-aliases');
-const { resolveCountry, norm, AMBIGUOUS_COUNTRY_NAMES } = require('../../utils/location-countries');
+const { resolveCountry, norm, AMBIGUOUS_COUNTRY_NAMES, countriesFromLocation } = require('../../utils/location-countries');
 const { queryTokens } = require('../../utils/city-aliases');
 const { placeVariants, usStateCode } = require('../../utils/location-places');
 const { subdivisionCode } = require('../../utils/location-subdivisions');
@@ -127,13 +127,12 @@ function resolveTerm(term) {
 
 /**
  * "Portland, Oregon": the city, and either the region or a posting that names no region at all.
- * See location-city-region.js. `noScan` drops the unindexed CONTAINS clauses (country lookup).
+ * See location-city-region.js.
  */
-function cityRegionGroup(place, { noScan = false } = {}) {
+function cityRegionGroup(place) {
   const inCountry = (code) => `location_countries = ${q(code)}`;
   const unknown = ['location_countries IS EMPTY', 'NOT location_countries EXISTS'];
-  const cityClauses = [...new Set(resolveTerm(place.city).clauses)]
-    .filter((c) => !noScan || !c.includes('CONTAINS'));
+  const cityClauses = [...new Set(resolveTerm(place.city).clauses)];
   // "West Virginia" also carries the token "virginia".
   const named = (name) => (name === 'virginia'
     ? `(location_tokens = ${q(name)} AND NOT location_tokens = ${q('west virginia')})`
@@ -219,10 +218,14 @@ function cityRegionElements(filters) {
     .filter((e) => e.place);
 }
 
-/** The country of a "City, Region" the text alone settles, or null ("Tbilisi, Georgia"). */
-const settledCountries = (place) => {
+/**
+ * The countries a "City, Region" is in, read from the text as the indexer reads a posting
+ * ("Tbilisi, Georgia" is ge, "Alpharetta, Georgia" us), so no lookup is needed.
+ */
+const countriesOfCityRegion = (raw, place) => {
   if (place.country) return [place.country];
-  return place.within.length === 1 ? place.within : null;
+  const read = countriesFromLocation(String(raw)).filter((c) => place.within.includes(c));
+  return read.length ? read : place.within;
 };
 
 /** Remote is asked for, alone or among other modes, and not already "anywhere in the world". */
@@ -239,10 +242,7 @@ async function countriesForPlace(term) {
   const hit = placeCountryCache.get(key);
   if (hit && Date.now() - hit.at < PLACE_COUNTRY_TTL_MS) return hit.codes;
   // CONTAINS is an unindexed scan (seconds); the token clauses are enough to find the country.
-  const place = cityRegion(term);
-  const clauses = place
-    ? [cityRegionGroup(place, { noScan: true })]
-    : clausesForPlace(term).filter((c) => !c.includes('CONTAINS'));
+  const clauses = clausesForPlace(term).filter((c) => !c.includes('CONTAINS'));
   if (!clauses.length) return [];
   let codes = [];
   try {
@@ -266,9 +266,7 @@ async function countriesForPlace(term) {
 /** filters plus `_placeCountries` ({ term: [codes] }) when a remote search names places. */
 async function withPlaceCountries(filters) {
   if (!wantsRemoteWidening(filters)) return filters;
-  const unsettled = cityRegionElements(filters)
-    .filter((e) => !settledCountries(e.place)).map((e) => String(e.raw));
-  const terms = [...new Set([...unsettled, ...locationTerms(filters).filter(needsLookup)])].slice(0, 6);
+  const terms = [...new Set(locationTerms(filters).filter(needsLookup))].slice(0, 6);
   if (!terms.length) return filters;
   const found = await Promise.all(terms.map(async (t) => [placeKey(t), await countriesForPlace(t)]));
   return { ...filters, _placeCountries: Object.fromEntries(found) };
@@ -285,14 +283,13 @@ function remoteCountries(filters) {
   let fromPlace = false;
   // The home city widens to the home country, never to the namesake's (London -> ca, not gb).
   const home = homePlace(filters);
-  const raws = filters.location == null ? [] : Array.isArray(filters.location) ? filters.location : [filters.location];
-  if (home && raws.some((r) => isHomeElement(home, r))) {
+  if (home && locationElements(filters).some((r) => isHomeElement(home, r))) {
     fromPlace = true;
     home.codes.forEach((c) => codes.add(c));
   }
   for (const { raw, place } of cityRegionElements(filters)) {
-    const found = settledCountries(place) || known[placeKey(raw)];
-    if (found && found.length) { fromPlace = true; found.forEach((c) => codes.add(c)); }
+    fromPlace = true;
+    countriesOfCityRegion(raw, place).forEach((c) => codes.add(c));
   }
   for (const term of locationTerms(filters)) {
     const r = resolveTerm(term);

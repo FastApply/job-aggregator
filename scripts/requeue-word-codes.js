@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Re-send the search documents whose location holds the word "or", "on" or "in".
+ * Re-send the search documents whose location holds a word that is also a state code.
  *
- *   DATABASE_URL=... NODE_ENV=production node scripts/requeue-or-word.js          # SHADOW
- *   DATABASE_URL=... NODE_ENV=production APPLY=1 node scripts/requeue-or-word.js  # armed
+ *   DATABASE_URL=... NODE_ENV=production node scripts/requeue-word-codes.js          # SHADOW
+ *   DATABASE_URL=... NODE_ENV=production APPLY=1 node scripts/requeue-word-codes.js  # armed
  *
- * locationTokens no longer indexes these everyday words as Oregon's, Ontario's and Indiana's codes
- * (location-countries.js). Documents already in the index keep the token until they are shipped
- * again: until then an Oregon search still returns "New York, NY or San Carlos, CA", and
- * "Portland, Oregon" misses "Portland (On-site)".
+ * locationTokens no longer indexes the everyday words "or", "on", "in", "de" and "la" as codes
+ * (location-countries.js, WORD_CODES). Documents already in the index keep the token until they are
+ * shipped again: until then an Oregon search still returns "New York, NY or San Carlos, CA", and
+ * "Portland, Oregon" misses "Portland (On-site)". Deploy the worker with this code first.
  *
  * Marks rows through the index_dirty_at outbox, throttled on outbox depth, so the worker's normal
  * sync loop ships them. Walks the primary key, resumable from CKPT.
@@ -28,7 +28,7 @@ const APPLY = process.env.APPLY === '1';
 const BATCH = parseInt(process.env.BATCH || '20000', 10);
 const MAX_OUTBOX = parseInt(process.env.MAX_OUTBOX || '4000', 10);
 const POLL_MS = parseInt(process.env.POLL_MS || '20000', 10);
-const CKPT = process.env.CKPT || '/tmp/or-word-requeue.pos';
+const CKPT = process.env.CKPT || '/tmp/word-codes-requeue.pos';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Retried with backoff, so one slow range does not end the run.

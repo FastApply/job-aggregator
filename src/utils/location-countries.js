@@ -709,21 +709,26 @@ function locationTokens(text) {
   return [...out];
 }
 
-// State and province codes that are also everyday words in a location: "or", "on-site", "in US".
-const WORD_CODES = ['or', 'on', 'in'];
+// State and country codes that are also everyday words in a location: "or", "on-site", "in US",
+// "Plateau de Mont-Royal", "La Jolla".
+const WORD_CODES = ['or', 'on', 'in', 'de', 'la'];
 
 /**
- * Such a word is the code in capitals ("London, ON"), standing alone ("Portland, Or"), or
- * capitalised before a comma, a postcode or the end ("Salem Or 97301"). Otherwise it is the word,
- * and "New York, NY or San Carlos, CA" must not be found by an Oregon search.
+ * Such a word is the code in capitals ("London, ON"), standing alone ("Portland, Or"), capitalised
+ * before punctuation, a postcode or the end ("Salem Or (Hybrid)"), the last word ("toronto on") or
+ * after a country code ("us-or-portland"). Otherwise it is the word, and
+ * "New York, NY or San Carlos, CA" must not be found by an Oregon search.
  */
 function writesCode(text, code) {
   const raw = String(text);
   const upper = code.toUpperCase();
   const capitalised = upper[0] + code.slice(1);
+  const notSite = '(?![- ]?[Ss][Ii][Tt][Ee])';
   const alone = new RegExp(`^\\s*${code}\\.?(\\s+\\d{5})?\\s*$`, 'i');
-  return new RegExp(`\\b${upper}\\b(?![- ]?SITE)`).test(raw)
-    || new RegExp(`\\b${capitalised}(?=\\s*(,|$|\\d{5}))`).test(raw)
+  return new RegExp(`\\b${upper}\\b${notSite}`).test(raw)
+    || new RegExp(`\\b${capitalised}\\b${notSite}(?=\\s*([,(|/-]|$|\\d{5}))`).test(raw)
+    || new RegExp(`\\S ${code}$`, 'i').test(raw)
+    || new RegExp(`^[a-z]{2}-${code}-`, 'i').test(raw)
     || raw.split(/[,/|]|\s+-\s+/).some((seg) => alone.test(seg));
 }
 

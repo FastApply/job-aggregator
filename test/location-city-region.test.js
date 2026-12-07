@@ -127,7 +127,7 @@ test('the word "or" in a posting is not indexed as Oregon', () => {
 });
 
 test('the re-index script picks only the postings whose tokens change', () => {
-  const { needsResend } = require('../scripts/requeue-or-word');
+  const { needsResend } = require('../scripts/requeue-word-codes');
   assert.equal(needsResend({ location: 'New York, NY or San Carlos, CA' }), true);
   assert.equal(needsResend({ location: 'Portland, OR' }), false);
   assert.equal(needsResend({ location: 'Austin, TX' }), false);
@@ -196,8 +196,46 @@ test('the words "on" and "in" are not indexed as Ontario and Indiana', () => {
   }
   assert.equal(locationTokens('London, ON').includes('on'), true);
   assert.equal(locationTokens('Portland, IN').includes('in'), true);
-  const { needsResend } = require('../scripts/requeue-or-word');
+  const { needsResend } = require('../scripts/requeue-word-codes');
   assert.equal(needsResend({ location: 'Portland (On-site)' }), true);
   assert.equal(needsResend({ location: 'Remote in US' }), true);
   assert.equal(needsResend({ location: 'London, ON' }), false);
+});
+
+// ---- Montana, Victoria, two places in one string, and everyday words ---------------------------
+
+test('Montana and Victoria are read like any other state', () => {
+  expectSearch('Billings, MT', { shows: ['Billings, MT', 'Billings'], hides: ['Missoula, MT'] });
+  expectSearch('Melbourne, Victoria', { shows: ['Melbourne, VIC', 'Melbourne'], hides: ['Geelong, VIC'] });
+  expectSearch('Helena, Alabama', { hides: ['Helena, MT', 'Helena, Montana'] });
+  expectSearch('Victoria, BC', { shows: ['Victoria, BC'], hides: ['Vancouver, BC'] });
+  expectSearch('Montana, Idaho', { shows: ['Boise, ID', 'Helena, Montana'] });
+});
+
+test('two places typed as one string are still both searched', () => {
+  expectSearch('Fort Wayne, Angola', { shows: ['Fort Wayne, IN', 'Angola, IN'] });
+  expectSearch('On-site, California', { shows: ['San Diego, CA'] });
+});
+
+test('everyday words are not read as another state', () => {
+  expectSearch('Montreal, Quebec', { shows: ['Montreal - Plateau de Mont-Royal', 'Montreal'] });
+  expectSearch('Portland, Oregon', { shows: ['Portland (ON-Site)'] });
+});
+
+test('a word written as a code keeps its code', () => {
+  for (const posting of ['Portland Or - Remote', 'Salem Or (Hybrid)', 'us-or-portland']) {
+    assert.equal(locationTokens(posting).includes('or'), true, posting);
+  }
+  assert.equal(locationTokens('toronto on').includes('on'), true);
+});
+
+test('a remote search for a small city still widens to its state\'s country', () => {
+  const { filter } = buildFilter({ location: 'Alpharetta, Georgia', remote: 'true' });
+  assert.match(filter, /location_countries = "us" OR remote_worldwide/);
+});
+
+test('the database fallback keeps the spellings that name no other state', { skip: sqliteMissing }, () => {
+  const postings = ['Portland, US', 'Portland, USA', 'Portland (Hybrid)', 'Portland - Remote', 'Portland, ME'];
+  assert.deepEqual(databaseFinds('Portland, Oregon', postings), postings.slice(0, 4));
+  assert.deepEqual(databaseFinds('Washington, DC', ['Washington, D.C.', 'Seattle, WA']), ['Washington, D.C.']);
 });

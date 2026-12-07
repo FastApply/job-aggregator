@@ -329,6 +329,10 @@ function buildFilters(filters = {}) {
         ...(place.strict ? [] : [
           like(place.city),
           ...countryNames(place.within).map((name) => like(`${place.city}, ${name}`)),
+          ...(place.within.includes('us') ? ['US', 'USA'].map((n) => like(`${place.city}, ${n}`)) : []),
+          // The city and a work mode, which names no other state.
+          ...['remote', 'hybrid', 'on'].flatMap(
+            (mode) => [like(`${place.city} (${mode}%`), like(`${place.city} - ${mode}%`)]),
         ]),
       ];
       return { sql: `(${any(city)} AND ${any(region)})`, entries: [...city, ...region] };
