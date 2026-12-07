@@ -597,6 +597,30 @@ const jobsRepo = {
       rejected = guarded.rejected.length;
     }
 
+    // Phase 2.1 (migrations/0015): a board merged into a main board files its postings under the
+    // main board. The insert trigger redirects every write; the reads and the absence step here
+    // must look at the same row, so they use `owner`. `sources` counts the crawled rows of the
+    // board: when more than one site is crawled (a Workday tenant's sites), no single crawl sees the
+    // whole board, so absence is not counted from it (held 'multi_source'); the 7-day unverified
+    // pass (src/tasks/mark-unverified.js) scans such boards instead. The lookup must not fail a
+    // sync: on an error, or before the column exists, the board is its own owner, as before.
+    let owner = companyId;
+    let sources = 1;
+    if (isPostgres) {
+      const r = await query(
+        `SELECT coalesce(c.canonical_id, c.id) AS owner,
+                (SELECT count(*) FROM companies s
+                  WHERE (s.id = coalesce(c.canonical_id, c.id) OR s.canonical_id = coalesce(c.canonical_id, c.id))
+                    AND s.status = 'active') AS sources
+           FROM companies c WHERE c.id = ?`,
+        [companyId]
+      ).catch(() => ({ rows: [] }));
+      if (r.rows && r.rows[0] && r.rows[0].owner != null) {
+        owner = Number(r.rows[0].owner);
+        sources = Number(r.rows[0].sources) || 1;
+      }
+    }
+
     // NOTE: posting age is a query-time concern (the API/UI filters by posted_at),
     // NOT an ingest-time one. We used to drop >30-day-old postings from the incoming
     // set before upserting, which meant any company whose live inventory skewed old
@@ -648,7 +672,7 @@ const jobsRepo = {
     await transaction(async (tx) => {
       const { rows: existingJobs } = await tx.query(
         'SELECT id, external_id FROM jobs WHERE company_id = ? AND removed_at IS NULL',
-        [companyId]
+        [owner]
       );
 
       const existingMap = new Map(existingJobs.map(j => [j.external_id, j.id]));
@@ -679,7 +703,7 @@ const jobsRepo = {
         const params = [];
         for (const job of slice) {
           params.push(
-            job.external_id, companyId, ats,
+            job.external_id, owner, ats,
             job.title, job.department || null, job.location,
             // Normalised here rather than at each caller: every sync path (worker queue,
             // local crawler, demand crawl) funnels through this insert, and each ATS spells
@@ -799,7 +823,7 @@ const jobsRepo = {
           const r = await tx.query(
             `UPDATE jobs SET last_seen_at = datetime('now'), absent_syncs = 0, removed_at = NULL
               WHERE company_id = ? AND external_id = ANY(?::text[])`,
-            [companyId, ids]
+            [owner, ids]
           );
           seen += r.rowCount || 0;
         } else {
@@ -809,7 +833,7 @@ const jobsRepo = {
             const r = await tx.query(
               `UPDATE jobs SET last_seen_at = datetime('now'), absent_syncs = 0, removed_at = NULL
                 WHERE company_id = ? AND external_id IN (${part.map(() => '?').join(', ')})`,
-              [companyId, ...part]
+              [owner, ...part]
             );
             seen += r.rowCount || 0;
           }
@@ -837,11 +861,12 @@ const jobsRepo = {
     //      harmless, so the counter can be observed accumulating for days before anything is
     //      wired to act on it. That ordering is deliberate — the numbers get checked first.
     let removed = 0;
-    let held = null; // why removal was skipped this sync, if it was: 'skip_ats' | 'mass_removal'
+    let held = null; // why removal was skipped this sync, if it was: 'skip_ats' | 'mass_removal' | 'multi_source'
     // Postgres only: absent_syncs is added under the isPostgres branch in schema.js, so on
     // SQLite (the local dev database) the column does not exist and these statements would
     // throw on every sync.
-    const countable = isPostgres && !partial && incomingJobs.length > 0;
+    const countable = isPostgres && !partial && incomingJobs.length > 0 && sources <= 1;
+    if (isPostgres && sources > 1) held = 'multi_source';
     if (countable) {
       // Presence-only records included: a posting listed but not re-read is present.
       const incomingIds = [...new Set(incomingJobs.map((j) => j.external_id))];
@@ -853,7 +878,7 @@ const jobsRepo = {
           `UPDATE jobs SET absent_syncs = absent_syncs + 1
             WHERE company_id = ? AND removed_at IS NULL
               AND external_id <> ALL(?::text[])`,
-          [companyId, incomingIds]
+          [owner, incomingIds]
         );
         if (process.env.SYNC_ABSENCE_REMOVAL === '1') {
           // Rule A guards (2026-12-04), in order:
@@ -870,13 +895,13 @@ const jobsRepo = {
             const { rows: due } = await query(
               `SELECT count(*) AS n FROM jobs
                 WHERE company_id = ? AND removed_at IS NULL AND absent_syncs >= ?`,
-              [companyId, ABSENT_LIMIT]
+              [owner, ABSENT_LIMIT]
             );
             const doomed = Number(due[0] && due[0].n) || 0;
             if (doomed > 0) {
               const { rows: lv } = await query(
                 'SELECT count(*) AS n FROM jobs WHERE company_id = ? AND removed_at IS NULL',
-                [companyId]
+                [owner]
               );
               const live = Number(lv[0] && lv[0].n) || 0;
               if (massRemovalHeld(doomed, live)) {
@@ -888,7 +913,7 @@ const jobsRepo = {
                   `UPDATE jobs SET removed_at = datetime('now'), removed_reason = ?
                     WHERE company_id = ? AND removed_at IS NULL AND absent_syncs >= ?
                     RETURNING id`,
-                  [ABSENT_REASON, companyId, ABSENT_LIMIT]
+                  [ABSENT_REASON, owner, ABSENT_LIMIT]
                 );
                 removed = rows.length;
               }
@@ -901,7 +926,7 @@ const jobsRepo = {
       }
     }
 
-    logger.info({ companyId, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, countable, held }, 'Job sync diff complete');
+    logger.info({ companyId, owner: owner === companyId ? undefined : owner, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, countable, held }, 'Job sync diff complete');
     return { added, updated, seen, removed, rejected, held };
   },
 };

@@ -208,6 +208,20 @@ async function claimBatch() {
 }
 
 // deps: test seam (query, getAdapter, jobsRepo); production passes nothing.
+
+// Whether companies.canonical_id exists (migrations/0015). Checked once per process.
+let canonicalColumn = null;
+async function hasCanonicalColumn() {
+  if (canonicalColumn === null) {
+    const { rows } = await query(
+      `SELECT count(*) AS n FROM information_schema.columns
+        WHERE table_name = 'companies' AND column_name = 'canonical_id'`
+    ).catch(() => ({ rows: [] }));
+    canonicalColumn = Number(rows[0] && rows[0].n) > 0;
+  }
+  return canonicalColumn;
+}
+
 async function crawlCompany(co, deps = {}) {
   const query = deps.query || dbQuery;
   const getAdapter = deps.getAdapter || getAdapterDefault;
@@ -230,8 +244,14 @@ async function crawlCompany(co, deps = {}) {
     // The postings already stored live with text, so only new ones are read in full (UKG, Oracle,
     // Workday: a Workday posting in this set gets no detail request and comes back seen-only), and
     // the name the row has (UKG).
+    // A merged board's postings are stored under its main board (migrations/0015). A database
+    // without the column (a local copy not migrated yet) reads the board's own rows, as before.
     const { rows } = await query(
-      'SELECT external_id FROM jobs WHERE company_id = ? AND removed_at IS NULL AND description IS NOT NULL',
+      (await hasCanonicalColumn())
+        ? `SELECT external_id FROM jobs
+            WHERE company_id = (SELECT coalesce(canonical_id, id) FROM companies WHERE id = ?)
+              AND removed_at IS NULL AND description IS NOT NULL`
+        : 'SELECT external_id FROM jobs WHERE company_id = ? AND removed_at IS NULL AND description IS NOT NULL',
       [co.id]
     );
     opts.describedIds = new Set(rows.map((r) => r.external_id));
