@@ -18,6 +18,7 @@ const { resolveCountry, norm, AMBIGUOUS_COUNTRY_NAMES } = require('../../utils/l
 const { queryTokens } = require('../../utils/city-aliases');
 const { placeVariants, usStateCode } = require('../../utils/location-places');
 const { subdivisionCode } = require('../../utils/location-subdivisions');
+const { cityRegion, otherRegionTerms } = require('../../utils/location-city-region');
 const { parsePostedWindow } = require('../../utils/posted-window');
 const { regionCountries, canonicalSpelling } = require('../../utils/location-regions');
 const { normalizeEmploymentType } = require('../../utils/extract');
@@ -123,6 +124,26 @@ function resolveTerm(term) {
   return { isCountry: false, clauses: clausesForPlace(term) };
 }
 
+
+/**
+ * "Portland, Oregon": the city, and either the region or a posting that names no region at all.
+ * See location-city-region.js.
+ */
+function cityRegionGroup(place) {
+  const inCountry = (code) => `location_countries = ${q(code)}`;
+  const city = [...new Set(resolveTerm(place.city).clauses)].join(' OR ');
+  const region = [
+    ...place.names.map((name) => `location_tokens = ${q(name)}`),
+    ...place.codes.map(([code, country]) => `(location_tokens = ${q(code)} AND ${inCountry(country)})`),
+    ...place.countries.map(inCountry),
+  ];
+  const elsewhere = otherRegionTerms(place.city).map(q).join(', ');
+  const where = [...place.within.map(inCountry), 'location_countries IS EMPTY', 'NOT location_countries EXISTS'];
+  const cityOnly = `(NOT location_tokens IN [${elsewhere}] AND (${where.join(' OR ')}))`;
+
+  const group = `(${city}) AND (${[...region, cityOnly].join(' OR ')})`;
+  return place.country ? `(${group} AND ${inCountry(place.country)})` : `(${group})`;
+}
 
 // ---- Remote + a place: which countries the place is in ----------------------------------------
 //
@@ -470,7 +491,9 @@ function buildFilter(filters = {}) {
   const home = homePlace(filters);
   const groups = rawLocations.flatMap((raw) => {
     if (!String(raw).trim()) return [];
-    return isHomeElement(home, raw) ? [homeGroup(home)] : groupsForElement(raw);
+    if (isHomeElement(home, raw)) return [homeGroup(home)];
+    const inRegion = cityRegion(raw);
+    return inRegion ? [cityRegionGroup(inRegion)] : groupsForElement(raw);
   });
   if (groups.length) {
     const locClause = `(${groups.join(' OR ')})`;

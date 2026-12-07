@@ -44,13 +44,14 @@ test('a country whose own cities are searched normally still closes a run', () =
     '(((location_tokens = "cancun") AND (location_countries = "mx")))');
 });
 
-test('an ambiguous country name stays over-inclusive rather than returning nothing', () => {
+test('an ambiguous country name keeps both readings of the region, inside the city', () => {
   // "Georgia" is both a country and a US state. Binding it as a closing country turns
-  // "Atlanta, Georgia" into `atlanta AND country=ge` — an AND that can never match, so a real
-  // search returns zero. Dual-emit keeps the country group AND the plain place terms.
+  // "Atlanta, Georgia" into `atlanta AND country=ge`, which can never match. The city is
+  // required, and either reading of "Georgia" satisfies it (location-city-region.test.js).
   const f = filterFor('Atlanta, Georgia');
-  assert.equal(f, '((location_countries = "ge") OR (location_tokens = "atlanta" OR location_tokens = "georgia" OR (location_tokens = "ga" AND location_countries = "us")))');
-  assert.match(f, / OR /, 'must stay an OR: an AND here is the zero-result failure');
+  assert.match(f, /^\(\(\(location_tokens = "atlanta"\) AND \(/);
+  assert.match(f, /location_countries = "ge"/);
+  assert.match(f, /location_tokens = "ga" AND location_countries = "us"/);
 });
 
 test('palestine is deliberately NOT ambiguous — ramallah binds to it', () => {

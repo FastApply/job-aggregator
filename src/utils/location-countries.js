@@ -705,7 +705,17 @@ function locationTokens(text) {
       if (group) for (const a of group) out.add(a);
     }
   }
+  if (!writesOregon(text)) out.delete('or');
   return [...out];
+}
+
+/**
+ * "or" is Oregon in capitals ("Portland, OR") or standing alone ("Portland, Or"). Otherwise it is
+ * the English word, and "New York, NY or San Carlos, CA" must not be found by an Oregon search.
+ */
+function writesOregon(text) {
+  const raw = String(text);
+  return /\bOR\b/.test(raw) || raw.split(/[,/|]|\s+-\s+/).some((seg) => /^\s*or\.?(\s+\d{5})?\s*$/i.test(seg));
 }
 
 module.exports.locationTokens = locationTokens;
