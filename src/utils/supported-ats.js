@@ -37,7 +37,7 @@ const SUPPORTED_ATS = new Set([
   // 2026-12-08. Crawl adapters only: FastApply has no apply adapter for these yet.
   'trinet', 'hireology', 'hirehive', 'deel', 'join', 'werecruit', 'softgarden', 'firststage', 'gohire',
   'hiringthing', 'trakstar', 'freshteam', 'hirebridge', 'pageup', 'paradox', 'phenompeople', 'applicantpro',
-  'isolved', 'hibob', 'paycor', 'dover', 'polymer',
+  'isolved', 'hibob', 'paycor', 'dover', 'polymer', 'recooty',
 ]);
 
 // Labels third-party feeds use for a platform we already have an adapter for. Deliberately

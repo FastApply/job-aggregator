@@ -67,6 +67,7 @@ const hibob = require('./hibob');
 const paycor = require('./paycor');
 const dover = require('./dover');
 const polymer = require('./polymer');
+const recooty = require('./recooty');
 
 const adapters = {
   greenhouse,
@@ -136,6 +137,7 @@ const adapters = {
   paycor,
   dover,
   polymer,
+  recooty,
 };
 
 function getAdapter(atsName) {
