@@ -718,9 +718,10 @@ const NOT_A_WORK_MODE = `(?!\\s*-?\\s*(?:${['site', 'prem', 'campus', 'person', 
 
 /**
  * Such a word is the code in capitals ("London, ON"), standing alone ("Portland, Or"), capitalised
- * before punctuation, a postcode or the end ("Salem Or (Hybrid)"), the last word ("toronto on") or
- * after a country code ("us-or-portland"). Otherwise it is the word, and
- * "New York, NY or San Carlos, CA" must not be found by an Oregon search.
+ * before punctuation, a postcode or the end ("Salem Or (Hybrid)", "Toronto, On M5V 2T6"), before a
+ * postcode in any case ("portland or 97201"), the last word ("toronto on") or after a country code
+ * ("us-or-portland"). Otherwise it is the word, and "New York, NY or San Carlos, CA" must not be
+ * found by an Oregon search.
  */
 function writesCode(text, code) {
   const raw = String(text);
@@ -728,7 +729,9 @@ function writesCode(text, code) {
   const capitalised = upper[0] + code.slice(1);
   const alone = new RegExp(`^\\s*${code}\\.?(\\s+\\d{5})?\\s*$`, 'i');
   return new RegExp(`\\b${upper}\\b${NOT_A_WORK_MODE}`).test(raw)
-    || new RegExp(`\\b${capitalised}\\b${NOT_A_WORK_MODE}(?=\\s*([,(|/]|$|\\d{5}|-\\s))`).test(raw)
+    || new RegExp(`\\b${capitalised}\\b${NOT_A_WORK_MODE}(?=\\s*([,;()|/]|$|-\\s))`).test(raw)
+    // A US ZIP or a Canadian postcode (letter, digit, letter) follows.
+    || new RegExp(`\\b${code}\\.?(?=\\s+(\\d{5}\\b|[a-z]\\d[a-z]\\b))`, 'i').test(raw)
     || new RegExp(`\\S ${code}$`, 'i').test(raw)
     || new RegExp(`^[a-z]{2,3}-${code}-`, 'i').test(raw)
     || raw.split(/[,/|]|\s+-\s+/).some((seg) => alone.test(seg));

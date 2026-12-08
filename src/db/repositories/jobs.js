@@ -308,6 +308,10 @@ function buildFilters(filters = {}) {
     // reading as cityRegionGroup in jobs-search.js, but narrower: this path has no country column,
     // so "only the city" is the city alone or followed by the region's country.
     const cityRegionSql = (place) => {
+      // "%" and "_" are ILIKE wildcards, and no city is written with them: match nothing.
+      if (/[%_\\]/.test(place.city)) {
+        return { sql: '(j.location IS NULL AND j.location IS NOT NULL)', entries: [] };
+      }
       const like = (pattern) => ({ sql: 'j.location ILIKE ?', param: pattern });
       const countryNames = (codes) => codes.map((code) => NAME.get(code)).filter(Boolean);
       const any = (entries) => `(${entries.map((e) => e.sql).join(' OR ')})`;
@@ -324,7 +328,8 @@ function buildFilters(filters = {}) {
         ...place.names.filter((name) => name !== 'd c').map(named),
         // "Oklahoma City, Oklahoma": the state's name is also in the city's.
         ...place.repeated.map((name) => like(`${place.city}, ${name}%`)),
-        // Capitals only, so Oregon's "OR" is not the word "or".
+        // Capitals only on Postgres, so Oregon's "OR" is not the word "or". The trade-off: this
+        // path misses a code typed in lower case ("portland, or"), which the search index finds.
         ...place.codes.flatMap(([code]) => (isPostgres
           ? [{ sql: "j.location ~ ('\\y' || ? || '\\y')", param: code.toUpperCase() }]
           : [like(`%, ${code}`), like(`%, ${code},%`), like(`%, ${code} %`)])),

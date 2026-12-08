@@ -270,3 +270,23 @@ test('the database fallback finds a city whose name holds its state', { skip: sq
     assert.deepEqual(databaseFinds(place, [place]), [place]);
   }
 });
+
+// ---- A code with one capital, before a postcode or other punctuation -----------------------------
+
+test('a state code written with one capital or none keeps its code before a postcode or ";"', () => {
+  const written = [
+    ['Toronto, On M5V 2T6', 'on'], ['Ottawa, On K1A 0B1', 'on'], ['toronto, on m5v 2t6', 'on'],
+    ['Portland, Or; Seattle, Wa', 'or'], ['portland or 97201', 'or'], ['(Portland, Or)', 'or'],
+  ];
+  for (const [posting, code] of written) {
+    assert.equal(locationTokens(posting).includes(code), true, posting);
+  }
+  expectSearch('Toronto, Ontario', { shows: ['Toronto, On M5V 2T6'] });
+  expectSearch('Oregon', { shows: ['Portland, Or; Seattle, Wa'] });
+});
+
+test('a city holding a SQL wildcard matches nothing in the database fallback', { skip: sqliteMissing }, () => {
+  for (const city of ['%', 'Port%', 'P_rtland']) {
+    assert.deepEqual(databaseFinds(`${city}, Oregon`, ['Portland, OR', 'Austin, TX']), [], city);
+  }
+});
