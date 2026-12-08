@@ -39,6 +39,7 @@ const { isSupportedAts, normalizeAts, SUPPORTED_ATS } = require('../utils/suppor
 const { findFeedTwins } = require('../utils/feed-twins');
 const { workableFeedCompany } = require('../utils/workable-feed-company');
 const sandboxGuard = require('../utils/sandbox-guard');
+const { boardFromUrl } = require('../utils/new-ats-urls');
 
 const THRESHOLD = parseInt(process.env.DEMAND_MAX_RESULTS || '10', 10);
 const BATCH = parseInt(process.env.DEMAND_BATCH || '25', 10);
@@ -87,7 +88,7 @@ function deriveCompany(applyUrl, atsHint, companyName, sourceName) {
   // Fold alias labels (grnhse, taleo_careersection, …) to the adapter that can actually crawl
   // them — stored verbatim they pass the ingest gate but throw in getAdapter(), so the row can
   // never sync. See src/utils/supported-ats.js.
-  let ats = normalizeAts(atsHint) || null, slug = null, careerUrl = null;
+  let ats = normalizeAts(atsHint) || null, slug = null, careerUrl = null, newBoard = null;
   // Subdomain-tenant ATS (tenant lives in the hostname)
   if (host.endsWith('.myworkdayjobs.com')) { ats = 'workday'; slug = sub; careerUrl = `https://${sub}.myworkdayjobs.com`; }
   else if (host.endsWith('.icims.com')) { ats = 'icims'; slug = sub; careerUrl = `https://${sub}.icims.com`; }
@@ -96,6 +97,8 @@ function deriveCompany(applyUrl, atsHint, companyName, sourceName) {
   else if (host.endsWith('.breezy.hr')) { ats = 'breezy'; slug = sub; careerUrl = `https://${sub}.breezy.hr`; }
   // CareerPlug: {employer}.careerplug.com/jobs/{id}/apps/new. www/app are CareerPlug's own hosts.
   else if (host.endsWith('.careerplug.com') && !['www', 'app', 'api', 'help', 'blog', 'support'].includes(sub)) { ats = 'careerplug'; slug = sub; careerUrl = `https://${sub}.careerplug.com/jobs`; }
+  // Platforms added 2026-12-08: each adapter reads its own board and job URLs (src/utils/new-ats-urls.js).
+  else if ((newBoard = boardFromUrl(clean))) { ats = newBoard.ats; slug = newBoard.slug; careerUrl = newBoard.careerUrl; }
   else if (host.includes('teamtailor.com') && sub !== 'teamtailor') { ats = 'teamtailor'; slug = sub; careerUrl = `https://${sub}.teamtailor.com`; }
   // Taleo: the tenant is the subdomain ({tenant}.taleo.net/careersection/...). Without this the
   // generic fallback slugged them "careersection". Taleo Business Edition ({x}.tbe.taleo.net/
