@@ -176,3 +176,25 @@ test('workday: the same tail of a different requisition is not a twin', async ()
   const SAME = { ...R26, id: 5, url: R25.url.replace('/careers/job/Pasig/', '/en-US/careers/job/') };
   assert.equal((await findFeedTwins([SAME], fakeDb([R25]).query)).size, 1);
 });
+
+test('the retire pass: finds twins in chunks, waits on the outbox, retires with the ATS row id', async () => {
+  const { retireFeedTwins } = require('../src/tasks/retire-feed-twins');
+  const calls = [];
+  let outbox = [45000, 100];
+  const q = async (sql, params) => {
+    calls.push(sql);
+    if (/external_id NOT LIKE/.test(sql)) return { rows: [JJ_FEED, PROPERTYSE_FEED] };
+    if (/WHERE external_id = ANY/.test(sql)) return { rows: [JJ_ATS, PROPERTYSE_ATS].filter((r) => params[0].includes(r.external_id)) };
+    if (/index_dirty_at IS NOT NULL/.test(sql)) return { rows: [{ n: outbox.shift() }] };
+    if (/^\s*UPDATE jobs/.test(sql)) {
+      assert.deepEqual(params[1].sort(), ['feed twin of #1377072197', 'feed twin of #525008742']);
+      return { rowCount: params[0].length };
+    }
+    return { rows: [] };
+  };
+  const dry = await retireFeedTwins(q, { dry: true });
+  assert.deepEqual([dry.twins, dry.retired], [2, 0]);
+  const t = await retireFeedTwins(q, { sleep: async () => {} });
+  assert.deepEqual([t.twins, t.retired, t.perAts], [2, 2, { workday: 1, workable: 1 }]);
+  assert.equal(calls.filter((s) => /index_dirty_at IS NOT NULL/.test(s)).length, 2, 'waited once above the limit');
+});
