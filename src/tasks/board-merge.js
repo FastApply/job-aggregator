@@ -86,9 +86,10 @@ function chooseMain(members) {
     || b.live - a.live || a.id - b.id)[0];
 }
 
-function planGroup(members, related) {
+function planGroup(members, related, { trusted = false } = {}) {
   const ats = members[0].ats;
-  if (!mergeableSlug(members[0].ats_slug)) return { skip: 'generic_slug' };
+  // trusted: a group a person checked by hand (ONLY=), so a generic slug is no reason to skip it.
+  if (!trusted && !mergeableSlug(members[0].ats_slug)) return { skip: 'generic_slug' };
   let pool = members;
   if (ats === 'workday') {
     const slug = String(members[0].ats_slug).toLowerCase();
@@ -278,27 +279,32 @@ async function applyGroup(q, plan, jobs) {
  */
 async function mergeDuplicateBoards(q, { apply = false, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = () => {}, maxOutbox = MAX_OUTBOX, pollMs = POLL_MS, shouldStop = () => false, samples = 10,
-  hasCanonical = true } = {}) {
+  hasCanonical = true, only = null } = {}) {
   if (apply && !hasCanonical) throw new Error('companies.canonical_id is missing: apply migration 0015 first');
   const totals = { workdaySlugsRepaired: 0, groups: 0, merged: 0, boardsJoined: 0, boardsDeactivated: 0,
     skipped: {}, retire: 0, move: 0, revive: 0, refresh: 0, retireByAts: {}, sample: [] };
-  const repaired = await repairWorkdaySlugs(q, { apply, log });
+  const repaired = only ? [] : await repairWorkdaySlugs(q, { apply, log });
   totals.workdaySlugsRepaired = repaired.length;
 
-  const groups = await loadGroups(q, hasCanonical);
+  // only: ['ats:slug', ...] restricts the run to groups a person checked, and merges them even
+  // when the slug is generic (Workday tenant `us` is Tobii Dynavox's real tenant).
+  const onlySet = only ? new Set(only.map((k) => k.toLowerCase())) : null;
+  const groups = (await loadGroups(q, hasCanonical))
+    .filter((m) => !onlySet || onlySet.has(`${m[0].ats}:${String(m[0].ats_slug).toLowerCase()}`));
+  const trusted = !!onlySet;
   totals.groups = groups.length;
   let seen = 0;
   for (const members of groups) {
     if (shouldStop()) { totals.stopped = true; break; }
     if (++seen % 1000 === 0) log(`${seen}/${groups.length} groups, ${totals.merged} merged, ${totals.retire} copies retired`);
     let related = null;
-    if (members[0].ats !== 'workday' && mergeableSlug(members[0].ats_slug)) {
+    if (members[0].ats !== 'workday' && (trusted || mergeableSlug(members[0].ats_slug))) {
       const main = chooseMain(members);
       const others = members.filter((m) => m.id !== main.id).map((m) => m.id);
       const r = await q(RELATED_SQL, [main.id, others]);
       related = new Set(r.rows.map((x) => x.company_id));
     }
-    const plan = planGroup(members, related);
+    const plan = planGroup(members, related, { trusted });
     if (plan.skip) { totals.skipped[plan.skip] = (totals.skipped[plan.skip] || 0) + 1; continue; }
 
     const { rows: copies } = await q(COPIES_SQL, [plan.join]);

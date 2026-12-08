@@ -13,7 +13,10 @@
  * replanned from the current state, and nothing is deleted (copies get removed_reason
  * 'duplicate_board').
  *
- * Env: APPLY, MAX_OUTBOX (40000), POLL_MS (20000), SAMPLES (10).
+ * Env: APPLY, MAX_OUTBOX (40000), POLL_MS (20000), SAMPLES (10), ONLY (ats:slug,... : only these
+ * hand-checked groups, merged even when the slug is generic; the Workday slug repair is skipped).
+ *
+ *   ONLY=workday:us,icims:careers,recruitee:job APPLY=1 node scripts/merge-duplicate-boards.js
  */
 const { Client } = require('pg');
 const { mergeDuplicateBoards } = require('../src/tasks/board-merge');
@@ -34,7 +37,7 @@ const { mergeDuplicateBoards } = require('../src/tasks/board-merge');
   process.on('SIGINT', () => { console.log('stopping after the current group'); stop = true; });
   const t0 = Date.now();
   const totals = await mergeDuplicateBoards((sql, params) => client.query(sql, params), {
-    apply, hasCanonical: col.n > 0, samples: parseInt(process.env.SAMPLES || '10', 10), shouldStop: () => stop,
+    apply, hasCanonical: col.n > 0, only: process.env.ONLY ? process.env.ONLY.split(',').map((x) => x.trim()).filter(Boolean) : null, samples: parseInt(process.env.SAMPLES || '10', 10), shouldStop: () => stop,
     log: (m) => console.log(`  ${new Date().toISOString().slice(11, 19)} ${m}`),
   });
   const n = (x) => Number(x || 0).toLocaleString('en-US');

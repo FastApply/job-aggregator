@@ -60,6 +60,24 @@ const PARSERS = {
     const m = u.pathname.match(/^\/([^/]+)\/jobs\/([0-9a-f-]{36})/i);
     return m ? { board: m[1], id: m[2] } : null;
   },
+  // Workday: the board is the tenant (jj.wd5.myworkdayjobs.com, jj.myworkdayjobs.com, or
+  // wd3.myworkdaysite.com/recruiting/jj/...), the id the requisition at the end of the job path
+  // (.../job/Hannover/Trainee-Sales_R-109059), which is what the adapter keys on (jobIdOf). The
+  // site and locale segments and the location segment differ between the crawler's link and a
+  // feed's link to the same posting, so the URLs never compare equal. When the adapter keyed on a
+  // list bullet that differs from the suffix, nothing matches: a missed twin, never a wrong one.
+  workday(u) {
+    const host = u.hostname.toLowerCase().match(/^([a-z0-9_-]+)\.(?:wd\d+\.)?(?:myworkdayjobs|myworkdaysite)\.com$/);
+    if (!host) return null;
+    let board = host[1];
+    if (/^wd\d+$/.test(board)) {
+      const r = u.pathname.match(/^\/recruiting\/([A-Za-z0-9_-]+)\//);
+      if (!r) return null;
+      board = r[1];
+    }
+    const m = u.pathname.match(/\/(?:job|details)\/(?:[^?#]*\/)?[^/]*_([A-Za-z0-9][A-Za-z0-9-]*)\/?$/);
+    return m && /\d/.test(m[1]) ? { board, id: m[1] } : null;
+  },
   bamboohr(u) {
     const sub = u.hostname.match(/^([^.]+)\.bamboohr\.com$/);
     const m = u.pathname.match(/\/careers\/(\d+)/);
