@@ -424,11 +424,14 @@ async function pinHostToIp(url) {
       const { rows: existing } = await prod.query(
         'SELECT url, ats, external_id FROM jobs WHERE company_id = $1', [prodCompanyId]);
       const have = new Set(existing.map((r) => urlKey(r.url)).filter(Boolean));
+      // Workday compares the whole requisition from the link (feed-twins.js `full`): its stored id
+      // can be a list bullet, and the link's last segment alone joins R25_00719 with R26_00719.
+      const postingOf = (k) => (k.full ? `${k.board}:${k.full}` : k.externalId);
       const havePosting = new Set();
       for (const r of existing) {
-        if (String(r.external_id || '').startsWith(`${r.ats}_`)) havePosting.add(r.external_id);
+        if (r.ats !== 'workday' && String(r.external_id || '').startsWith(`${r.ats}_`)) havePosting.add(r.external_id);
         const k = atsPostingKey(r.ats, r.url);
-        if (k) havePosting.add(k.externalId);
+        if (k) havePosting.add(postingOf(k));
       }
 
       // 3. Local jobs for this company that prod does not have, by URL.
@@ -462,11 +465,11 @@ async function pinHostToIp(url) {
         const k = urlKey(j.url);
         if (!k || have.has(k)) { stats.jobsAlreadyInProd++; continue; }
         const posting = atsPostingKey(j.ats, j.url);
-        if (posting && havePosting.has(posting.externalId)) { stats.jobsAlreadyInProd++; continue; }
+        if (posting && havePosting.has(postingOf(posting))) { stats.jobsAlreadyInProd++; continue; }
         if (sandboxGuard.judgePosting({ ats: c.ats, slug: c.ats_slug, careerUrl: c.career_url, url: j.url },
           { source: 'promote-missing-to-prod' }).reject) { stats.sandboxSkipped++; continue; }
         have.add(k);                       // guard against dupes within this batch too
-        if (posting) havePosting.add(posting.externalId);
+        if (posting) havePosting.add(postingOf(posting));
         missing.push(j);
       }
 
