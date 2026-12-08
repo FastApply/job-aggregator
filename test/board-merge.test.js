@@ -60,6 +60,15 @@ test('other platforms: only rows sharing a posting join, and every joined active
   assert.equal(planGroup(members.map((m) => ({ ...m, ats_slug: 'careers' })), new Set([11])).skip, 'generic_slug');
 });
 
+test('a hand-checked group (ONLY=) is merged even with a generic slug', () => {
+  const members = [
+    row({ id: 30, ats: 'icims', ats_slug: 'careers', career_url: 'https://careers.icims.com/jobs/search', live: 16 }),
+    row({ id: 31, ats: 'icims', ats_slug: 'careers', career_url: 'https://careers.siriusxm.com/careers', live: 16 }),
+  ];
+  assert.equal(planGroup(members, new Set([31])).skip, 'generic_slug');
+  assert.deepEqual(planGroup(members, new Set([31]), { trusted: true }), { main: 30, join: [31], deactivate: [31] });
+});
+
 test('a rerun keeps the main board the others already point at', () => {
   const members = [
     row({ id: 20, ats: 'lever', ats_slug: 'acme', career_url: 'a', live: 0 }),

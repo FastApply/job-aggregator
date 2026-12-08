@@ -44,6 +44,7 @@ const os = require('os');
 const path = require('path');
 const { Pool } = require('pg');
 const sandboxGuard = require('../src/utils/sandbox-guard');
+const { atsPostingKey } = require('../src/utils/feed-twins');
 
 const LOCAL_URL = process.env.LOCAL_URL || 'postgres://codev@localhost:5432/jobs_local';
 const PROD_URL = process.env.PROD_URL || (() => {
@@ -219,8 +220,13 @@ async function pinHostToIp(url) {
   const prodCompanyIndex = new Map();
   {
     const t0 = Date.now();
+    // A board merged into a main board (migrations/0015, scripts/merge-duplicate-boards.js) holds
+    // no live jobs: its postings live on the main board, so that is the board to diff against and
+    // write to. Without this the lowest id of a merged group won, its empty URL set matched
+    // nothing, and every posting the main board holds under a feed id was promoted again.
     const { rows } = await startupRetry('prod company index', () => prod.query(
-      'SELECT id, ats, lower(ats_slug) AS s FROM companies WHERE ats_slug IS NOT NULL ORDER BY id'));
+      `SELECT coalesce(canonical_id, id) AS id, ats, lower(ats_slug) AS s FROM companies
+        WHERE ats_slug IS NOT NULL ORDER BY id`));
     for (const r of rows) {
       const k = `${r.ats}|${r.s}`;
       if (!prodCompanyIndex.has(k)) prodCompanyIndex.set(k, r.id);  // lowest id wins
@@ -412,9 +418,18 @@ async function pinHostToIp(url) {
       if (!prodCompanyId) break;
 
       // 2. What does prod already hold for it? Indexed by company_id, so this is cheap.
+      // Keyed twice: by URL, and by the ATS posting id (utils/feed-twins.js). The crawler and a
+      // feed link one Workday posting through different paths (/JJ/job/Dublin-Ireland/..._R-110204
+      // vs /en-US/JJ/job/..._R-110204), so the URL alone let 112,881 twins onto Workday boards.
       const { rows: existing } = await prod.query(
-        'SELECT url FROM jobs WHERE company_id = $1', [prodCompanyId]);
+        'SELECT url, ats, external_id FROM jobs WHERE company_id = $1', [prodCompanyId]);
       const have = new Set(existing.map((r) => urlKey(r.url)).filter(Boolean));
+      const havePosting = new Set();
+      for (const r of existing) {
+        if (String(r.external_id || '').startsWith(`${r.ats}_`)) havePosting.add(r.external_id);
+        const k = atsPostingKey(r.ats, r.url);
+        if (k) havePosting.add(k.externalId);
+      }
 
       // 3. Local jobs for this company that prod does not have, by URL.
       // = ANY(local_ids): every company row for this employer, so a duplicated row cannot
@@ -446,9 +461,12 @@ async function pinHostToIp(url) {
         if (j.ats === 'direct') { stats.directSkipped++; continue; }
         const k = urlKey(j.url);
         if (!k || have.has(k)) { stats.jobsAlreadyInProd++; continue; }
+        const posting = atsPostingKey(j.ats, j.url);
+        if (posting && havePosting.has(posting.externalId)) { stats.jobsAlreadyInProd++; continue; }
         if (sandboxGuard.judgePosting({ ats: c.ats, slug: c.ats_slug, careerUrl: c.career_url, url: j.url },
           { source: 'promote-missing-to-prod' }).reject) { stats.sandboxSkipped++; continue; }
         have.add(k);                       // guard against dupes within this batch too
+        if (posting) havePosting.add(posting.externalId);
         missing.push(j);
       }
 
@@ -530,7 +548,7 @@ async function pinHostToIp(url) {
   console.log(`  companies already in prod: ${n(stats.companiesMatched)}`);
   console.log(`  companies ${APPLY ? 'CREATED' : 'to create'}      : ${n(stats.companiesCreated)}`);
   console.log(`  jobs examined           : ${n(stats.jobsExamined)}`);
-  console.log(`  jobs already in prod    : ${n(stats.jobsAlreadyInProd)}  <- deduped by URL`);
+  console.log(`  jobs already in prod    : ${n(stats.jobsAlreadyInProd)}  <- deduped by URL or ATS posting id`);
   console.log(`  sandbox boards/jobs skipped: ${n(stats.sandboxSkipped)}  <- ATS demo tenants (FA-053)`);
   console.log(`  direct jobs skipped:         ${n(stats.directSkipped)}  <- no crawler can re-read them (only crawled jobs reach prod)`);
   console.log(`  jobs ${APPLY ? 'INSERTED' : 'to insert'}          : ${n(APPLY ? stats.jobsInserted : stats.jobsWouldInsert)}`);

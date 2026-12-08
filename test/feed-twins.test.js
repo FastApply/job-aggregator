@@ -40,7 +40,10 @@ test('the URL names the posting the ATS crawl keys on, whatever host form the fe
 test('URLs that do not carry the posting id are never keyed', () => {
   assert.equal(atsPostingKey('workable', 'https://jobs.workable.com/view/ohVMqWoHVJdhjPZbbKPxWZ/remote-marketing'), null);
   assert.equal(atsPostingKey('greenhouse', 'https://careers.example.com/open-roles'), null);
-  assert.equal(atsPostingKey('workday', 'https://x.wd1.myworkdayjobs.com/en-US/ext/job/R1'), null, 'unrecognised ATS');
+  assert.equal(atsPostingKey('workday', 'https://x.wd1.myworkdayjobs.com/en-US/ext/job/R1'), null, 'no requisition suffix');
+  assert.equal(atsPostingKey('workday', 'https://x.wd1.myworkdayjobs.com/en-US/ext'), null, 'a site, not a posting');
+  assert.equal(atsPostingKey('workday', 'https://wd3.myworkdaysite.com/en-US/job/Title_R1'), null, 'pod host without a tenant');
+  assert.equal(atsPostingKey('icims', 'https://careers-x.icims.com/jobs/12/title/job'), null, 'unrecognised ATS');
   assert.equal(atsPostingKey('greenhouse', 'not a url'), null);
 });
 
@@ -128,4 +131,30 @@ test('the demand crawler does not store a twin of a live ATS row', async () => {
   } finally {
     [conn, crawl].forEach((k, i) => { if (saved[i]) require.cache[k] = saved[i]; else delete require.cache[k]; });
   }
+});
+
+// J&J requisition R-110204 as the live board held it on 2026-12-07: the crawler's row and a
+// liftmycv row on the same board, one with the location segment and one with the locale.
+const JJ_ATS = { id: 1377072197, ats: 'workday', external_id: 'workday_R-110204',
+  url: 'https://jj.wd5.myworkdayjobs.com/JJ/job/Dublin-Ireland/Spine-Sales-Specialist---Johnson---Johnson-MedTech---Orthopedics---Dublin_R-110204' };
+const JJ_FEED = { id: 1398529573, ats: 'workday', external_id: 'liftmycv_7b2c691eddc0c5987172b0b67d2a78da261f0e2e40211aab488f03cf2cf7e376',
+  url: 'https://jj.wd5.myworkdayjobs.com/en-US/JJ/job/Spine-Sales-Specialist---Johnson---Johnson-MedTech---Orthopedics---Dublin_R-110204' };
+
+test('workday: the tenant and the requisition at the end of the job path, in every host form', () => {
+  const want = { externalId: 'workday_R-110204', board: 'jj' };
+  assert.deepEqual(atsPostingKey('workday', JJ_ATS.url), want);
+  assert.deepEqual(atsPostingKey('workday', JJ_FEED.url), want);
+  assert.deepEqual(atsPostingKey('workday', 'https://JJ.myworkdayjobs.com/External/job/Title_R-110204/?source=x'), want, 'no pod, query');
+  assert.deepEqual(atsPostingKey('workday', 'https://wd3.myworkdaysite.com/recruiting/bluescope/Careers/job/Port-Kembla/Engineer_JR12345'),
+    { externalId: 'workday_JR12345', board: 'bluescope' });
+  assert.deepEqual(atsPostingKey('workday', 'https://acme.wd1.myworkdayjobs.com/en-US/ext/details/Driver_JR-0042'),
+    { externalId: 'workday_JR-0042', board: 'acme' });
+});
+
+test('workday: a feed row is a twin of the crawler row on the same tenant, never of another tenant', async () => {
+  const OTHER = { ...JJ_ATS, id: 5, url: JJ_ATS.url.replace('jj.wd5', 'kenvue.wd5') };
+  const db = fakeDb([JJ_ATS]);
+  assert.deepEqual([...(await findFeedTwins([JJ_FEED, JJ_ATS], db.query)).entries()], [[1398529573, 1377072197]]);
+  const other = fakeDb([OTHER]);
+  assert.equal((await findFeedTwins([JJ_FEED], other.query)).size, 0);
 });
