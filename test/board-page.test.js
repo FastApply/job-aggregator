@@ -99,3 +99,24 @@ test('Postgres: apply fills empty logos and guessed websites, refuses shared byt
       await c.end();
     }
   });
+
+test('light logos: white on transparent is light; a coloured mark, an opaque logo or dark SVG is not', () => {
+  const { measureRgba, measureSvg, measureLogo } = require('../src/enrich/logo-light');
+  const img = (w, h, px) => { const d = new Uint8Array(w * h * 4); for (let i = 0; i < w * h; i++) d.set(px(i), i * 4); return d; };
+  const W = 100, H = 40;
+  // 70% transparent, the rest white: Itero / O'Learys.
+  assert.equal(measureRgba(img(W, H, (i) => (i % 10 < 7 ? [0, 0, 0, 0] : [255, 255, 255, 255])), W, H).light, true);
+  // Same, but a fifth of the visible pixels are blue: Enerlis' dots stay visible on white.
+  assert.equal(measureRgba(img(W, H, (i) => (i % 10 < 7 ? [0, 0, 0, 0] : i % 10 === 9 ? [20, 90, 220, 255] : [255, 255, 255, 255])), W, H).light, false);
+  // Opaque white background with dark text: fine on white.
+  assert.equal(measureRgba(img(W, H, (i) => (i % 10 === 0 ? [10, 10, 10, 255] : [255, 255, 255, 255])), W, H).light, false);
+  assert.equal(measureSvg('<svg><style>.st0{fill:#FFFFFF;}</style><polygon class="st0"/></svg>').light, true);
+  assert.equal(measureSvg('<svg><path fill="#fff"/><path fill="#E4002B"/></svg>').light, false);
+  assert.equal(measureSvg('<svg><path d="M0"/></svg>'), null, 'no colour named: unknown');
+  assert.equal(measureLogo(Buffer.from('GIF89a......'), 'image/gif'), null, 'undecoded format: unknown, not skipped');
+  // A real PNG through pngjs.
+  const { PNG } = require('pngjs');
+  const png = new PNG({ width: W, height: H });
+  png.data.set(img(W, H, (i) => (i % 10 < 7 ? [0, 0, 0, 0] : [250, 250, 250, 255])));
+  assert.equal(measureLogo(PNG.sync.write(png), 'image/png').light, true);
+});

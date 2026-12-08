@@ -10,6 +10,7 @@
  */
 const crypto = require('crypto');
 const { extract, SUPPORTED } = require('../enrich/board-page');
+const { measureLogo } = require('../enrich/logo-light');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
 const MIN_BYTES = 1500;
@@ -49,7 +50,8 @@ async function checkLogo(url, { fetchImpl = fetchWithTimeout } = {}) {
     if (type === 'image/x-icon') return { reject: 'ico' };
     if (buf.length > MAX_BYTES) return { reject: 'too big' };
     if (buf.length < (type === 'image/svg+xml' ? MIN_SVG_BYTES : MIN_BYTES)) return { reject: `too small (${buf.length} bytes)` };
-    return { sha1: crypto.createHash('sha1').update(buf).digest('hex'), bytes: buf.length, type };
+    const m = measureLogo(buf, type);
+    return { sha1: crypto.createHash('sha1').update(buf).digest('hex'), bytes: buf.length, type, light: m ? m.light : null };
   } catch (e) { return { reject: `fetch ${e.name === 'AbortError' ? 'timeout' : e.message}` }; }
 }
 
@@ -69,7 +71,11 @@ async function factsFor(board, { fetchImpl = fetchWithTimeout } = {}) {
       row.logo_url = x.logo;
       const c = await checkLogo(x.logo, { fetchImpl });
       if (c.reject) row.logo_reject = c.reject;
-      else { row.logo_sha1 = c.sha1; row.logo_bytes = c.bytes; row.logo_type = c.type; }
+      else {
+        row.logo_sha1 = c.sha1; row.logo_bytes = c.bytes; row.logo_type = c.type;
+        // White on transparent: invisible on a white tile, so never applied (src/enrich/logo-light.js).
+        if (c.light) row.logo_reject = 'light logo';
+      }
     }
   } catch (e) { row.error = e.name === 'AbortError' ? 'timeout' : String(e.message).slice(0, 200); }
   return row;
@@ -172,7 +178,7 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
       SELECT f.logo_sha1, count(DISTINCT c.employer_id) AS employers
         FROM board_page_facts f JOIN companies c ON c.id = f.company_id
        WHERE f.logo_sha1 IS NOT NULL GROUP BY 1)
-    SELECT f.company_id, f.ats, c.employer_id, f.logo_url, f.logo_sha1, s.employers AS logo_share, f.website,
+    SELECT f.company_id, f.ats, c.employer_id, f.logo_url, f.logo_sha1, f.logo_reject, s.employers AS logo_share, f.website,
            e.logo_url AS employer_logo, e.domain AS employer_domain, e.domain_source, c.logo_url AS board_logo
       FROM board_page_facts f
       JOIN companies c ON c.id = f.company_id
@@ -180,11 +186,12 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
       LEFT JOIN shared s ON s.logo_sha1 = f.logo_sha1
      WHERE f.ats = ANY($1::text[])`, [list]);
   const logos = [], sites = [], boardLogos = [];
-  const totals = { facts: rows.length, logos: 0, sharedRefused: 0, websites: 0, boardLogos: 0, written: {} };
+  const totals = { facts: rows.length, logos: 0, sharedRefused: 0, lightRefused: 0, websites: 0, boardLogos: 0, written: {} };
   const seenEmployerLogo = new Set();
   for (const r of rows) {
     if (r.logo_sha1 && !r.employer_logo) {
-      if (Number(r.logo_share) > maxShare) totals.sharedRefused++;
+      if (r.logo_reject) totals.lightRefused++;
+      else if (Number(r.logo_share) > maxShare) totals.sharedRefused++;
       else {
         if (!seenEmployerLogo.has(r.employer_id)) { logos.push({ id: r.employer_id, logo: r.logo_url }); seenEmployerLogo.add(r.employer_id); }
         if (!r.board_logo) boardLogos.push({ id: r.company_id, logo: r.logo_url });
@@ -223,4 +230,30 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
   return totals;
 }
 
-module.exports = { collectBoardPageFacts, applyBoardPageFacts, factsFor, checkLogo, sniff, MAX_SHARE };
+/**
+ * Re-check stored logos that were collected before the light-logo measure existed: fetch each
+ * accepted logo again and mark the white-on-transparent ones 'light logo' (so apply skips them).
+ */
+async function measureStoredLogos(q, { ats = SUPPORTED, conc = 8, fetchImpl = fetchWithTimeout, log = () => {} } = {}) {
+  const list = (Array.isArray(ats) ? ats : String(ats).split(',')).filter((a) => SUPPORTED.includes(a));
+  const { rows } = await q(`SELECT company_id, logo_url FROM board_page_facts
+                             WHERE logo_sha1 IS NOT NULL AND logo_reject IS NULL AND ats = ANY($1::text[])`, [list]);
+  const light = [];
+  let done = 0, unknown = 0;
+  const queue = [...rows];
+  await Promise.all(Array.from({ length: Math.max(1, conc) }, async () => {
+    while (queue.length) {
+      const r = queue.shift();
+      const c = await checkLogo(r.logo_url, { fetchImpl });
+      if (c.light) light.push(r.company_id);
+      else if (c.light == null) unknown++;
+      if (++done % 500 === 0) log(`${done}/${rows.length} logos measured, ${light.length} light`);
+    }
+  }));
+  if (light.length) {
+    await q(`UPDATE board_page_facts SET logo_reject = 'light logo' WHERE company_id = ANY($1::int[]) AND logo_reject IS NULL`, [light]);
+  }
+  return { measured: rows.length, light: light.length, unknown };
+}
+
+module.exports = { collectBoardPageFacts, applyBoardPageFacts, measureStoredLogos, factsFor, checkLogo, sniff, MAX_SHARE };
