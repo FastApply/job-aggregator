@@ -406,3 +406,27 @@ async function runAssignEmployers() {
   setTimeout(runAssignEmployers, 60 * 60 * 1000);
 }
 if (process.env.EMPLOYERS_ASSIGN === '1') setTimeout(runAssignEmployers, 9 * 60 * 1000);
+
+// One live row per posting, kept that way (Phase 2.1b): a crawl that finds a job a feed already
+// holds, or a feed row for a job the crawler holds, makes a new pair every day (319 between two
+// passes on 2026-12-08). Once a day: retire feed twins (src/tasks/retire-feed-twins.js), then
+// Workday rows repeating a requisition on one board (src/tasks/requisition-dups.js). Both pace on
+// the search outbox. Off unless DEDUPE_DAILY=1.
+async function runDailyDedupe() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'daily-dedupe' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const twins = await require('../src/tasks/retire-feed-twins').retireFeedTwins(q, { log: (m) => logger.debug(m) });
+    logger.info({ candidates: twins.candidates, twins: twins.twins, retired: twins.retired, perAts: twins.perAts }, 'daily dedupe: feed twins');
+    const reqs = await require('../src/tasks/requisition-dups').retireRequisitionDups(q, { apply: true, samples: 0, log: (m) => logger.debug(m) });
+    logger.info({ postings: reqs.postings, retired: reqs.retired, kinds: reqs.kinds }, 'daily dedupe: workday requisitions');
+  } catch (e) { logger.error({ err: e.message }, 'daily dedupe error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runDailyDedupe, 24 * 60 * 60 * 1000);
+}
+if (process.env.DEDUPE_DAILY === '1') setTimeout(runDailyDedupe, 30 * 60 * 1000);
