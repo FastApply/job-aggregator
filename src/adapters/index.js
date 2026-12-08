@@ -44,7 +44,7 @@ const silkroad = require('./silkroad');
 const gem = require('./gem');
 const kula = require('./kula');
 const careerplug = require('./careerplug');
-// 2026-12-08 batch. paycor.js and dover.js exist but are not registered: their robots.txt disallows the paths they read.
+// 2026-12-08 batch. paycor and dover read paths their robots.txt disallows; registered on the owner's decision (2026-12-08).
 const trinet = require('./trinet');
 const hireology = require('./hireology');
 const hirehive = require('./hirehive');
@@ -64,6 +64,9 @@ const phenompeople = require('./phenompeople');
 const applicantpro = require('./applicantpro');
 const isolved = require('./isolved');
 const hibob = require('./hibob');
+const paycor = require('./paycor');
+const dover = require('./dover');
+const polymer = require('./polymer');
 
 const adapters = {
   greenhouse,
@@ -130,6 +133,9 @@ const adapters = {
   applicantpro,
   isolved,
   hibob,
+  paycor,
+  dover,
+  polymer,
 };
 
 function getAdapter(atsName) {
