@@ -1,0 +1,65 @@
+{
+ "id": "c9edac68-6a11-49f0-bc9d-e202a897f438",
+ "client_id": "e4fbf128-87c3-43b2-90d6-ddd49fdbfce9",
+ "client_name": "Belfry",
+ "client_logo": "https://dover-django.t3.tigrisbucket.io/client-logos/e4fbf128-87c3-43b2-90d6-ddd49fdbfce9-1732913305-logo",
+ "client_domain": "belfrysoftware.com",
+ "title": "Enterprise Account Executive",
+ "location": null,
+ "require_linkedin_profile_url": false,
+ "user_provided_description": "<p><strong>About Belfry</strong></p><p>Belfry is reshaping how the $50 billion U.S. private security industry operates. Our mission is simple: give back-office teams and officers in the field one operating system that helps them do more. Hundreds of security firms already run on Belfry, and we’ve raised $20M to date.</p><p>We’re hiring an Enterprise Account Executive (remote, or hybrid in New York or Austin) to win the largest security firms in the country. You’ll be one of the first members of our enterprise team, reporting to our VP of Sales, and will help shape how Belfry sells to complex, multi-region organizations. </p><p>This is a hunting role. Your prospects manage thousands of officers across branches and states, often on legacy systems they’ve used for decades, and replacing an ERP is a major decision. They’ll rely on you to understand their operations deeply, build the business case for change, and guide them through an extensive, consultative evaluation. You’ll own each deal from first outreach to signed contract, forecast accurately, and hit quarterly and annual revenue targets.</p><p><strong>What you’ll accomplish</strong></p><ul><li><p>Build and run a pipeline of enterprise prospects through targeted, account-based outreach</p></li><li><p>Lead complex sales cycles with multiple stakeholders, including owners, COOs, CFOs, and regional and branch leaders</p></li><li><p>Map Belfry’s platform (scheduling, time and attendance, payroll and HR, billing, accounting, and our AI dispatcher, Belle) to each prospect’s workflows and quantify the value of switching</p></li><li><p>Manage RFPs, security reviews, procurement, and contract negotiation</p></li><li><p>Partner with Solutions, Implementation, and Product to scope migrations off legacy systems and set customers up for a successful rollout</p></li><li><p>Write account plans and forecast with discipline</p></li><li><p>Represent Belfry at industry events and conferences</p></li><li><p>Become an expert in how large security firms operate, and bring what you learn back to Product and Leadership</p></li></ul><p><strong>About you</strong></p><ul><li><p><strong>Proven enterprise closer.</strong> You have 5+ years of full-cycle B2B SaaS sales experience, including at least 2 years closing enterprise deals with six-figure ACVs. You’ve consistently met or exceeded quota.</p></li><li><p><strong>Complex-deal operator.</strong> You’ve led long cycles with many stakeholders and know how to win over both executive buyers and the operators who’ll use the product every day. You’re fluent in a qualification framework like MEDDICC.</p></li><li><p><strong>Business case builder.</strong> You uncover pain the buyer hasn’t fully named and turn it into a clear financial case for change. Experience replacing an entrenched ERP, workforce management, or payroll system is a strong plus.</p></li><li><p><strong>Ownership-driven.</strong> You want real responsibility and the chance to help build an enterprise motion from the ground up.</p></li><li><p><strong>Strong communicator.</strong> You write, present, and negotiate well, from a first email to a board-level proposal.</p></li><li><p><strong>Team-driven.</strong> You enjoy working with Product, Engineering, and Customer Success and share what you learn with the rest of the company.</p></li><li><p><strong>Ready to travel.</strong> You’re comfortable traveling up to 25% of the time to meet prospects on-site and represent Belfry at industry events.</p></li><li><p><strong>Bonus.</strong> Experience selling to security, facilities services, staffing, or other labor-intensive industries.</p></li></ul><p><strong>Compensation and benefits</strong></p><ul><li><p>OTE of $250-350k, with a 50/50 base-to-variable split, plus equity</p></li><li><p>An incredible team with fantastic experience and track record</p></li><li><p>Equity in a high-growth startup with a clear path to significant outcomes</p></li><li><p>Fully covered health, dental, and vision coverage</p></li><li><p>Unlimited PTO (and strong encouragement to use it!) plus 11 paid holidays</p></li></ul>",
+ "compensation_details": null,
+ "application_questions": [],
+ "public_interview_plan_preview": [],
+ "eeo_survey": null,
+ "requires_candidate_account": false,
+ "locations": [
+  {
+   "location_type": "HYBRID",
+   "location_option": {
+    "id": "a53d987b-ee57-4a46-9d19-59885297a7c8",
+    "display_name": "New York, NY",
+    "location_type": "CITY",
+    "city": "New York",
+    "state": "New York",
+    "country": "US"
+   },
+   "name": "New York, NY",
+   "is_primary": true
+  },
+  {
+   "location_type": "HYBRID",
+   "location_option": {
+    "id": "9559b2c4-77e0-448d-9969-e93873e05feb",
+    "display_name": "Austin, TX",
+    "location_type": "CITY",
+    "city": "Austin",
+    "state": "Texas",
+    "country": "US"
+   },
+   "name": "Austin, TX",
+   "is_primary": false
+  }
+ ],
+ "workplace_type": "HYBRID",
+ "compensation": {
+  "upper_bound": 350000,
+  "lower_bound": 250000,
+  "currency_code": "USD",
+  "open_to_sharing_comp": true,
+  "equity_lower_bound": null,
+  "equity_upper_bound": null,
+  "open_to_sharing_equity": false,
+  "offers_equity": false,
+  "salary_range_type": "YEARLY",
+  "employment_type": "FULL_TIME"
+ },
+ "visa_support": false,
+ "created": "2026-11-02T17:14:47.069260Z",
+ "active": true,
+ "is_private": false,
+ "is_sample": false,
+ "allow_docx_resumes_in_applications": true,
+ "is_notifiable_source": false,
+ "referrer_display_name": null
+}

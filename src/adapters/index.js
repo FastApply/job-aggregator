@@ -44,6 +44,26 @@ const silkroad = require('./silkroad');
 const gem = require('./gem');
 const kula = require('./kula');
 const careerplug = require('./careerplug');
+// 2026-12-08 batch. paycor.js and dover.js exist but are not registered: their robots.txt disallows the paths they read.
+const trinet = require('./trinet');
+const hireology = require('./hireology');
+const hirehive = require('./hirehive');
+const deel = require('./deel');
+const join = require('./join');
+const werecruit = require('./werecruit');
+const softgarden = require('./softgarden');
+const firststage = require('./firststage');
+const gohire = require('./gohire');
+const hiringthing = require('./hiringthing');
+const trakstar = require('./trakstar');
+const freshteam = require('./freshteam');
+const hirebridge = require('./hirebridge');
+const pageup = require('./pageup');
+const paradox = require('./paradox');
+const phenompeople = require('./phenompeople');
+const applicantpro = require('./applicantpro');
+const isolved = require('./isolved');
+const hibob = require('./hibob');
 
 const adapters = {
   greenhouse,
@@ -91,6 +111,25 @@ const adapters = {
   gem,
   kula,
   careerplug,
+  trinet,
+  hireology,
+  hirehive,
+  deel,
+  join,
+  werecruit,
+  softgarden,
+  firststage,
+  gohire,
+  hiringthing,
+  trakstar,
+  freshteam,
+  hirebridge,
+  pageup,
+  paradox,
+  phenompeople,
+  applicantpro,
+  isolved,
+  hibob,
 };
 
 function getAdapter(atsName) {
