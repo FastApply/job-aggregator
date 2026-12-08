@@ -15,13 +15,26 @@
  *   PG_STATEMENT_TIMEOUT=120000 node scripts/retire-feed-twins.js         # write
  *
  * PG_STATEMENT_TIMEOUT: the pool's 15s default (sized for the API) is too tight for the one
- * sequential candidate read (about a minute on the live board). Writes go in CHUNKs (5,000).
+ * sequential candidate read (about a minute on the live board). Writes go in CHUNKs (5,000),
+ * each after the search outbox is below MAX_OUTBOX (40,000).
  */
 const { query, closeDb } = require('../src/db/connection');
 const { findFeedTwins, PARSERS } = require('../src/utils/feed-twins');
 
 const DRY = process.env.DRY === '1';
 const CHUNK = parseInt(process.env.CHUNK || '5000', 10);
+// Each retired twin queues a search-index delete. Pause above this outbox depth, as the board
+// merge does: 125k at once (Workday twins, 2026-12-08) would sit far past the 40k alert.
+const MAX_OUTBOX = parseInt(process.env.MAX_OUTBOX || '40000', 10);
+const POLL_MS = parseInt(process.env.POLL_MS || '20000', 10);
+async function waitForOutbox() {
+  for (;;) {
+    const { rows: [o] } = await query('SELECT count(*)::int AS n FROM jobs WHERE index_dirty_at IS NOT NULL');
+    if (o.n < MAX_OUTBOX) return;
+    process.stderr.write(`  search outbox at ${o.n} (limit ${MAX_OUTBOX}), waiting\n`);
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+}
 const ATS = Object.keys(PARSERS);
 
 (async () => {
@@ -52,6 +65,7 @@ const ATS = Object.keys(PARSERS);
       if (sample.length < 10) sample.push({ twin: r.id, ats_row: twins.get(r.id), url: r.url });
     }
     if (!DRY) {
+      await waitForOutbox();
       const ids = [...twins.keys()];
       const reasons = ids.map((id) => `feed twin of #${twins.get(id)}`);
       retired += (await query(
