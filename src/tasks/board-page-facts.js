@@ -161,11 +161,42 @@ async function collectBoardPageFacts(q, { ats = SUPPORTED, limit = 500, conc = 8
   return { totals, rows: out };
 }
 
-// An image whose bytes more than this many employers share is a platform default, not a logo.
+// An image whose bytes more than this many employers share is checked against their names: a
+// franchise brand logo is shared by its franchisees (State Farm agents 299, Jackson Hewitt 94,
+// Servpro 75, Planet Fitness 32 on 2026-12-08), a platform default by unrelated employers.
 const MAX_SHARE = 3;
+// Share of those names that must agree on a name key for the image to count as their brand.
+const BRAND_AGREE = 0.6;
+const BRAND_NOISE = new Set(['the', 'and', 'inc', 'llc', 'ltd', 'corp', 'company', 'group', 'careers', 'career', 'jobs',
+  'franchise', 'location', 'store', 'agency', 'agent', 'office', 'services', 'service', 'team']);
+
+/** Name keys: its words of 4+ letters, its first word ("The NOW ...", "Blo ...", "PMI ..."), and
+ *  the first 5 letters of the name run together (keyruscolombia / keyrusbrazil). */
+function brandKeys(name) {
+  const s = String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’`]/g, '');
+  const all = s.replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  const first = all.find((w) => w !== 'the');
+  const words = all.filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !BRAND_NOISE.has(w));
+  const compact = all.filter((w) => w !== 'the').join('');
+  const keys = new Set(words.map((w) => `w:${w}`));
+  if (first && first.length >= 2) keys.add(`f:${first}`);
+  if (compact.length >= 5) keys.add(`p:${compact.slice(0, 5)}`);
+  return keys;
+}
+
+/** Pure. names of the employers sharing one image -> true when most of them agree on a name key.
+ *  Empty names never agree; fewer than two named employers is no evidence of a brand. */
+function sharedByOneBrand(names) {
+  const named = names.filter((n) => String(n || '').trim());
+  if (named.length < 2) return false;
+  const count = new Map();
+  for (const n of named) for (const k of brandKeys(n)) count.set(k, (count.get(k) || 0) + 1);
+  return Math.max(0, ...count.values()) / named.length >= BRAND_AGREE;
+}
 
 /**
- * Write stored facts: an employer without a logo takes the board's checked logo, an employer whose
+ * Write stored facts: an employer without a logo takes the board's checked logo (unless it is light,
+ * or shared by more than maxShare employers whose names do not agree on a brand), an employer whose
  * website is missing or only board-sourced (often a guessed <slug>.com) takes the page's website.
  * The board's own companies.logo_url is filled when empty, so search shows it now (that queues
  * the board for re-indexing; paced on the company outbox). Sources say 'board_page'.
@@ -178,7 +209,7 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
       SELECT f.logo_sha1, count(DISTINCT c.employer_id) AS employers
         FROM board_page_facts f JOIN companies c ON c.id = f.company_id
        WHERE f.logo_sha1 IS NOT NULL GROUP BY 1)
-    SELECT f.company_id, f.ats, c.employer_id, f.logo_url, f.logo_sha1, f.logo_reject, s.employers AS logo_share, f.website,
+    SELECT f.company_id, f.ats, c.employer_id, c.company_name, f.logo_url, f.logo_sha1, f.logo_reject, s.employers AS logo_share, f.website,
            e.logo_url AS employer_logo, e.domain AS employer_domain, e.domain_source, c.logo_url AS board_logo
       FROM board_page_facts f
       JOIN companies c ON c.id = f.company_id
@@ -188,10 +219,17 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
   const logos = [], sites = [], boardLogos = [];
   const totals = { facts: rows.length, logos: 0, sharedRefused: 0, lightRefused: 0, websites: 0, boardLogos: 0, written: {} };
   const seenEmployerLogo = new Set();
+  // Images shared by more than maxShare employers: a brand logo when their names agree.
+  const namesBySha = new Map();
+  for (const r of rows) if (r.logo_sha1 && Number(r.logo_share) > maxShare) {
+    if (!namesBySha.has(r.logo_sha1)) namesBySha.set(r.logo_sha1, new Map());
+    namesBySha.get(r.logo_sha1).set(r.employer_id, r.company_name);
+  }
+  const brand = new Map([...namesBySha].map(([sha, m]) => [sha, sharedByOneBrand([...m.values()])]));
   for (const r of rows) {
     if (r.logo_sha1 && !r.employer_logo) {
       if (r.logo_reject) totals.lightRefused++;
-      else if (Number(r.logo_share) > maxShare) totals.sharedRefused++;
+      else if (Number(r.logo_share) > maxShare && !brand.get(r.logo_sha1)) totals.sharedRefused++;
       else {
         if (!seenEmployerLogo.has(r.employer_id)) { logos.push({ id: r.employer_id, logo: r.logo_url }); seenEmployerLogo.add(r.employer_id); }
         if (!r.board_logo) boardLogos.push({ id: r.company_id, logo: r.logo_url });
@@ -256,4 +294,4 @@ async function measureStoredLogos(q, { ats = SUPPORTED, conc = 8, fetchImpl = fe
   return { measured: rows.length, light: light.length, unknown };
 }
 
-module.exports = { collectBoardPageFacts, applyBoardPageFacts, measureStoredLogos, factsFor, checkLogo, sniff, MAX_SHARE };
+module.exports = { collectBoardPageFacts, applyBoardPageFacts, measureStoredLogos, factsFor, checkLogo, sniff, sharedByOneBrand, MAX_SHARE };
