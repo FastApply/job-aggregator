@@ -383,3 +383,26 @@ async function runMarkUnverified() {
   setTimeout(runMarkUnverified, 60 * 60 * 1000);
 }
 if (process.env.UNVERIFIED_MARK === '1') setTimeout(runMarkUnverified, 7 * 60 * 1000);
+
+// Employer entity, Phase 2.2 (src/tasks/assign-employers.js): every board gets an employer, new
+// boards within the hour. Off unless EMPLOYERS_ASSIGN=1, and a no-op until migration 0017 is applied.
+async function runAssignEmployers() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'assign-employers' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const { rows: [t] } = await q("SELECT to_regclass('employers') IS NOT NULL AS ok");
+    if (!t.ok) logger.warn('assign-employers: employers table missing, apply migration 0017 first');
+    else {
+      const r = await require('../src/tasks/assign-employers').assignEmployers(q, { apply: true });
+      logger.info(r, 'assign-employers pass done');
+    }
+  } catch (e) { logger.error({ err: e.message }, 'assign-employers error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runAssignEmployers, 60 * 60 * 1000);
+}
+if (process.env.EMPLOYERS_ASSIGN === '1') setTimeout(runAssignEmployers, 9 * 60 * 1000);
