@@ -34,6 +34,10 @@ const SUPPORTED_ATS = new Set([
   'ukg', 'adp', 'adp_workforcenow', 'silkroad', 'gem', 'kula',
   // 2026-11-15. {slug}.careerplug.com, small-business and franchise boards.
   'careerplug',
+  // 2026-12-08. Crawl adapters only: FastApply has no apply adapter for these yet.
+  'trinet', 'hireology', 'hirehive', 'deel', 'join', 'werecruit', 'softgarden', 'firststage', 'gohire',
+  'hiringthing', 'trakstar', 'freshteam', 'hirebridge', 'pageup', 'paradox', 'phenompeople', 'applicantpro',
+  'isolved', 'hibob', 'paycor', 'dover', 'polymer', 'recooty', 'harri', 'talentreef', 'csod',
 ]);
 
 // Labels third-party feeds use for a platform we already have an adapter for. Deliberately

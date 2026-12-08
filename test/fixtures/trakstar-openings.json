@@ -1,0 +1,63 @@
+{
+ "meta": {
+  "offset": 0,
+  "limit": 100,
+  "total": 3
+ },
+ "objects": [
+  {
+   "id": "fk0zcqc",
+   "title": "Software Engineer in Algorithms & Optimization",
+   "client_name": "RideCo",
+   "description": "<p dir=\"ltr\">This is an opportunity in the exciting and fast-growing transportation technology industry. Public transit is being transformed from a system of static, scheduled fixed-routes, to a dynamic on-demand network, and you will be one of the pioneers shaping this transformation.</p>",
+   "location": {
+    "city": "Waterloo",
+    "state": "Ontario",
+    "country": "Canada",
+    "zipcode": "N2J 2Z2"
+   },
+   "tags": [],
+   "hosted_url": "https://RideCo.hire.trakstar.com/jobs/fk0zcqc/",
+   "allows_remote": true,
+   "position_type": "full_time",
+   "team": null,
+   "close_date": null
+  },
+  {
+   "id": "fk0zlkq",
+   "title": "Software Developer, Quality Engineering",
+   "client_name": "RideCo",
+   "description": "<p dir=\"ltr\">This is an opportunity in the exciting and fast-growing transportation technology industry.&nbsp;Public transit is being transformed from a system of static, scheduled fixed-routes, to a dynamic on-demand network, and you&rsquo;ll be one of the pioneers shaping this transformation.</p>",
+   "location": {
+    "city": "Waterloo",
+    "state": "Ontario",
+    "country": "Canada",
+    "zipcode": "N2J 2Z2"
+   },
+   "tags": [],
+   "hosted_url": "https://RideCo.hire.trakstar.com/jobs/fk0zlkq/",
+   "allows_remote": true,
+   "position_type": "full_time",
+   "team": null,
+   "close_date": null
+  },
+  {
+   "id": "fk0zl59",
+   "title": "EMEA Associate Consultant, Integrated ",
+   "client_name": "aprco",
+   "description": "<p dir=\"ltr\">APR Consulting Co is a strategic&nbsp; production&nbsp; consultancy at the forefront of the advertising&nbsp; industry and is seeking an Associate Consultant, Integrated to join our team. With over 180 strategic&nbsp; advisors worldwide, APR Consulting Co offers unparalleled expertise in production&nbsp; efficiency across local, regional, and international&nbsp; markets, empowering global Fortune 500 marketers&nbsp; to maximize&nbsp; ROI while safeguarding the creative integrity of their projects&nbsp; through APR&rsquo;s strategic&nbsp; consulting approach.</p>",
+   "location": {
+    "city": "London",
+    "state": "England",
+    "country": "United Kingdom",
+    "zipcode": "SW1A 2DD"
+   },
+   "tags": [],
+   "hosted_url": "https://aprco.hire.trakstar.com/jobs/fk0zl59/",
+   "allows_remote": true,
+   "position_type": "contract",
+   "team": "Europe, Middle East & Africa",
+   "close_date": null
+  }
+ ]
+}

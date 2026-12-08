@@ -1,0 +1,13 @@
+{
+ "data": {
+  "id": 1975120,
+  "type": "brand",
+  "career_portal_enabled": false,
+  "private_career_portal_enabled": true,
+  "career_story_page_enabled": false,
+  "has_career_story_page_settings": false,
+  "is_archived": false
+ },
+ "status_code": 200,
+ "status": "SUCCESS"
+}

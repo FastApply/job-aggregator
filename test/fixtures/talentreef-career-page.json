@@ -1,0 +1,44 @@
+[
+ {
+  "id": "a70f0575-63db-483c-ae82-e608d48f1ef3",
+  "clientId": "12868",
+  "locale": "en",
+  "brands": [
+   "Moe's Southwest Grill"
+  ],
+  "brandIds": [
+   "561"
+  ],
+  "locationIds": [],
+  "clients": null,
+  "jobCategories": [],
+  "title": "Sterling Moe's",
+  "url": "sterling-restaurants",
+  "domain": "",
+  "description": "",
+  "analyticGoogleTrackingId": "",
+  "content": {
+   "header": {
+    "logo": {
+     "id": "99061be3-fd11-4238-9777-f137c335ee1f",
+     "name": "moes logo",
+     "isActive": true,
+     "assetType": "image",
+     "detail": {
+      "image": {
+       "fileId": "0187bc90-e132-11ec-bf20-9de17e04f67c",
+       "alternateText": "moes logo",
+       "imageTypes": [
+        "logo"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "defaultLocale": true,
+  "published": true,
+  "availability": "EXTERNAL",
+  "utmSource": "Career-Page"
+ }
+]
