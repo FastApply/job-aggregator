@@ -141,14 +141,16 @@ const JJ_FEED = { id: 1398529573, ats: 'workday', external_id: 'liftmycv_7b2c691
   url: 'https://jj.wd5.myworkdayjobs.com/en-US/JJ/job/Spine-Sales-Specialist---Johnson---Johnson-MedTech---Orthopedics---Dublin_R-110204' };
 
 test('workday: the tenant and the requisition at the end of the job path, in every host form', () => {
-  const want = { externalId: 'workday_R-110204', board: 'jj' };
+  const want = { externalId: 'workday_R-110204', board: 'jj', full: 'r-110204' };
   assert.deepEqual(atsPostingKey('workday', JJ_ATS.url), want);
   assert.deepEqual(atsPostingKey('workday', JJ_FEED.url), want);
   assert.deepEqual(atsPostingKey('workday', 'https://JJ.myworkdayjobs.com/External/job/Title_R-110204/?source=x'), want, 'no pod, query');
   assert.deepEqual(atsPostingKey('workday', 'https://wd3.myworkdaysite.com/recruiting/bluescope/Careers/job/Port-Kembla/Engineer_JR12345'),
-    { externalId: 'workday_JR12345', board: 'bluescope' });
+    { externalId: 'workday_JR12345', board: 'bluescope', full: 'jr12345' });
   assert.deepEqual(atsPostingKey('workday', 'https://acme.wd1.myworkdayjobs.com/en-US/ext/details/Driver_JR-0042'),
-    { externalId: 'workday_JR-0042', board: 'acme' });
+    { externalId: 'workday_JR-0042', board: 'acme', full: 'jr-0042' });
+  assert.deepEqual(atsPostingKey('workday', 'https://rexnord.wd1.myworkdayjobs.com/careers/job/Langley/Engineering-Manager_R26_01659-2'),
+    { externalId: 'workday_01659-2', board: 'rexnord', full: 'r26_01659-2' }, 'id as the adapter keys it, full requisition kept');
 });
 
 test('workday: a feed row is a twin of the crawler row on the same tenant, never of another tenant', async () => {
@@ -157,4 +159,20 @@ test('workday: a feed row is a twin of the crawler row on the same tenant, never
   assert.deepEqual([...(await findFeedTwins([JJ_FEED, JJ_ATS], db.query)).entries()], [[1398529573, 1377072197]]);
   const other = fakeDb([OTHER]);
   assert.equal((await findFeedTwins([JJ_FEED], other.query)).size, 0);
+});
+
+test('workday: the same tail of a different requisition is not a twin', async () => {
+  // Crawler row keyed workday_1207303 (its list bullet); its link is posting 1207303-2.
+  const ATS = { id: 1, ats: 'workday', external_id: 'workday_1207303',
+    url: 'https://acme.wd1.myworkdayjobs.com/External/job/Austin/FPGA-Development-Engineer_1207303-2' };
+  const FEED = { id: 2, ats: 'workday', external_id: 'aiapply_9',
+    url: 'https://acme.wd1.myworkdayjobs.com/en-US/External/job/ASIC-Front-end-verification-engineer_1207303' };
+  assert.equal((await findFeedTwins([FEED], fakeDb([ATS]).query)).size, 0);
+  const R25 = { id: 3, ats: 'workday', external_id: 'workday_00719',
+    url: 'https://rexnord.wd1.myworkdayjobs.com/careers/job/Pasig/Customer-Care-Advocate_R25_00719' };
+  const R26 = { id: 4, ats: 'workday', external_id: 'sprout_1',
+    url: 'https://rexnord.wd1.myworkdayjobs.com/en-US/careers/job/Customer-Care-Advocate_R26_00719' };
+  assert.equal((await findFeedTwins([R26], fakeDb([R25]).query)).size, 0);
+  const SAME = { ...R26, id: 5, url: R25.url.replace('/careers/job/Pasig/', '/en-US/careers/job/') };
+  assert.equal((await findFeedTwins([SAME], fakeDb([R25]).query)).size, 1);
 });
