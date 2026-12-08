@@ -1,0 +1,184 @@
+{
+ "data": {
+  "id": 1975120,
+  "name": "City Winery Chicago",
+  "created": "Mon, 15 Oct 2018 19:21:03 GMT",
+  "updated": "Mon, 14 Jan 2019 17:16:01 GMT",
+  "group_id": 712376,
+  "hide_images": false,
+  "slug": "City-Winery-Chicago",
+  "type": "child",
+  "external_business_name": "City Winery Chicago",
+  "is_privacy_shield": true,
+  "is_everify_enabled": true,
+  "is_financial_unit": false,
+  "financial_unit_brand_id": 712376,
+  "follower": false,
+  "instagram_url": "https://www.instagram.com/citywineryCHI/",
+  "linkedin_url": "",
+  "twitter_url": "https://twitter.com/citywinerychi",
+  "youtube_url": "",
+  "facebook_url": "https://www.facebook.com/CityWineryChicago",
+  "tiktok_url": null,
+  "public_services": [],
+  "global_talent_pool_settings": {},
+  "business_identifier": "fbe787e44b7e8d717b25234f343949",
+  "warnings_settings": {
+   "job_location_range": true,
+   "job_location_range_distance": 100,
+   "job_location_range_distance_unit": "MILES"
+  },
+  "accessibility_tool_settings": null,
+  "Cusine": [
+   {
+    "id": 3,
+    "code": "american",
+    "name": "American",
+    "created": "Tue, 02 Sep 2014 16:04:59 GMT",
+    "updated": "Tue, 02 Sep 2014 16:04:59 GMT"
+   }
+  ],
+  "BrandMedia": [
+   {
+    "id": 616952,
+    "is_hosted": false,
+    "format": "IMAGE",
+    "path": "brands/1975120/brand_background/",
+    "status": "ACTIVE",
+    "media_secondary": [],
+    "type": "background_image",
+    "uuid": "2b9d959809ef4e4fa3174737008813d5",
+    "file_extension": null
+   },
+   {
+    "id": 642339,
+    "is_hosted": false,
+    "format": "IMAGE",
+    "path": "brands/1975120/brand_profile/",
+    "status": "ACTIVE",
+    "media_secondary": [],
+    "type": "profile_image",
+    "uuid": "4dea86a1d23846849311536eb86f8205",
+    "file_extension": null
+   }
+  ],
+  "hecs": [
+   {
+    "id": 130,
+    "code": "MV",
+    "name": "Music Venue",
+    "created": "2023-06-14T21:10:38",
+    "updated": "Wed, 14 Jun 2023 21:10:38 GMT",
+    "attitude": null,
+    "characteristic": null,
+    "naics": null,
+    "tips": null,
+    "style": null,
+    "pay_time": null
+   }
+  ],
+  "Location": [
+   {
+    "id": 1033304,
+    "latitude": 41.884588,
+    "longitude": -87.6571111,
+    "is_primary": false,
+    "postal_code": "60607",
+    "street": "West Randolph Street",
+    "suite": "1200",
+    "district": null,
+    "google_place_id": "ChIJY-KlbNgsDogRvH-EQHvpHQQ",
+    "formatted_address": "1200 W Randolph St, Chicago, IL 60607, USA",
+    "created": "Mon, 15 Oct 2018 20:52:08 GMT",
+    "updated": "Mon, 15 Oct 2018 20:52:08 GMT",
+    "City": {
+     "id": 40,
+     "code": "Chicago",
+     "name": "Chicago"
+    },
+    "State": {
+     "id": 19,
+     "code": "IL",
+     "name": "Illinois"
+    },
+    "Country": {
+     "id": 1,
+     "code": "US",
+     "name": "United States"
+    }
+   }
+  ],
+  "Jobs": [
+   {
+    "Job": {
+     "id": 2862647,
+     "access_mode": "PUBLIC",
+     "brand_id": 1975120,
+     "created": "Wed, 11 Nov 2026 16:04:35 GMT",
+     "duration_mode": "ONE_TIME",
+     "end_date": "Fri, 11 Dec 2026 23:59:59 GMT",
+     "request_video_cover_letter": null,
+     "template_id": 1685187,
+     "alias_position": "Sommelier",
+     "publish_date": "Wed, 11 Nov 2026 16:04:39 GMT",
+     "remaining_days": 3,
+     "start_date": "Wed, 11 Nov 2026 16:04:36 GMT",
+     "can_reapply": false,
+     "application_mode": "DEFAULT",
+     "JobType": [
+      {
+       "id": 2,
+       "name": "PUBLISHED"
+      }
+     ],
+     "Position": [
+      {
+       "id": 2760,
+       "code": "sommelier-1001",
+       "name": "Sommelier",
+       "category": {
+        "code": "FOH",
+        "name": "Front of House"
+       }
+      }
+     ],
+     "Location": [
+      {
+       "id": 1033304,
+       "latitude": 41.884588,
+       "longitude": -87.6571111,
+       "postal_code": "60607",
+       "street": "West Randolph Street",
+       "suite": "1200",
+       "google_place_id": "ChIJY-KlbNgsDogRvH-EQHvpHQQ",
+       "formatted_address": "1200 W Randolph St, Chicago, IL 60607, USA",
+       "created": "Mon, 15 Oct 2018 20:52:08 GMT",
+       "updated": "Mon, 15 Oct 2018 20:52:08 GMT",
+       "City": {
+        "id": 40,
+        "code": "Chicago",
+        "name": "Chicago"
+       },
+       "State": {
+        "id": 19,
+        "code": "IL",
+        "name": "Illinois"
+       },
+       "Country": {
+        "id": 1,
+        "code": "US",
+        "name": "United States"
+       }
+      }
+     ],
+     "timing": [
+      {
+       "id": 2,
+       "name": "Full Time"
+      }
+     ]
+    }
+   }
+  ]
+ }
+}
