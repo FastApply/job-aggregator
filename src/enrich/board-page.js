@@ -136,16 +136,53 @@ function icimsLogo(html, website, base) {
   return t ? srcOf(t) : null;
 }
 
-/** Everything the page says: { logo, website, evidence } (any may be null). */
+// Phase 2.4: platforms read for the employer name only (no logo anchor yet). Their boards are often
+// named by slug ('proslide', 'whitedogcyber'); the page names the employer.
+const NAME_ONLY = ['bamboohr', 'jazzhr', 'personio', 'gem'];
+
+// Titles that name the platform or a page, not the employer.
+const VENDOR_TITLE = /\b(?:icims|tellent|recruitee|teamtailor|bamboohr|jazzhr|personio|paylocity|workable|smartrecruiters|careerplug|manatal|successfactors|dayforce|gem\.com|applicant tracking|hiring software|page not found|not found|404)\b|^(?:current openings|job openings|open positions|careers?|jobs?|home|welcome|hvem er vi\??|about us|log ?in|sign ?in|page not found|404|error)$/i;
+
+const decode = (s) => String(s || '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&#x27;/gi, "'").replace(/&quot;/g, '"')
+  .replace(/&nbsp;/g, ' ').replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(+n)).replace(/\s+/g, ' ').trim();
+const meta = (html, prop) => {
+  const m = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=["']([^"']*)`, 'i'))
+    || html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${prop}["']`, 'i'));
+  return m ? decode(m[1]) : null;
+};
+
+/** 'Jobs bei Stegmann Systems GmbH', 'WhiteDog Cyber - Career Page', 'Woodmans Inc - Job Opportunities' -> the name. */
+function cleanTitle(t) {
+  let s = decode(t);
+  s = s.replace(/^(?:jobs?|careers?|karriere|stellenangebote|work|working)\s+(?:at|bei|with|hos|i|på|chez|en)\s+/i, '')
+    .replace(/^(?:join|welcome to)\s+(?:the\s+)?(?:team\s+(?:at\s+)?)?/i, '');
+  s = s.replace(/\s*[-|–—:•]\s*(?:career page|careers?(?: site| portal| page)?|job opportunities|jobs?|current openings|open positions|karriere|stellenangebote|ledige stillinger|lediga jobb)\s*$/i, '')
+    .replace(/\s+(?:careers|jobs)$/i, '');
+  return s.trim();
+}
+
+/** The employer name the page states, or null: og:site_name first, else the cleaned title. */
+function nameOf(html) {
+  const cands = [meta(html, 'og:site_name'), cleanTitle((html.match(/<title[^>]*>([^<]{1,200})<\/title>/i) || [])[1]),
+    cleanTitle(meta(html, 'og:title'))];
+  for (const c of cands) {
+    if (!c || c.length < 2 || c.length > 80 || VENDOR_TITLE.test(c)) continue;
+    if (/[|]/.test(c) || c.split(' ').length > 8) continue;   // a slogan or a page path, not a name
+    return c;
+  }
+  return null;
+}
+
+/** Everything the page says: { logo, website, evidence, name } (any may be null). */
 function extract(ats, html, { url, name } = {}) {
   const pageHost = hostOf(url);
   const site = websiteOf(html, { name, pageHost });
   const rule = LOGO_RULES[ats];
   let src = rule ? rule(html, url) : null;
   if (ats === 'icims') src = icimsLogo(html, site && site.website, url);
-  return { logo: absolute(src, url), website: site ? site.website : null, evidence: site ? site.evidence : null };
+  return { logo: absolute(src, url), website: site ? site.website : null, evidence: site ? site.evidence : null, name: nameOf(html) };
 }
 
-const SUPPORTED = Object.keys(LOGO_RULES);
+const SUPPORTED = [...Object.keys(LOGO_RULES), ...NAME_ONLY];
 
-module.exports = { extract, websiteOf, registrable, absolute, LOGO_RULES, SUPPORTED };
+module.exports = { extract, websiteOf, nameOf, cleanTitle, registrable, absolute, LOGO_RULES, SUPPORTED, NAME_ONLY };
