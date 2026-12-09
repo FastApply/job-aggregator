@@ -65,7 +65,7 @@ function reviewPage(rows, names) {
   const t0 = Date.now();
   const { totals, rows } = await collectBoardPageFacts((sql, p) => client.query(sql, p), {
     ats: process.env.ATS ? process.env.ATS.split(',') : SUPPORTED, limit: parseInt(process.env.LIMIT || '500', 10),
-    conc: parseInt(process.env.CONC || '8', 10), retryDays: parseInt(process.env.RETRY_DAYS || '30', 10),
+    conc: parseInt(process.env.CONC || '8', 10), retryDays: parseFloat(process.env.RETRY_DAYS || '30'),   // 0.5 = 12 hours; parseInt made it 0 (re-read everything)
     samplePerAts: sample, dry, log: (m) => console.log(`  ${new Date().toISOString().slice(11, 19)} ${m}`), shouldStop: () => stop,
   });
   console.log(`${dry ? 'dry run' : 'stored'} in ${Math.round((Date.now() - t0) / 1000)} s`, totals);
