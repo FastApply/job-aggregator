@@ -31,11 +31,18 @@ test('display names drop legal suffixes and careers words, unshout, and unslug',
     'papperts GmbH': 'papperts',
     'Empire Candle Co., LLC': 'Empire Candle Co.',
     'Careers: Acme': 'Acme',
+    '11105 Expedia, Inc.': 'Expedia',
+    '4595 Food Market Corp dba Josephs Classic Market': 'Josephs Classic Market',
+    '801 Ventures LLC DBA Twelve Stones': 'Twelve Stones',
+    '606 Supply Co. Internal': '606 Supply Co.',
+    'Acme (Internal)': 'Acme',
+    '360 Staffing Limited': '360 Staffing',
+    'Marina Bay Sands Pte Ltd': 'Marina Bay Sands',
   };
   for (const [raw, want] of Object.entries(cases)) assert.equal(displayName(raw), want, raw);
   // Left alone: real names that only look like the patterns.
   for (const keep of ['XSYS', 'DEXIS', 'IKEA', 'H&M', '3M', 'AB Volvo', 'Blueprint Recruiting', 'Industry Elite Recruiting',
-    'The A Career', 'Career Executive Search', 'Careers By Design', 'Fish Window Cleaning', 'janatechnology', 'Moss & Co']) {
+    'The A Career', 'Career Executive Search', 'Careers By Design', '801 Restaurant Group', '501 Auctions', '2023 CP', '1776 Companies', 'International Paper', 'Fish Window Cleaning', 'janatechnology', 'Moss & Co']) {
     assert.equal(displayName(keep), keep, keep);
   }
   assert.equal(displayName('0005a0af-b8ae-4a24-9ae3-458109fffbda'), null, 'a Paylocity board id is no name');
