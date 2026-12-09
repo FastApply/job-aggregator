@@ -142,4 +142,6 @@ async function main() {
   console.log(`ICONS ${items.length} | found: ${found} (${(found / items.length * 100).toFixed(1)}%) -> ${OUT}`);
 }
 
-main().catch(err => { console.error('FATAL:', err.message); process.exit(1); });
+if (require.main === module) main().catch(err => { console.error('FATAL:', err.message); process.exit(1); });
+
+module.exports = { declaredIcons, isAtsUrl, iconFor };

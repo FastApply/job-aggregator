@@ -101,27 +101,14 @@ One line per hour. Measured healthy ranges over 52 hours:
 
 ## 5. Deploys reach production
 
-Three branches, and they are **not** copies of each other:
-
-| branch | deploys | autodeploy |
-|---|---|---|
-| `main` | nothing — canonical source | — |
-| `render-web` | the API | **off**, trigger manually |
-| `render-deploy` | the worker | **on**, a push ships it |
-
-The deploy branches are trimmed, service-specific trees that differ from `main` by 100+ files.
-**Do not merge `main` into either** — it would push the whole crawler fleet into a 512MB service.
-Port the individual hunk instead; the workflow is in `README.md`.
-
-```bash
-render deploys list srv-d9q9serm8hqs73e9uio0   # web
-render deploys list srv-d9q2ke9t0dsc73c50b50   # worker
-```
+**One branch: `main` deploys every service** (Coolify: web, worker, crawler). The old per-service
+branches `render-web` and `render-deploy` were merged into `main` in December 2026 and retired;
+the hand-porting workflow they needed is gone. Open a PR to `main`; CI runs the suite on the
+production Node version. Deploy from Coolify (`deploy/coolify/README.md`), worker last, never two
+workers at once.
 
 ## 6. Known-bad things — do not treat these as new bugs
 
-- The Render worker OOMs and self-restarts **13–18 times a day**. It is a 512MB instance running
-  six jobs. Long-standing, self-healing, predates the handover.
 - `BRIGHT_DATA_API_KEY` returns **HTTP 407**; `BRIGHT_DATA_API_KEY_STANDBY` works. Anything routed
   through the BrightData unlocker fails silently until they are swapped.
 - Workable descriptions have **no working path** — it IP-blocks and the IPRoyal proxy account

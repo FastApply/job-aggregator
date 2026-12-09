@@ -1,0 +1,153 @@
+{
+ "meta": {
+  "page_size": 100,
+  "page": 1,
+  "total_items": 3,
+  "total_pages": 1,
+  "has_next_page": false,
+  "has_previous_page": false
+ },
+ "links": {
+  "first": "/api/v2/jobs?page=1&page_size=30",
+  "last": "/api/v2/jobs?page=1&page_size=30",
+  "next": null,
+  "previous": null
+ },
+ "items": [
+  {
+   "id": "job_jlCdka",
+   "title": "Laboratory Systems Integration Specialist",
+   "location": "Cork",
+   "state_code": null,
+   "country": {
+    "name": "Ireland",
+    "code": "IE"
+   },
+   "salary": null,
+   "description": {
+    "html": "<p>Catalyx is seeking a Lab Systems Integration Specialist to join our team and work on our customer site in Cork.</p>",
+    "text": "Catalyx is seeking a Lab Systems Integration Specialist to join our team and work on our customer site in Cork. Who We A"
+   },
+   "category": null,
+   "type": {
+    "type": "Contract",
+    "name": "Contract"
+   },
+   "experience": {
+    "type": "NA",
+    "name": "NA"
+   },
+   "language": {
+    "name": "English",
+    "code": "en-US"
+   },
+   "published_date": "2026-12-07T15:45:43.96Z",
+   "created_date": "2026-08-18T14:04:07.007Z",
+   "hosted_url": "https://catalyx.hirehive.com/laboratory-systems-integration-specialist-cork-jlCdka",
+   "compensation_tiers": [
+    {
+     "label": null,
+     "type": "none",
+     "interval": "none",
+     "currency_code": null,
+     "currency_symbol": null,
+     "min_value": null,
+     "max_value": null,
+     "information": null
+    }
+   ]
+  },
+  {
+   "id": "job_PsiCoO",
+   "title": "238 AVP, Senior Data Engineer",
+   "location": "Chicago or New York",
+   "state_code": "NY",
+   "country": {
+    "name": "United States",
+    "code": "US"
+   },
+   "salary": null,
+   "description": {
+    "html": "<p><strong><span>Are you an experienced data engineer tired of being shoehorned into one piece of the data engineering puzzle? Do you want to take on big challenges and own your pipelines from source to target? Do you want to work with a modern data stack for a company where data is key to the growth strategy?</span></strong></p>",
+    "text": "Are you an experienced data engineer tired of being shoehorned into one piece of the data engineering puzzle? Do you wan"
+   },
+   "category": {
+    "id": "cat_R2Nnht",
+    "name": "Vantage Risk"
+   },
+   "type": {
+    "type": "FullTime",
+    "name": "Full Time"
+   },
+   "experience": {
+    "type": "Senior",
+    "name": "Senior"
+   },
+   "language": {
+    "name": "English",
+    "code": "en-US"
+   },
+   "published_date": "2026-11-11T16:18:38.337Z",
+   "created_date": "2026-11-10T17:49:00.597Z",
+   "hosted_url": "https://dataspace.hirehive.com/238-avp-senior-data-engineer-chicago-or-new-york-PsiCoO",
+   "compensation_tiers": [
+    {
+     "label": null,
+     "type": "range_salary",
+     "interval": "year",
+     "currency_code": "USD",
+     "currency_symbol": null,
+     "min_value": 160000,
+     "max_value": 200000,
+     "information": "Benefits including 401k with a 5% match and unlimited PTO"
+    }
+   ]
+  },
+  {
+   "id": "job_F32p9E",
+   "title": "240 PIM Project Manager",
+   "location": "Detroit",
+   "state_code": "MI",
+   "country": {
+    "name": "United States",
+    "code": "US"
+   },
+   "salary": null,
+   "description": {
+    "html": "<p><strong><span>Our client is a VC-backed group of home improvement product manufacturers. A key aspect of their growth plan is making product information from across all their subsidiaries available to salespeople, customers, and whoever else needs it. So, they’re installing PIMCore. But, they need a real PIM expert to review their efforts, identify problems, and build a plan for success.</span></strong></p>",
+    "text": "Our client is a VC-backed group of home improvement product manufacturers. A key aspect of their growth plan is making p"
+   },
+   "category": {
+    "id": "cat_4pf4G4",
+    "name": "Duravent"
+   },
+   "type": {
+    "type": "Contract",
+    "name": "Contract"
+   },
+   "experience": {
+    "type": "Senior",
+    "name": "Senior"
+   },
+   "language": {
+    "name": "English",
+    "code": "en-US"
+   },
+   "published_date": "2026-12-01T16:53:11.723Z",
+   "created_date": "2026-12-01T16:52:49.1Z",
+   "hosted_url": "https://dataspace.hirehive.com/240-pim-project-manager-detroit-F32p9E",
+   "compensation_tiers": [
+    {
+     "label": null,
+     "type": "fixed_salary",
+     "interval": "hour",
+     "currency_code": "USD",
+     "currency_symbol": null,
+     "min_value": 100,
+     "max_value": null,
+     "information": null
+    }
+   ]
+  }
+ ]
+}

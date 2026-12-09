@@ -1,0 +1,14 @@
+-- migrate:no-transaction
+-- Job identity, Phase 1.5: look a posting up by its URL. Dedupe across sources (an aggregator copy
+-- of a job we already crawl from its board) and the URL-keyed checks need an equality lookup on
+-- jobs.url, which today is a full scan of the jobs table.
+--
+-- A hash index, not btree: some ATS URLs carry long query strings, and a btree entry over ~2.7 kB
+-- fails the insert (index row size exceeds maximum), which would fail a crawler's upsert. A hash
+-- index stores a 4-byte hash per row, so length never matters; it serves only `url = $1`, which is
+-- all identity needs. WAL-logged and crash-safe since PG10.
+--
+-- CONCURRENTLY: builds without blocking writes, but reads the whole 22M-row table (twice) and can
+-- take a long time; run it once the large removal cleanup has finished. A failed build leaves an
+-- INVALID index: DROP INDEX CONCURRENTLY idx_jobs_url_hash, then rerun.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_url_hash ON jobs USING hash (url);

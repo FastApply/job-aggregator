@@ -34,50 +34,45 @@ operational rules that are not obvious from the code.
 
 ## Where it runs
 
+Production is a netcup VPS managed by Coolify (`https://coolify.fastapply.co`). Heroku and Render
+are no longer used. The runbook is `deploy/coolify/README.md`.
+
 | piece | where | branch |
 |---|---|---|
-| API (`src/web.js`) | Render web service | `render-web` |
-| Background worker (`scripts/render-worker.js`) | Render worker | `render-deploy` |
-| Crawler fleet, dead-job pruners, backfills | **a laptop**, started by `scripts/launch-local-crawlers.sh` | `main` |
-| Postgres | Heroku (`fastapply-board`), 40-connection cap | — |
-| Meilisearch | Render private service | — |
+| API (`node src/web.js`) | Coolify service *web*, `https://board.fastapply.co` | `main` |
+| Worker (`node scripts/render-worker.js`) | Coolify service *worker* (crawl, index sync, pruning) | `main` |
+| Crawler (one process per platform) | Coolify service *crawler* | `main` |
+| Pulls, discovery, promote-to-prod | the maintainer's laptop (cron), against local staging `jobs_local` | `main` |
+| Postgres 18, Meilisearch | Coolify, same VPS | — |
 
-### Branches — read this before deploying
+### One branch
 
-| branch | role |
-|---|---|
-| `main` | **canonical.** Everything lives here. Clone this. |
-| `render-web` | deploys the API. Autodeploy **off** — trigger manually. |
-| `render-deploy` | deploys the worker. Autodeploy **on** — a push ships it. |
+**Everything deploys from `main`.** Until December 2026 the API and the worker ran from two
+long-lived, hand-ported branches (`render-web`, `render-deploy`) that had drifted hundreds of
+commits from `main`; both were merged into `main` and retired. Do not recreate per-service
+branches: behaviour that must differ between services belongs in environment variables (see
+`deploy/coolify/*.env.example`), not in a branch.
 
-The deploy branches are **deliberately trimmed, service-specific trees**, not copies of `main`.
-`render-web` carries the API and search code; `render-deploy` carries the worker and its tasks.
-Neither carries the crawler-fleet tooling, and they have diverged from `main` by 100+ files.
-
-> **Do not merge `main` into a deploy branch.** It would drag the whole local fleet, unrelated
-> adapters and dev tooling into a 512MB service. The established pattern is to **port the
-> individual hunk** into a worktree and commit it there:
->
-> ```bash
-> git worktree add /tmp/wt render-deploy
-> git diff <sha>~1 <sha> -- src/tasks/thing.js > /tmp/wt/fix.patch
-> git -C /tmp/wt apply --check fix.patch && git -C /tmp/wt apply fix.patch
-> node --check /tmp/wt/src/tasks/thing.js      # verify before committing
-> git -C /tmp/wt commit -am "..." && git -C /tmp/wt push origin render-deploy
-> ```
->
-> Always `--check` first, and re-verify syntax in the worktree — the deploy branch may not have
-> the file's dependencies.
-
-Deploys are triggered with `render deploys create <service-id>`. Service IDs are in
-`scripts/README.md`.
+- Work on a feature branch and open a PR to `main`.
+- **Before every deploy run `npm run preflight`**: a syntax check of every source file plus the
+  full suite. GitHub Actions does not run for this org, so this local run is the gate
+  (`.github/workflows/test.yml` runs the same steps if Actions is ever enabled).
+- Deploys are manual, from Coolify. Auto deploy is off on worker and crawler. **Stop the worker
+  before deploying it**: exactly one worker may drain the `index_dirty_at` outbox, and Coolify's
+  rolling update would briefly run two.
+- Schema changes are **versioned migrations** in `migrations/NNNN_name.sql`, applied before the
+  deploy that needs them: `DATABASE_URL=... node scripts/db-migrate.js status | up --dry-run | up --yes`.
+  Each runs with a 5s `lock_timeout` (fails fast instead of stalling `jobs`), is recorded with a
+  checksum, and cannot be edited once applied. Indexes on `jobs`/`companies` must be
+  `CREATE INDEX CONCURRENTLY` in a `-- migrate:no-transaction` file (`test/migrations.test.js`).
+  `src/db/schema.js` is the frozen baseline: nothing new goes there (`test/schema-online.test.js`).
+- **Data quality** is measured daily into `quality_daily` (worker, `QUALITY_REPORT_HOUR`; or
+  `node scripts/quality-report.js`). Check it after any change to crawling or enrichment.
 
 Two consequences worth knowing before you touch anything:
 
-- **Ingestion runs on a laptop.** When it sleeps, crawling and pruning stop — measured, job
-  retirement drops from ~9,000/hour to ~200/hour.
-- **Meilisearch is a private service**, reachable only from inside Render. Search index syncing
-  cannot run locally.
+- **Pulls and promotion still run on a laptop.** When it sleeps, nothing new reaches production.
+- **Meilisearch is reachable only on the VPS.** Index syncing cannot run locally.
 
 ---
 
@@ -91,8 +86,7 @@ are not in git** and must be handed over separately.
 | item | why |
 |---|---|
 | `.env` contents | Postgres URL, `API_SECRET`, Meili host/key, proxy keys. Nothing works without `DATABASE_URL`. |
-| Heroku access to `fastapply-board` | the database |
-| Render access | API, worker and Meilisearch services |
+| Coolify access (`https://coolify.fastapply.co`) | API, worker, crawler, Postgres and Meilisearch services |
 | GitHub push access | this repo |
 
 ### 2. Get the API running
@@ -110,7 +104,7 @@ Verify it reads real data:
 curl "http://localhost:3000/health"
 ```
 
-`NODE_ENV=production` is required against hosted Postgres — it enables TLS, which Heroku demands.
+`NODE_ENV=production` is required against hosted Postgres — it enables TLS, which the VPS Postgres requires.
 
 ### 3. Take over ingestion (the part that is easy to miss)
 
@@ -154,7 +148,7 @@ Everything needs `DATABASE_URL`. Most operational scripts take it inline:
 DATABASE_URL="postgres://..." NODE_ENV=production node scripts/<script>.js
 ```
 
-`NODE_ENV=production` matters — it enables TLS on the Postgres connection, which Heroku requires.
+`NODE_ENV=production` matters — it enables TLS on the Postgres connection, which the VPS Postgres requires.
 
 ### Running the board against the local SQLite DB
 
@@ -246,8 +240,6 @@ caused an outage.
 
 ## Known issues
 
-- The Render worker is a 512MB starter instance running six jobs; it OOMs and self-restarts
-  13–18 times a day. Long-standing, not a regression.
 - `BRIGHT_DATA_API_KEY` returns HTTP 407 — `BRIGHT_DATA_API_KEY_STANDBY` works. Anything routed
   through the BrightData Web Unlocker fails silently until they are swapped.
 - Workable descriptions have no working path: it IP-blocks, and the IPRoyal proxy account died

@@ -56,6 +56,8 @@ test('a district in brackets and a street address before the city keep the right
   assert.deepEqual(countriesFromLocation('Mumbai (Andheri East), IN'), ['in']);
   assert.deepEqual(countriesFromLocation('4660 La Jolla Village Dr #100, San Diego, CA'), ['us']);
   // Unchanged: a US city with a district, Canadian three-part addresses.
+  assert.deepEqual(countriesFromLocation('Mumbai (Andheri East), IN'), ['in']);
+  assert.deepEqual(countriesFromLocation('4660 La Jolla Village Dr #100, San Diego, CA'), ['us']);
   assert.deepEqual(countriesFromLocation('Indianapolis (Downtown), IN'), ['us']);
   assert.deepEqual(countriesFromLocation('Toronto, ON, CA'), ['ca']);
   assert.deepEqual(countriesFromLocation('123 Main St, Toronto, ON'), ['ca']);

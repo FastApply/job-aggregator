@@ -1,0 +1,72 @@
+{
+ "filterGroups": {},
+ "jobAdDetails": [
+  {
+   "id": "84482bd4-54df-419a-8fbe-8ca28e592c53",
+   "title": "NetSuite Business Systems Analyst (Finance)",
+   "departmentId": "261736853",
+   "department": "IT",
+   "employmentTypeId": "Permanent",
+   "employmentType": "Permanent",
+   "siteId": 2514807,
+   "site": "New York Office & Showroom",
+   "country": "United States",
+   "language": "en",
+   "description": "The NetSuite Business Systems Analyst (Finance) will serve as the primary owner and administrator of the company&#39;s ERP system (NetSuite) and the primary owner of financial reporting within NetSuite, with a focus on data integrity and process efficiency across Ecommerce, retail, and omni-channel operations. This is an in-house role embedded within our Finance team, not a consulting or implement",
+   "requirements": "<ul><li>3&#43; years of experience in Business Systems Analysis or ERP support in an in-house/internal capacity, including proven experience with NetSuite.</li><li>1-2 years of experience in Systems Administration in NetSuite.</li><li>Bachelor&#39;s degree in Accounting, Finance, Information Systems, or a related field strongly preferred.</li></ul>",
+   "responsibilities": "<ul><li>Serve as the primary System Owner &amp; Administrator for the company&#39;s ERP system (NetSuite), and as the primary owner of NetSuite Financial Reporting.<ul><li>Provide functional and technical support to internal teams.</li><li>Ensure system availability and integration/data connections are within SLA.</li></ul></ul>",
+   "benefits": "<ul><li>Comprehensive Health Benefits</li><li>Paid Time Off &amp; Holidays</li><li>Paid Parental Leave</li><li>Retirement Savings</li><li>Health &amp; Wellbeing Perks</li><li>Flexible Work Schedule</li><li>Commuter Benefits</li><li>Employee Discount</li></ul>",
+   "sectionLabels": {
+    "benefits": "Job Benefits",
+    "description": "Summary",
+    "requirements": "Skills and Qualifications",
+    "responsibilities": "Core Responsibilities",
+    "payTransparencySalary": "Compensation"
+   },
+   "publishedAt": "2026-09-23T18:45:39.300567Z",
+   "workspaceTypeId": "hybrid",
+   "workspaceType": "Hybrid",
+   "payTransparencyMinSalary": 100000,
+   "payTransparencyMaxSalary": 120000,
+   "payTransparencySalaryCurrency": "USD",
+   "payTransparencySalaryPayPeriod": "Annual",
+   "payTransparencySalaryAdditionalInfo": "<strong>Location</strong>: Full time at our Soho NY office. Hybrid work schedule, mandated to be in office Tuesday through Thursday.<br /><strong>Reporting Structure</strong>: Direct report to the Director of Enterprise Systems and IT.<br /><br />Carhartt WIP USA is an equal opportunity employer and is committed to creating an inclusive work environment with a diverse and talented team. We conside",
+   "hideLocationInformation": null,
+   "postingLocations": []
+  },
+  {
+   "id": "ec79e8ff-b082-4c2c-a1cd-5c1adf46e66d",
+   "title": "Part-Time Sales Associate",
+   "departmentId": "261736844",
+   "department": "Retail",
+   "employmentTypeId": "Permanent",
+   "employmentType": "Permanent",
+   "siteId": 2534967,
+   "site": "Toronto Store",
+   "country": "Canada",
+   "language": "en",
+   "description": "Carhartt WIP is seeking a Part-Time Sales Associate to work at our Toronto retail store. The ideal candidate will provide a positive store experience for our customers and possess strong product knowledge to meet sales targets.",
+   "requirements": "<ul><li>Flexible availability to meet the needs of the business (including evenings and weekends).</li><li>Interest in contemporary fashion, apparel, and pop culture.</li><li>Knowledge of basic sales techniques.</li><li>Outgoing, positive, affable demeanor.</li></ul>",
+   "responsibilities": "<ul><li>Engage and connect with customers to create a positive shopping experience.</li><li>Execute on-floor, in-person sales strategies.</li><li>Share product knowledge with customers to maximize sales.</li><li>Engage with customers to build relationships and brand knowledge.</li></ul>",
+   "benefits": null,
+   "sectionLabels": {
+    "benefits": "Job Benefits",
+    "description": "Summary",
+    "requirements": "Skills and Qualifications",
+    "responsibilities": "Core Responsibilities",
+    "payTransparencySalary": "Compensation"
+   },
+   "publishedAt": "2026-09-17T17:03:03.284019Z",
+   "workspaceTypeId": "on_site",
+   "workspaceType": "On site",
+   "payTransparencyMinSalary": 18,
+   "payTransparencyMaxSalary": 20,
+   "payTransparencySalaryCurrency": "CAD",
+   "payTransparencySalaryPayPeriod": "Hourly",
+   "payTransparencySalaryAdditionalInfo": "<strong>Location</strong>: Toronto Retail Store<br><strong>Reporting Structure</strong>: Direct report to the Toronto Store Manager<br><strong>Position Status</strong>: This posting is intended to build a candidate pool for future opportunities and may not represent an immediate vacancy.<br><strong>Artificial Intelligence (AI)</strong>: Artificial intelligence (AI) may be used to support portions ",
+   "hideLocationInformation": null,
+   "postingLocations": []
+  }
+ ],
+ "jobOpeningMetadata": []
+}

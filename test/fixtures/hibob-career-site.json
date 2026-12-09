@@ -1,0 +1,41 @@
+{
+ "color": {
+  "button": "#000000",
+  "secondary": "#000000",
+  "primaryLink": "#000000"
+ },
+ "typography": {
+  "body": "Inter",
+  "title": "Inter",
+  "heading": "Inter"
+ },
+ "sections": [
+  {
+   "data": {
+    "contentSize": 22169,
+    "redirectUrl": "https://us.carhartt-wip.com/en-us",
+    "logoImageUrl": "https://media-process.hibob.com/image/upload/v1/hibob/image/636614/images/1c0bf869-6ee0-4a85-b70e-3149eb4346c5?token=X19jbGRfdG9rZW5fXz1leHA9NDk0MjY2ODI3N35hY2w9KiUyZmhpYm9iJTJmaW1hZ2UlMmY2MzY2MTQlMmZpbWFnZXMlMmYxYzBiZjg2OS02ZWUwLTRhODUtYjcwZS0zMTQ5ZWI0MzQ2YzUqfmhtYWM9ZDQ0MGU2MzYyNTNiNTY5OGFkM2QxZjEzYWZmMGUwNzhkOTlmNTA5MWM2NGUxMmJjMmQ1NTZhNzQyZWIyN2Q3ZA==&vendor=cloudinary",
+    "jobListingMenuTitle": "Open Positions",
+    "careersPageMenuTitle": "Careers",
+    "logoImageDisplayName": "01-carhartt_wip_script-logo (1) 1 (1).png"
+   },
+   "type": "navbar",
+   "ordinal": 1,
+   "isVisible": true
+  },
+  {
+   "data": {
+    "title": "Open Positions",
+    "groupByKey": "siteId",
+    "backgroundColor": "#FFFFFF"
+   },
+   "type": "job_listing",
+   "ordinal": 4,
+   "isVisible": true
+  }
+ ],
+ "companyName": "Carhartt Work in Progress",
+ "isPublished": true,
+ "isBobCareerSite": true,
+ "language": "en-US"
+}

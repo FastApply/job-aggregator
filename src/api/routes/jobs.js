@@ -7,6 +7,9 @@ const { recordSearchDemand, getTopDemand } = require('../searchDemand');
 const { parsePostedWindow } = require('../../utils/posted-window');
 const logger = require('../../logger');
 const retire = require('../../db/repositories/jobs-retire');
+// Live and confirmed by a crawl within the window (migration 0013); SEARCHABLE_BARE for unaliased jobs.
+const { SEARCHABLE } = require('../../db/repositories/jobs');
+const SEARCHABLE_BARE = SEARCHABLE.replace(/j\./g, '');
 
 const router = Router();
 
@@ -140,7 +143,7 @@ router.get('/api/jobs', async (req, res) => {
   // jobsSearch.search() returns null when the index is unset, unreachable, or the filter set
   // cannot be expressed faithfully — so an index problem degrades to a slower correct answer
   // rather than a wrong one. SEARCH_ENGINE=postgres forces the old path outright.
-  let jobs, total, totalIsCappedFromIndex = null, servedBy = 'postgres';
+  let jobs, total, totalIsCappedFromIndex = null, servedBy = 'postgres', widened = false;
   const useIndex = process.env.SEARCH_ENGINE !== 'postgres';
   const hit = useIndex ? await jobsSearch.search(filters) : null;
   if (hit) {
@@ -148,6 +151,7 @@ router.get('/api/jobs', async (req, res) => {
     total = hit.total;
     totalIsCappedFromIndex = hit.totalIsCapped;
     servedBy = 'meili';
+    widened = hit.widened === true;
   } else {
     [jobs, total] = await Promise.all([
       jobsRepo.findActive(filters),
@@ -180,6 +184,9 @@ router.get('/api/jobs', async (req, res) => {
       nextOffset: hasNext ? offset + limit : null,
       prevOffset: hasPrev ? Math.max(0, offset - limit) : null,
       servedBy,
+      // True when no job contained every query word and the page holds jobs matching only some
+      // of them. The Postgres path never widens, so it is always false there.
+      widened,
     },
     data: jobs.map(j => formatJob(j, includeDesc)),
   });
@@ -214,7 +221,7 @@ router.get('/api/companies', async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;
   const offset = (page - 1) * limit;
 
-  const clauses = ['j.removed_at IS NULL'];
+  const clauses = [SEARCHABLE];
   const params = [];
 
   if (req.query.q) {
@@ -275,7 +282,7 @@ router.get('/api/companies/:id', async (req, res) => {
       COUNT(j.id) as job_count,
       COUNT(j.id) FILTER (WHERE j.is_remote = true) as remote_job_count,
       COUNT(j.id) FILTER (WHERE j.visa_sponsorship = 'yes') as visa_job_count
-    FROM companies c LEFT JOIN jobs j ON j.company_id = c.id AND j.removed_at IS NULL
+    FROM companies c LEFT JOIN jobs j ON j.company_id = c.id AND ${SEARCHABLE}
     WHERE c.id = ?
     GROUP BY c.id`,
     [req.params.id]
@@ -319,16 +326,16 @@ async function loadFacets() {
 
   const [empTypes, expLevels, atsPlatforms, workModes] = await Promise.all([
     query(`SELECT employment_type, COUNT(*) as count FROM jobs
-      WHERE removed_at IS NULL AND employment_type IS NOT NULL
+      WHERE ${SEARCHABLE_BARE} AND employment_type IS NOT NULL
       GROUP BY employment_type ORDER BY count DESC`),
     query(`SELECT experience_level, COUNT(*) as count FROM jobs
-      WHERE removed_at IS NULL AND experience_level IS NOT NULL
+      WHERE ${SEARCHABLE_BARE} AND experience_level IS NOT NULL
       GROUP BY experience_level ORDER BY count DESC`),
     query(`SELECT ats, COUNT(*) as count FROM jobs
-      WHERE removed_at IS NULL
+      WHERE ${SEARCHABLE_BARE}
       GROUP BY ats ORDER BY count DESC`),
     query(`SELECT workplace_type, COUNT(*) as count FROM jobs
-      WHERE removed_at IS NULL AND workplace_type IS NOT NULL
+      WHERE ${SEARCHABLE_BARE} AND workplace_type IS NOT NULL
       GROUP BY workplace_type ORDER BY count DESC`),
   ]);
   return {
@@ -431,3 +438,6 @@ router.get('/api/jobs/:id', async (req, res) => {
 });
 
 module.exports = router;
+// Exported for the API contract test: the job object is consumed by the web app, scout and the
+// automation backend, so its shape is pinned by test/api-contract.test.js.
+module.exports.formatJob = formatJob;

@@ -1,0 +1,31 @@
+# Every push and pull request runs the whole suite on the Node version production runs
+# (.node-version). Until this existed there was no CI at all, and the deploy branches had no
+# test script, so tests ran only when someone remembered to run them by hand.
+#
+# npm ci also builds better-sqlite3 for this Node version, so the SQLite upsert tests that a
+# laptop on a newer Node skips (feed-ats-facts, sync-keeps-type-date) run here.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: syntax check every source file
+        run: git ls-files 'src/*.js' 'scripts/*.js' | xargs -n 50 node --check
+      - run: npm test

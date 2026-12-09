@@ -1,0 +1,145 @@
+{
+ "filterGroups": {
+  "departments": [
+   {
+    "serverId": "Customer Success",
+    "value": "Customer Success"
+   },
+   {
+    "serverId": "265900860",
+    "value": "Finance & Operations"
+   }
+  ]
+ },
+ "jobAdDetails": [
+  {
+   "id": "1117e463-ff21-4b8d-a06f-2ccc8f3c9f54",
+   "title": "Customer Experience Specialist, APJ",
+   "departmentId": "Customer Success",
+   "department": "Customer Success",
+   "employmentTypeId": "Permanent",
+   "employmentType": "Permanent",
+   "siteId": 1363758,
+   "site": "Australia",
+   "country": "Australia",
+   "language": "en",
+   "description": "HiBob is a modern People Platform. We&#39;re a fast-scaling tech business with a global customer base, and a Customer Experience team that customers lean on whenever they need a hand getting the most from the product. APJ is a growing part of that story, and we&#39;re looking for the right people to grow it with us.<br /><br />Our customers count on clear, expert answers the moment they need a hand with HiBob. As a Customer Experience Specialist, you&#39;ll be the person who makes that happen. You&#39;ll get to know the inner workings of HiBob&#39;s features inside out, act as the technical go-to between our customers and our internal teams, and help people get unstuck quickly. <br /><br />From troubleshooting product questions to resolving the issues that land in your queue, you&#39;ll keep customers in the know and confident that they&#39;re in good hands. You&#39;ll do your best work alongside a close team that takes real ownership of outcomes and backs each other to get there.<br /><p><br /></p>",
+   "requirements": "",
+   "responsibilities": "",
+   "benefits": "",
+   "sectionLabels": {
+    "description": "Customer Experience Specialist, APJ"
+   },
+   "publishedAt": "2026-11-17T05:05:08.234994Z",
+   "workspaceTypeId": "hybrid",
+   "workspaceType": "Hybrid",
+   "payTransparencyMinSalary": null,
+   "payTransparencyMaxSalary": null,
+   "payTransparencySalaryCurrency": null,
+   "payTransparencySalaryPayPeriod": null,
+   "payTransparencySalaryAdditionalInfo": null,
+   "hideLocationInformation": null,
+   "postingLocations": [
+    {
+     "sourceType": "site",
+     "locationId": 1363758,
+     "name": "Australia",
+     "country": "Australia",
+     "region": "NSW",
+     "city": "Sydney",
+     "displayFormat": "name",
+     "displayValue": "Australia",
+     "showCity": true,
+     "showRegion": true
+    }
+   ]
+  },
+  {
+   "id": "a7edd505-906b-4cd4-885f-4cb1fbc570d4",
+   "title": "Sales Director - Mid Market",
+   "departmentId": "262400883",
+   "department": "GTM",
+   "employmentTypeId": "Permanent",
+   "employmentType": "Permanent",
+   "siteId": 38344,
+   "site": "US",
+   "country": "United States",
+   "language": "en",
+   "description": "<strong>About Us</strong><br />HiBob helps modern, mid-size businesses transform the way they manage people, giving HR and managers all they need to connect, engage, develop, and retain top talent. Since 2015, we’ve achieved consecutive triple-digit year-over-year growth, all backed by our amazing team of Bobbers from across the globe, making us the choice HRIS of over 1500 midsize and multinational companies.<br />Our HR platform is intuitive, data-driven, and built for the way people work today: globally, remotely, and collaboratively. Fast-growing companies across the globe rely upon Bob to help them create the best work experiences for their people.<br /><br /><strong>Come and be you with us </strong><br />Being a Bobber is all about being you. We want you to bring all parts of yourself to work, giving you the freedom and confidence to be the best you and do your best work. If that’s bubbly, shy, precise, funny, bold, kind, honest, brilliant, or anything in between, we’re waiting with open arms. Come join us.<br /><p><br /></p>",
+   "requirements": "Requirements are often considered a measure of how equipped you are to do the job, but sometimes, they aren’t the only factor. If you don’t have nearly enough experience, or not all the skills, we’d still like to hear from you. This could be the perfect fit for you and us.<br /><br /><ul><li>5&#43; years of managerial and leadership experience of SaaS sales teams</li></ul>",
+   "responsibilities": "<ul><li>Recruit top sales talent into the organization.</li><li>Achieve annual sales team quota and quarterly targets. Deliver regional bookings goals via prospecting, qualifying, selling and closing.</li><li>Manage day-to-day performance of Account Executives tracking KPIs.</li></ul>",
+   "benefits": "At HiBob, our people are at the heart of everything we do.<br /><p><br /></p>We’re building a global village of ambitious, thoughtful, and talented Bobbers who want to do the best work of their careers. With a vibrant NYC office and remote teammates across the country, we’ve created an environment where people can be themselves, grow quickly, and make a real impact.<br /><p><br /></p>",
+   "sectionLabels": {},
+   "publishedAt": "2026-09-21T18:32:44.620202Z",
+   "workspaceTypeId": "remote",
+   "workspaceType": "Remote",
+   "payTransparencyMinSalary": 150000,
+   "payTransparencyMaxSalary": 200000,
+   "payTransparencySalaryCurrency": "USD",
+   "payTransparencySalaryPayPeriod": "Annual",
+   "payTransparencySalaryAdditionalInfo": null,
+   "hideLocationInformation": null,
+   "postingLocations": []
+  }
+ ],
+ "jobOpeningMetadata": [
+  {
+   "path": "/jobOpening/title",
+   "dataPath": "title",
+   "dataJsonPath": "/jobOpening/title",
+   "fieldType": {
+    "type": "text",
+    "typeData": {}
+   },
+   "isSortable": true,
+   "name": "Job title",
+   "displayOnCareerPages": true,
+   "isCalculated": false,
+   "isFormula": false,
+   "isHistorical": false,
+   "visibilityToggles": [],
+   "isDynamic": false,
+   "toggles": [],
+   "companyFeaturesOperator": null,
+   "operators": [
+    "text_equals",
+    "text_not_equals",
+    "text_contains",
+    "text_not_contains",
+    "exists",
+    "not_exists"
+   ],
+   "isFilterable": true,
+   "isContinuous": null,
+   "companyFeatures": [],
+   "isRequired": true,
+   "description": null,
+   "isCalculatedOnWrite": false,
+   "placeholder": "e.g., Customer Success Manager",
+   "isDisplayable": true,
+   "nonArchivable": false,
+   "formula": null,
+   "isPropertyEditable": {
+    "isSortable": false,
+    "displayOnCareerPages": false,
+    "isCalculated": false,
+    "isFormula": false,
+    "isDisplayable": true,
+    "isHistorical": true,
+    "visibilityToggles": false,
+    "isDynamic": false,
+    "toggles": false,
+    "companyFeaturesOperator": false,
+    "operators": false,
+    "isFilterable": true,
+    "isContinuous": true,
+    "companyFeatures": false,
+    "isRequired": false,
+    "description": true,
+    "isCalculatedOnWrite": false,
+    "nonArchivable": true,
+    "formula": true
+   }
+  }
+ ]
+}

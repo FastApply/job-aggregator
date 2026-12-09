@@ -17,7 +17,7 @@
  * Keep this list in sync with src/adapters/index.js when adapters are added/removed.
  */
 const SUPPORTED_ATS = new Set([
-  // 22 adapters (src/adapters/index.js)
+  // Adapters in src/adapters/index.js
   'greenhouse', 'ashby', 'lever', 'workable', 'recruitee', 'smartrecruiters', 'rippling',
   'personio', 'breezy', 'jazzhr', 'workday', 'zoho', 'icims', 'oracle', 'bamboohr', 'taleo',
   'pinpoint', 'successfactors', 'comeet', 'paylocity', 'teamtailor', 'jobvite',
@@ -26,8 +26,18 @@ const SUPPORTED_ATS = new Set([
   'amazon', 'netflix', 'google',
   // Oracle Fusion (kept)
   'oraclecloud',
+  // Nordic platforms (2026-10-04 .. 10-22), kept for the Nordic enterprise customer.
+  'varbi', 'reachmee', 'jobylon', 'visma', 'recman', 'hrmanager', 'talentadore',
+  // Enterprise platforms (2026-10-23), in CRAWL_LIST.
+  'dayforce', 'manatal', 'paycom', 'eightfold', 'avature', 'brassring',
+  // 2026-10-29 (2714990). adp = myjobs.adp.com; adp_workforcenow = workforcenow.adp.com.
+  'ukg', 'adp', 'adp_workforcenow', 'silkroad', 'gem', 'kula',
   // 2026-11-15. {slug}.careerplug.com, small-business and franchise boards.
   'careerplug',
+  // 2026-12-08. Crawl adapters only: FastApply has no apply adapter for these yet.
+  'trinet', 'hireology', 'hirehive', 'deel', 'join', 'werecruit', 'softgarden', 'firststage', 'gohire',
+  'hiringthing', 'trakstar', 'freshteam', 'hirebridge', 'pageup', 'paradox', 'phenompeople', 'applicantpro',
+  'isolved', 'hibob', 'paycor', 'dover', 'polymer', 'recooty', 'harri', 'talentreef', 'csod',
 ]);
 
 // Labels third-party feeds use for a platform we already have an adapter for. Deliberately
@@ -42,6 +52,8 @@ const ATS_ALIAS = {
   jworkable: 'workable',
   taleo_careersection: 'taleo',
   taleo_selectminds: 'taleo',
+  // UKG Pro Recruiting was UltiPro; enrich-simplify-jobs.js labelled it 'ultipro' before 2026-10-29.
+  ultipro: 'ukg',
 };
 
 function normalizeAts(ats) {
