@@ -224,3 +224,30 @@ test('Gem tenants are read from the posting URL; its demo tenants are sandboxes 
   assert.equal(sandboxMatch({ ats: 'gem', url: 'https://jobs.gem.com/onetrust/7946574' }), null);
   assert.equal(sandboxSlugRule('sandboxvr'), null);
 });
+
+test("a marketplace's lead-funnel boards are refused by slug, Teamtailor URL and custom domain (supply loop 2026-12-05)", () => {
+  for (const slug of ['urbanridgessupplies-1748849434', 'abdulrauf1-1741255834', 'qureosinc']) {
+    const m = sandboxMatch({ ats: 'teamtailor', slug });
+    assert.ok(m, slug);
+    assert.equal(m.rule, 'known:lead-funnel');
+    assert.equal(m.via, 'slug');
+  }
+  for (const url of [
+    'https://urbanridgessupplies-1748849434.teamtailor.com/jobs/8555422',
+    'https://jobs.urbanridgesupplies.com/jobs/8580344-general-manager-agriculture-operations',
+    'https://jobs.burjlinebuilders.com/jobs/8393918-project-manager',
+    'https://abdulrauf1-1741255834.teamtailor.com/jobs/8393918',
+    'https://qureosinc.teamtailor.com/jobs/8381554',
+    'https://jobs.qureos.com/jobs/8381554-administrative-assistant',
+  ]) {
+    const m = sandboxMatch({ url });
+    assert.ok(m, url);
+    assert.equal(m.rule, 'known:lead-funnel');
+    assert.equal(m.ats, 'teamtailor');
+  }
+  // A namesake on another vendor, or another Teamtailor tenant, stays.
+  assert.equal(sandboxMatch({ ats: 'lever', slug: 'qureosinc' }), null);
+  assert.equal(sandboxMatch({ ats: 'teamtailor', slug: 'qureos' }), null);
+  assert.equal(sandboxMatch({ url: 'https://career.teamtailor.com/jobs/8110423-senior-account-executive-chicago' }), null);
+  assert.equal(sandboxMatch({ url: 'https://app.qureos.com/jobs/administrative-assistant-2370784111' }), null);
+});
