@@ -16,7 +16,7 @@ const UUIDISH = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12
 
 // Trailing legal forms, longest first. Matched as whole trailing words after the real name.
 const LEGAL = [
-  's\\.? de r\\.?l\\.? de c\\.?v\\.?', 's\\.?a\\.? de c\\.?v\\.?', 's\\.?a\\.?p\\.?i\\.? de c\\.?v\\.?', 'gmbh & co\\.? kg', 'sp\\.? z o\\.?o\\.?', 'pty\\.? ltd\\.?', 'pvt\\.? ltd\\.?', 'private limited', 'co\\.?,? ltd\\.?',
+  's\\.? de r\\.?l\\.? de c\\.?v\\.?', 's\\.?a\\.? de c\\.?v\\.?', 's\\.?a\\.?p\\.?i\\.? de c\\.?v\\.?', 'gmbh & co\\.? kg', 'sp\\.? z o\\.?o\\.?', 'pty\\.? ltd\\.?', 'pte\\.? ltd\\.?', 'pte', 'pvt\\.? ltd\\.?', 'private limited', 'co\\.?,? ltd\\.?',
   'l\\.l\\.c\\.?', 'llc', 'l\\.l\\.p\\.?', 'llp', 'inc\\.?', 'incorporated', 'ltd\\.?', 'limited', 'corp\\.?',
   'plc', 'ggmbh', 'gmbh', 'ag', 's\\.?a\\.?s\\.?', 's\\.?a\\.?r\\.?l\\.?', 's\\.?r\\.?l\\.?', 's\\.?l\\.?u?', 's\\.?a\\.?',
   'b\\.?v\\.?', 'n\\.?v\\.?', 'a/s', 'aps', 'ab', 'oy', 'oyj', 'as', 'asa', 'kg', 'pty', 'pbc', 'p\\.?c\\.?',
@@ -66,6 +66,15 @@ function unslug(s) {
 function displayName(raw) {
   let s = String(raw == null ? '' : raw).replace(/[®™©]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s || UUIDISH.test(s) || /^[\d\s_\-.#]+$/.test(s)) return null;
+  // "X dba Y": the business people know is Y ('4595 Food Market Corp dba Josephs Classic Market').
+  const dba = s.match(/\s(?:dba|d\/b\/a|d\.b\.a\.?|doing business as)\s+(.{2,})$/i);
+  if (dba && /[A-Za-z]{2}/.test(dba[1])) s = dba[1].trim();
+  // A Workday/Oracle legal-entity code in front: '11105 Expedia, Inc.', '605 Marina Bay Sands Pte Ltd'.
+  // Three digits are often the name itself ('360 Staffing', '801 Restaurant Group'), and so is a year.
+  const code = s.match(/^(\d{4,5})[\s\-–]+(?=[A-Za-z])/);
+  if (code && !/^(?:1[7-9]|20)\d\d$/.test(code[1]) && s.length - code[0].length >= 3) s = s.slice(code[0].length);
+  // A careers-site label after the name: '606 Supply Co. Internal'.
+  s = s.replace(/\s+[-–(]?\s*(?:internal|external)(?: (?:candidates|applicants|postings?|careers?|site))?\)?$/i, '').trim();
   // A slug ('strivion-gmbh', 'careers-es-kiwa') is read as its words, then capitalised at the end.
   const slug = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(s);
   let careersCut = false;
