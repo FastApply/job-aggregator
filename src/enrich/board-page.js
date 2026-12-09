@@ -31,6 +31,12 @@
 const { nameCore, isPlatformHost } = require('../utils/employer-key');
 
 const NOT_EMPLOYER = /(?:^|\.)(?:facebook\.com|fb\.com|linkedin\.com|twitter\.com|x\.com|instagram\.com|youtube\.com|youtu\.be|tiktok\.com|pinterest\.\w+|glassdoor\.\w+|indeed\.\w+|google\.\w+|gstatic\.com|googleapis\.com|apple\.com|microsoft\.com|mozilla\.org|w3\.org|schema\.org|enable-javascript\.com|cloudfront\.net|amazonaws\.com|azureedge\.net|akamaihd\.net|cloudflare\.com|jsdelivr\.net|unpkg\.com|onetrust\.com|cookielaw\.org|hotjar\.com|doubleclick\.net|arcgis\.com|eeoc\.gov|dol\.gov|e-verify\.gov|uscis\.gov|adobe\.com|vimeo\.com|wikipedia\.org|vscdn\.net|recruiteecdn\.com|teamtailor-cdn\.com|bit\.ly|wa\.me|whatsapp\.com|t\.me|transparency-in-coverage\.[\w.]+|hr\.cloud\.sap|sapsf\.\w+|cvent\.com)$/;
+// Sign-in, identity and utility hosts: a board's "Employee login" link or an SSO redirect, not the employer.
+const SIGN_IN_OR_TOOL = /(?:^|\.)(?:microsoftonline\.com|live\.com|outlook\.com|office\.com|office365\.com|sharepoint\.com|okta\.com|oktapreview\.com|okta-emea\.com|onelogin\.com|jumpcloud\.com|auth0\.com|pingidentity\.com|pingone\.\w+|duosecurity\.com|docusign\.(?:com|net)|calendly\.com|linktr\.ee|wixsite\.com|typeform\.com|jotform\.com|surveymonkey\.com|forms\.gle|5centscdn\.net|dayforce\.com)$/;
+
+/** Could this host be an employer's website? Not a job platform, social network, CDN or sign-in host. */
+const isEmployerHost = (host) => !!host && !isPlatformHost(host) && !NOT_EMPLOYER.test(String(host).toLowerCase())
+  && !SIGN_IN_OR_TOOL.test(String(host).toLowerCase());
 
 const TWO_LEVEL = /\.(?:co|com|org|net|gov|ac|edu|ltd|plc|nhs|sch|govt|or|ne|go)\.[a-z]{2}$/;
 
@@ -94,7 +100,7 @@ const LOGO_RULES = {
 function outboundLinks(html) {
   return [...html.matchAll(/<a\b[^>]*\shref=["'](https?:\/\/[^"'#\s]+)["'][^>]*>([\s\S]{0,3000}?)<\/a>/gi)]
     .map((m) => ({ url: m[1].replace(/&amp;/g, '&'), host: hostOf(m[1].replace(/&amp;/g, '&')), text: m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() }))
-    .filter((l) => l.host && !isPlatformHost(l.host) && !NOT_EMPLOYER.test(l.host));
+    .filter((l) => isEmployerHost(l.host));
 }
 
 /**
@@ -104,7 +110,7 @@ function outboundLinks(html) {
 function websiteOf(html, { name, pageHost } = {}) {
   const own = registrable(pageHost);
   // A board served on the employer's own domain (careers.somerset.gov.uk) names the website itself.
-  if (own && !isPlatformHost(pageHost) && !NOT_EMPLOYER.test(pageHost)) return { website: own, evidence: 'board on own domain' };
+  if (own && isEmployerHost(pageHost)) return { website: own, evidence: 'board on own domain' };
   const core = (nameCore(name) || '').replace(/\s+/g, '');
   const cores = [core, core.replace(/s$/, '')].filter((c) => c.length >= 4);   // "Melton's" -> meltons, melton
   const by = new Map();
@@ -187,4 +193,4 @@ function extract(ats, html, { url, name } = {}) {
 
 const SUPPORTED = [...Object.keys(LOGO_RULES), ...NAME_ONLY, ...API_ROUTED];
 
-module.exports = { extract, websiteOf, nameOf, cleanTitle, registrable, absolute, LOGO_RULES, SUPPORTED, NAME_ONLY };
+module.exports = { extract, websiteOf, isEmployerHost, nameOf, cleanTitle, registrable, absolute, LOGO_RULES, SUPPORTED, NAME_ONLY };

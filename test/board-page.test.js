@@ -6,8 +6,8 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { extract, websiteOf, registrable } = require('../src/enrich/board-page');
-const { sniff, applyBoardPageFacts, sharedByOneBrand } = require('../src/tasks/board-page-facts');
+const { extract, websiteOf, registrable, isEmployerHost } = require('../src/enrich/board-page');
+const { sniff, applyBoardPageFacts, sharedByOneBrand, retractNonEmployerDomains } = require('../src/tasks/board-page-facts');
 const { load, DIR } = require('../src/db/migrations');
 
 test('careerplug: the uploaded logo, never the og:image art; the website link that names its host', () => {
@@ -50,6 +50,12 @@ test('website: a board on the employer domain names it; unrelated links without 
     { website: 'somerset.gov.uk', evidence: 'board on own domain' });
   assert.equal(websiteOf('<a href="https://www.randompartner.com/">Partner</a>', { name: 'Acme', pageHost: 'acme.teamtailor.com' }), null);
   assert.equal(websiteOf('<a href="https://www.linkedin.com/company/acme">acme website</a>', { name: 'Acme', pageHost: 'a.teamtailor.com' }), null);
+  // An "Employee login" link or an SSO redirect is no employer website (40 boards linked microsoftonline.com).
+  assert.equal(websiteOf('<a href="https://login.microsoftonline.com/x">Acme website login</a>', { name: 'Acme', pageHost: 'a.teamtailor.com' }), null);
+  assert.equal(websiteOf('', { name: 'Acme', pageHost: 'acme.okta.com' }), null);
+  for (const h of ['login.microsoftonline.com', 'acme.okta.com', 'eur01.safelinks.protection.outlook.com', 'form.jotform.com', 'linktr.ee', 'dayforce.com', 'x.wixsite.com'])
+    assert.equal(isEmployerHost(h), false, h);
+  for (const h of ['officepride.com', 'live.solique.ch', 'acme.com']) assert.equal(isEmployerHost(h), true, h);
   assert.equal(registrable('careers.example.co.uk'), 'example.co.uk');
   assert.equal(registrable('www.jobs.example.com'), 'example.com');
 });
@@ -121,6 +127,18 @@ test('Postgres: apply fills empty logos and guessed websites, refuses shared byt
       assert.deepEqual(e[0], { id: 1, logo_url: 'https://cdn/acme.png', logo_source: 'board_page', domain: 'acmecorp.com', domain_source: 'board_page' });
       assert.deepEqual(e[1], { id: 2, logo_url: 'https://kept/logo.png', logo_source: 'board', domain: 'beta.io', domain_source: 'board_page' });
       assert.equal((await q('SELECT logo_url FROM companies WHERE id = 1')).rows[0].logo_url, 'https://cdn/acme.png');
+
+      // A sign-in host is never written as a website, and one written before the rule is retracted;
+      // a website from another source is left alone.
+      await q(`INSERT INTO employers (id, key, domain, domain_source) VALUES (12, 'board:12', NULL, NULL),
+        (13, 'board:13', 'okta.com', 'board'), (14, 'board:14', 'outlook.com', 'board_page'), (15, 'board:15', 'live.com', 'clean')`);
+      await q("INSERT INTO companies (id, employer_id, company_name) VALUES (12, 12, 'Gamma')");
+      await q("INSERT INTO board_page_facts (company_id, ats, website, website_evidence) VALUES (12, 'teamtailor', 'microsoftonline.com', 'link says website')");
+      assert.equal((await applyBoardPageFacts(q, {})).websites, 0);
+      assert.equal((await retractNonEmployerDomains(q, {})).retract, 2, 'a dry run counts');
+      assert.equal((await retractNonEmployerDomains(q, { apply: true })).retracted, 2);
+      assert.deepEqual((await q('SELECT id, domain FROM employers WHERE id IN (13, 14, 15) ORDER BY id')).rows,
+        [{ id: 13, domain: null }, { id: 14, domain: null }, { id: 15, domain: 'live.com' }]);
     } finally {
       await q(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
       await c.end();

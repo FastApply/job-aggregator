@@ -24,10 +24,16 @@ const LEGAL = [
 const LEGAL_TAIL = new RegExp(`[\\s,]+(?:${LEGAL.join('|')})\\s*$`, 'i');
 
 // "Careers" words a board name carries that are not the employer's name.
-const CAREERS_TAIL = /[\s\-_|:–—]+(?:external[\s\-_]+)?(?:careers(?:[\s\-_]+(?:site|page|portal|center|centre))?|career[\s\-_]+(?:site|page|portal|center|centre)|jobs?|job opportunities|karriere|jobs? board|current openings)\s*$/i;
+const CAREERS_TAIL = /[\s\-_|:–—]+(?:external[\s\-_]+)?(?:careers(?:[\s\-_]+(?:site|page|portal|center|centre))?|career[\s\-_]+(?:site|page|portal|center|centre)|jobs?|(?:job|career|employment) opportunities|karriere|jobs? board|current openings)\s*$/i;
 // A leading careers label is stripped before a separator ('careers-rockwood', 'Careers: Acme') or as
 // 'Careers at Acme'; a plain space is part of a name ('Careers By Design' is a staffing firm).
-const CAREERS_HEAD = /^(?:(?:careers|career(?=[-_])|jobs?|karriere)[\s]*[\-_:|]+\s*|(?:careers?|jobs?|karriere)\s+(?:at|bei|with|@)\s+)/i;
+// Page titles add the same around the name: 'Home - Akima', 'Career Opportunities at WuXi AppTec'.
+const CAREERS_HEAD = new RegExp('^(?:(?:careers|career(?=[-_])|jobs?|karriere)[\\s]*[\\-_:|]+\\s*'
+  + '|(?:careers?|jobs?|karriere)\\s+(?:at|bei|with|@)\\s+'
+  + '|(?:home|homepage|welcome)\\s*[-|:\u2013\u2014]\\s*|welcome to\\s+'
+  + '|(?:career|job|employment|current)s?(?:\\s+(?:and|&)\\s+jobs?)?\\s+opportunities\\s*(?:(?:at|with|bei)\\s+|[-:|\u2013\u2014]\\s*))', 'i');
+// ... and after it: 'Beaumont Hospital - Contact Us', 'Acme | Home'.
+const PAGE_TAIL = /\s*[-|:\u2013\u2014]\s*(?:home(?:\s?page)?|contact(?:\s+us)?|about(?:\s+us)?|welcome)\s*$/i;
 
 // Three-letter words that are words, not acronyms, when a name shouts: 'ALL OUT PATIO' -> 'All Out Patio'.
 const WORD3 = new Set(('all out day cap new one two six ten big top pro our red sun bay oak art car bar inn hub way key fit pet dog cat air '
@@ -80,7 +86,7 @@ function displayName(raw) {
   let careersCut = false;
   for (let i = 0; i < 3; i++) {                                     // 'Acme Careers, Inc.' needs both
     const before = s;
-    const noCareers = s.replace(CAREERS_TAIL, '').replace(CAREERS_HEAD, '').trim();
+    const noCareers = s.replace(PAGE_TAIL, '').replace(CAREERS_TAIL, '').replace(CAREERS_HEAD, '').trim();
     if (noCareers.length >= 2 && noCareers !== s) { s = noCareers; careersCut = true; }
     if (slug) s = s.replace(/[-_]+/g, ' ');
     // Keep a final '.' that ends an abbreviation ('Ing.'); drop a dangling comma or dash.

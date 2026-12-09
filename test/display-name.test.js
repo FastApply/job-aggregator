@@ -38,11 +38,21 @@ test('display names drop legal suffixes and careers words, unshout, and unslug',
     'Acme (Internal)': 'Acme',
     '360 Staffing Limited': '360 Staffing',
     'Marina Bay Sands Pte Ltd': 'Marina Bay Sands',
+    // Page-title wrappers around a name read off a board page.
+    'Home - Akima': 'Akima',
+    'Home - Jobs at Home Affairs': 'Home Affairs',
+    'Career Opportunities at Knorr-Bremse Group': 'Knorr-Bremse Group',
+    'Career Opportunities - Acadia Healthcare': 'Acadia Healthcare',
+    'Career and Job Opportunities - Isys Technologies': 'Isys Technologies',
+    'Beaumont Hospital - Contact Us': 'Beaumont Hospital',
+    'Welcome to Acme Corp': 'Acme',
+    'Acme | Home': 'Acme',
   };
   for (const [raw, want] of Object.entries(cases)) assert.equal(displayName(raw), want, raw);
   // Left alone: real names that only look like the patterns.
   for (const keep of ['XSYS', 'DEXIS', 'IKEA', 'H&M', '3M', 'AB Volvo', 'Blueprint Recruiting', 'Industry Elite Recruiting',
-    'The A Career', 'Career Executive Search', 'Careers By Design', '801 Restaurant Group', '501 Auctions', '2023 CP', '1776 Companies', 'International Paper', 'Fish Window Cleaning', 'janatechnology', 'Moss & Co']) {
+    'The A Career', 'Career Executive Search', 'Careers By Design', '801 Restaurant Group', '501 Auctions', '2023 CP', '1776 Companies', 'International Paper', 'Fish Window Cleaning', 'janatechnology', 'Moss & Co',
+    'Home Instead', 'Home Rule', 'Welcome Homes', 'Contact Energy']) {
     assert.equal(displayName(keep), keep, keep);
   }
   assert.equal(displayName('0005a0af-b8ae-4a24-9ae3-458109fffbda'), null, 'a Paylocity board id is no name');

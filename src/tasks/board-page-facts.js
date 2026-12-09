@@ -9,7 +9,7 @@
  * (a platform's default art: ats-logos.js found JazzHR's own wordmark on every JazzHR board).
  */
 const crypto = require('crypto');
-const { extract, SUPPORTED } = require('../enrich/board-page');
+const { extract, SUPPORTED, isEmployerHost } = require('../enrich/board-page');
 const { displayName, isWeakName, pageNameMatches } = require('../utils/display-name');
 const { careerCenterUrl, websiteFromCareerCenter, homeName, descriptionName } = require('../enrich/adp-employer');
 const { measureLogo } = require('../enrich/logo-light');
@@ -285,7 +285,7 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
       // so a rerun (after the employer write landed, or a stopped pacing loop) still finishes the boards.
       if (!refused && !r.board_logo) boardLogos.push({ id: r.company_id, logo: r.logo_url });
     }
-    if (r.website && (!r.employer_domain || r.domain_source === 'board') && r.website !== r.employer_domain) {
+    if (r.website && isEmployerHost(r.website) && (!r.employer_domain || r.domain_source === 'board') && r.website !== r.employer_domain) {
       sites.push({ id: r.employer_id, site: r.website });
     }
     // Busiest board first: its page names the employer.
@@ -331,6 +331,26 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
 }
 
 /**
+ * Clear employer websites that are not an employer's: a sign-in host, a utility link or a job
+ * platform (isEmployerHost), set from a board's career URL (domain_source 'board') or its page
+ * ('board_page') before those hosts were refused. Other sources are left alone.
+ */
+async function retractNonEmployerDomains(q, { apply = false } = {}) {
+  const { rows } = await q(`SELECT id, domain, domain_source FROM employers
+                             WHERE domain IS NOT NULL AND domain_source IN ('board', 'board_page')`);
+  const bad = rows.filter((r) => !isEmployerHost(r.domain));
+  const hosts = new Map();
+  for (const r of bad) hosts.set(r.domain, (hosts.get(r.domain) || 0) + 1);
+  const totals = { checked: rows.length, retract: bad.length, top: [...hosts].sort((a, b) => b[1] - a[1]).slice(0, 15) };
+  if (apply && bad.length) {
+    const w = await q(`UPDATE employers SET domain = NULL, domain_source = NULL, updated_at = now()
+                        WHERE id = ANY($1::int[]) AND domain_source IN ('board', 'board_page')`, [bad.map((r) => r.id)]);
+    totals.retracted = w.rowCount;
+  }
+  return totals;
+}
+
+/**
  * Re-check stored logos that were collected before the light-logo measure existed: fetch each
  * accepted logo again and mark the white-on-transparent ones 'light logo' (so apply skips them).
  */
@@ -356,4 +376,4 @@ async function measureStoredLogos(q, { ats = SUPPORTED, conc = 8, fetchImpl = fe
   return { measured: rows.length, light: light.length, unknown };
 }
 
-module.exports = { collectBoardPageFacts, applyBoardPageFacts, measureStoredLogos, factsFor, checkLogo, sniff, sharedByOneBrand, MAX_SHARE };
+module.exports = { collectBoardPageFacts, applyBoardPageFacts, retractNonEmployerDomains, measureStoredLogos, factsFor, checkLogo, sniff, sharedByOneBrand, MAX_SHARE };
