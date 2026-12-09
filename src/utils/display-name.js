@@ -17,7 +17,7 @@ const UUIDISH = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12
 // Trailing legal forms, longest first. Matched as whole trailing words after the real name.
 const LEGAL = [
   's\\.? de r\\.?l\\.? de c\\.?v\\.?', 's\\.?a\\.? de c\\.?v\\.?', 's\\.?a\\.?p\\.?i\\.? de c\\.?v\\.?', 'gmbh & co\\.? kg', 'sp\\.? z o\\.?o\\.?', 'pty\\.? ltd\\.?', 'pte\\.? ltd\\.?', 'pte', 'pvt\\.? ltd\\.?', 'private limited', 'co\\.?,? ltd\\.?',
-  'l\\.l\\.c\\.?', 'llc', 'l\\.l\\.p\\.?', 'llp', 'inc\\.?', 'incorporated', 'ltd\\.?', 'limited', 'corp\\.?',
+  'l\\.l\\.c\\.?', 'llc\\.?', 'l\\.l\\.p\\.?', 'llp\\.?', 'inc\\.?', 'incorporated', 'ltd\\.?', 'limited', 'corp\\.?',
   'plc', 'ggmbh', 'gmbh', 'ag', 's\\.?a\\.?s\\.?', 's\\.?a\\.?r\\.?l\\.?', 's\\.?r\\.?l\\.?', 's\\.?l\\.?u?', 's\\.?a\\.?',
   'b\\.?v\\.?', 'n\\.?v\\.?', 'a/s', 'aps', 'ab', 'oy', 'oyj', 'as', 'asa', 'kg', 'pty', 'pbc', 'p\\.?c\\.?',
 ];
