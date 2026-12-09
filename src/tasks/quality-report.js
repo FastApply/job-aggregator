@@ -15,10 +15,29 @@
  *   index_lag_seconds            age of the oldest job waiting for the search index
  *   new_jobs_24h, removed_jobs_24h
  *
+ * Phase 2 (employer entity), added 2026-12-09, over the jobs search shows (live, not unverified)
+ * and the boards and employers behind them; "shown" is what the API returns (src/api/routes/jobs.js:
+ * the employer's display name, website and logo, else the board's):
+ *   visible_jobs, boards_with_visible_jobs, employers_with_visible_jobs, multi_board_employers
+ *   shown_logo_boards_pct / shown_logo_jobs_pct          a logo (board's, else the employer's)
+ *   employer_website_boards_pct / _jobs_pct              an employer website that is not an ATS,
+ *                                                        social or sign-in host (isEmployerHost)
+ *   clean_name_boards_pct / _jobs_pct                    a name that is not empty, an id, a slug
+ *                                                        or a careers label (isWeakName)
+ *   duplicate_posting_rows                               live rows beyond one per posting_key
+ *   employer_names_index_behind                          boards whose search name is behind
+ *                                                        their employer's (src/tasks/reindex-employer-names.js)
+ * Their 2026-12-06 baseline (by hand, before quality_daily had them): 142,491 boards / 7.37M visible
+ * jobs, 45% of boards without a logo, 65% of domains an ATS host, 1.16M duplicate posting rows,
+ * ~16.7k boards with a legal-entity, generic or slug name.
+ *
  * `q(sql, params)` must run with no statement timeout: the per-company pass reads every live job.
  * Measured ~2-4 minutes on the production database; run it once a day, off-peak.
  */
 const ATS_HOST = 'greenhouse|lever|ashbyhq|myworkdayjobs|workable|bamboohr|smartrecruiters|icims|rippling|teamtailor|jobvite|paylocity|oraclecloud|breezy|recruitee|personio|applytojob|zohorecruit|dayforcehcm|paycomonline|paycom|adp|ultipro|ukg|taleo|successfactors|eightfold|avature|pinpointhq|jazzhr|gem\\.com|manatal|careerplug|varbi|reachmee|jobylon|teamtailor';
+
+const { isEmployerHost } = require('../enrich/board-page');
+const { isWeakName } = require('../utils/display-name');
 
 const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : 0);
 
@@ -84,7 +103,68 @@ async function computeMetrics(q) {
            (SELECT count(*) FROM jobs WHERE removed_at > now() - interval '24 hours')::bigint AS removed`);
   m.new_jobs_24h = Number(flow.added);
   m.removed_jobs_24h = Number(flow.removed);
+  Object.assign(m, await computeEmployerMetrics(q));
   return m;
+}
+
+/** Phase 2 metrics (see the header). Empty until the employers table exists (migrations/0017-0021). */
+async function computeEmployerMetrics(q) {
+  const { rows: [t] } = await q(`SELECT to_regclass('employers') IS NOT NULL AS ok,
+    EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'companies' AND column_name = 'indexed_name') AS indexed`);
+  if (!t || !t.ok) return {};
+  const { rows } = await q(`
+    SELECT c.id, c.employer_id, v.n, c.company_name, nullif(c.logo_url, '') AS board_logo,
+           nullif(e.logo_url, '') AS employer_logo, e.domain, e.display_name
+      FROM (SELECT company_id, count(*) AS n FROM jobs
+             WHERE removed_at IS NULL AND unverified_at IS NULL GROUP BY company_id) v
+      JOIN companies c ON c.id = v.company_id
+      LEFT JOIN employers e ON e.id = c.employer_id`);
+  let jobs = 0, logoB = 0, logoJ = 0, siteB = 0, siteJ = 0, nameB = 0, nameJ = 0;
+  const boardsPerEmployer = new Map();
+  for (const r of rows) {
+    const n = Number(r.n);
+    jobs += n;
+    if (r.employer_id != null) boardsPerEmployer.set(r.employer_id, (boardsPerEmployer.get(r.employer_id) || 0) + 1);
+    if (r.board_logo || r.employer_logo) { logoB++; logoJ += n; }
+    if (r.domain && isEmployerHost(r.domain)) { siteB++; siteJ += n; }
+    const name = r.display_name || r.company_name;
+    if (name && !isWeakName(name)) { nameB++; nameJ += n; }
+  }
+  const m = {
+    visible_jobs: jobs,
+    boards_with_visible_jobs: rows.length,
+    employers_with_visible_jobs: boardsPerEmployer.size,
+    multi_board_employers: [...boardsPerEmployer.values()].filter((b) => b > 1).length,
+    shown_logo_boards_pct: pct(logoB, rows.length), shown_logo_jobs_pct: pct(logoJ, jobs),
+    employer_website_boards_pct: pct(siteB, rows.length), employer_website_jobs_pct: pct(siteJ, jobs),
+    clean_name_boards_pct: pct(nameB, rows.length), clean_name_jobs_pct: pct(nameJ, jobs),
+  };
+  const { rows: [d] } = await q(`
+    SELECT coalesce(sum(n - 1), 0)::bigint AS extra
+      FROM (SELECT count(*) AS n FROM jobs WHERE removed_at IS NULL AND posting_key IS NOT NULL
+             GROUP BY posting_key HAVING count(*) > 1) x`);
+  m.duplicate_posting_rows = Number(d.extra);
+  if (t.indexed) {
+    const { BEHIND_SQL } = require('./reindex-employer-names');
+    const { rows: [b] } = await q(`SELECT count(*)::bigint AS n FROM (${BEHIND_SQL}) x`, [10000000]);
+    m.employer_names_index_behind = Number(b.n);
+  }
+  return m;
+}
+
+/**
+ * Each metric today against the first day it was stored and against 7 days earlier:
+ * [{ metric, first_day, first, week_ago, today }].
+ */
+async function compareMetrics(q, day = new Date().toISOString().slice(0, 10)) {
+  const { rows } = await q(`
+    SELECT t.metric, f.day::text AS first_day, f.value AS first, w.value AS week_ago, t.value AS today
+      FROM quality_daily t
+      JOIN LATERAL (SELECT day, value FROM quality_daily x WHERE x.metric = t.metric ORDER BY day LIMIT 1) f ON true
+      LEFT JOIN quality_daily w ON w.metric = t.metric AND w.day = t.day - 7
+     WHERE t.day = $1::date ORDER BY t.metric`, [day]);
+  return rows.map((r) => ({ metric: r.metric, first_day: r.first_day, first: Number(r.first),
+    week_ago: r.week_ago == null ? null : Number(r.week_ago), today: Number(r.today) }));
 }
 
 async function storeMetrics(q, metrics, day = new Date().toISOString().slice(0, 10)) {
@@ -101,4 +181,4 @@ async function hasRunToday(q) {
   return rows.length > 0;
 }
 
-module.exports = { computeMetrics, storeMetrics, hasRunToday };
+module.exports = { computeMetrics, computeEmployerMetrics, compareMetrics, storeMetrics, hasRunToday };

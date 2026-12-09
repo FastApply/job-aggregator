@@ -326,14 +326,15 @@ async function runFeedAtsFacts() {
 }
 if (process.env.FEED_ATS_FACTS !== '0') setTimeout(runFeedAtsFacts, 3 * 60 * 1000);
 
-// Data-quality scoreboard (src/tasks/quality-report.js): once a day, at QUALITY_REPORT_HOUR (UTC),
-// store today's metrics in quality_daily. Off unless the env is set, and a no-op until migration
+// Data-quality scoreboard (src/tasks/quality-report.js): once a day, from QUALITY_REPORT_HOUR (UTC)
+// on, store today's metrics in quality_daily. "From" rather than "at": a worker that was down or
+// restarting during that hour still stores the day (2026-12-09 was skipped by a deploy). Off unless the env is set, and a no-op until migration
 // 0001_quality_daily has been applied. It reads every live job (~2 minutes on production), so it
 // uses its own connection with no statement timeout rather than the pool's.
 async function runQualityReport() {
   if (shuttingDown) return;
   const hour = parseInt(process.env.QUALITY_REPORT_HOUR, 10);
-  if (new Date().getUTCHours() === hour) {
+  if (new Date().getUTCHours() >= hour) {
     const { Client } = require('pg');
     const { computeMetrics, storeMetrics, hasRunToday } = require('../src/tasks/quality-report');
     const client = new Client({ connectionString: process.env.DATABASE_URL,
