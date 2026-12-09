@@ -108,6 +108,16 @@ function isWeakName(name) {
   return CAREERS_HEAD.test(s) && displayName(s) !== s;
 }
 
+/**
+ * A label an admin typed into the ATS instead of a name: 'DO NOT USE', 'All Jobs - DO NOT USE',
+ * 'All', 'Default' (Paylocity board pages, 2026-12-09). Never taken as an employer name.
+ */
+function isPlaceholderName(name) {
+  const s = String(name == null ? '' : name).trim();
+  return /\bdo\s*n[o']?t\s+use\b/i.test(s)
+    || /^(?:all|default|main|general|none|n\/?a|tbd|all (?:jobs|positions|openings|job postings)|test(?: company| account)?)$/i.test(s);
+}
+
 const compact = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
   .replace(/&/g, 'and').replace(/ø/g, 'o').replace(/æ/g, 'ae').replace(/ß/g, 'ss').replace(/[^a-z0-9]/g, '');
 
@@ -129,4 +139,4 @@ function pageNameMatches(pageName, current) {
   return c.includes(p) || p.includes(c) || c.includes(p.slice(0, Math.max(4, Math.floor(p.length * 0.6)))) || prefix >= 6;
 }
 
-module.exports = { displayName, isWeakName, pageNameMatches };
+module.exports = { displayName, isWeakName, pageNameMatches, isPlaceholderName };

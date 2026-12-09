@@ -10,7 +10,7 @@
  */
 const crypto = require('crypto');
 const { extract, SUPPORTED, isEmployerHost } = require('../enrich/board-page');
-const { displayName, isWeakName, pageNameMatches } = require('../utils/display-name');
+const { displayName, isWeakName, pageNameMatches, isPlaceholderName } = require('../utils/display-name');
 const { careerCenterUrl, websiteFromCareerCenter, homeName, descriptionName } = require('../enrich/adp-employer');
 const { measureLogo } = require('../enrich/logo-light');
 
@@ -264,7 +264,7 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
      ORDER BY coalesce(c.last_crawl_jobs, 0) DESC, c.id`, [list]);
   const logos = [], sites = [], boardLogos = [], names = new Map();
   const totals = { facts: rows.length, logos: 0, sharedRefused: 0, lightRefused: 0, websites: 0, boardLogos: 0,
-    names: 0, namesUnmatched: 0, written: {} };
+    names: 0, namesUnmatched: 0, namesPlaceholder: 0, written: {} };
   const seenEmployerLogo = new Set();
   // Images shared by more than maxShare employers: a brand logo when their names agree.
   const namesBySha = new Map();
@@ -291,7 +291,8 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
     // Busiest board first: its page names the employer.
     if (r.page_name && !names.has(r.employer_id) && (r.name_source == null || r.name_source === 'board')
         && isWeakName(r.employer_name) && displayName(r.page_name)) {
-      if (pageNameMatches(r.page_name, r.company_name)) names.set(r.employer_id, r.page_name);
+      if (isPlaceholderName(r.page_name) || isPlaceholderName(displayName(r.page_name))) totals.namesPlaceholder++;
+      else if (pageNameMatches(r.page_name, r.company_name)) names.set(r.employer_id, r.page_name);
       else totals.namesUnmatched++;
     }
   }

@@ -107,21 +107,23 @@ test('Postgres: apply fills empty logos and guessed websites, refuses shared byt
       // a good name, a name another source set, and a page name for some other business are kept.
       await q(`INSERT INTO employers (id, key, name, name_source) VALUES (7, 'board:7', '0005a0af-b8ae-4a24-9ae3-458109fffbda', 'board'),
         (8, 'board:8', 'proslide', 'board'), (9, 'board:9', 'foodlabs', 'board'), (10, 'board:10', 'Acme Corp', 'board'),
-        (11, 'board:11', 'leepforward', 'clean')`);
+        (11, 'board:11', 'leepforward', 'clean'), (16, 'board:16', '91aae1cb-6d4a-40ea-addd-35d25d9b22a2', 'board')`);
       await q(`INSERT INTO companies (id, employer_id, company_name) VALUES (7,7,'0005a0af-b8ae-4a24-9ae3-458109fffbda'),
-        (8,8,'proslide'),(9,9,'foodlabs'),(10,10,'Acme Corp'),(11,11,'leepforward')`);
+        (8,8,'proslide'),(9,9,'foodlabs'),(10,10,'Acme Corp'),(11,11,'leepforward'),(16,16,'91aae1cb-6d4a-40ea-addd-35d25d9b22a2')`);
       await q(`INSERT INTO board_page_facts (company_id, ats, name) VALUES (7, 'paylocity', 'Woodmans Inc'),
         (8, 'bamboohr', 'Proslide Technology'), (9, 'teamtailor', 'Atlantic.vc'), (10, 'teamtailor', 'Acme Corporation'),
-        (11, 'bamboohr', 'LEEP Forward')`);
+        (11, 'bamboohr', 'LEEP Forward'), (16, 'paylocity', 'DO NOT USE')`);
       const n = await applyBoardPageFacts(q, { apply: true, sleep: async () => {} });
       assert.equal(n.written.employerNames, 2);
       assert.equal(n.namesUnmatched, 1);
+      assert.equal(n.namesPlaceholder, 1, "a board whose page says 'DO NOT USE' keeps its name");
       assert.deepEqual((await q('SELECT id, name, display_name, name_source FROM employers WHERE id >= 7 ORDER BY id')).rows, [
         { id: 7, name: 'Woodmans Inc', display_name: 'Woodmans', name_source: 'board_page' },
         { id: 8, name: 'Proslide Technology', display_name: 'Proslide Technology', name_source: 'board_page' },
         { id: 9, name: 'foodlabs', display_name: null, name_source: 'board' },
         { id: 10, name: 'Acme Corp', display_name: null, name_source: 'board' },
         { id: 11, name: 'leepforward', display_name: null, name_source: 'clean' },
+        { id: 16, name: '91aae1cb-6d4a-40ea-addd-35d25d9b22a2', display_name: null, name_source: 'board' },
       ]);
       const e = (await q('SELECT id, logo_url, logo_source, domain, domain_source FROM employers WHERE id IN (1,2) ORDER BY id')).rows;
       assert.deepEqual(e[0], { id: 1, logo_url: 'https://cdn/acme.png', logo_source: 'board_page', domain: 'acmecorp.com', domain_source: 'board_page' });
