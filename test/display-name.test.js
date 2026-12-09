@@ -38,6 +38,8 @@ test('display names drop legal suffixes and careers words, unshout, and unslug',
     'Acme (Internal)': 'Acme',
     '360 Staffing Limited': '360 Staffing',
     'Marina Bay Sands Pte Ltd': 'Marina Bay Sands',
+    'Affiliated Resources, LLC.': 'Affiliated Resources',
+    'Baz Partners LLP.': 'Baz Partners',
     // Page-title wrappers around a name read off a board page.
     'Home - Akima': 'Akima',
     'Home - Jobs at Home Affairs': 'Home Affairs',
