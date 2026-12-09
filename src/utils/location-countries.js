@@ -705,10 +705,41 @@ function locationTokens(text) {
       if (group) for (const a of group) out.add(a);
     }
   }
+  for (const code of WORD_CODES) if (!writesCode(text, code)) out.delete(code);
   return [...out];
 }
 
+// State and country codes that are also everyday words in a location: "or", "on-site", "in US",
+// "Plateau de Mont-Royal", "La Jolla".
+const WORD_CODES = ['or', 'on', 'in', 'de', 'la'];
+// Not a code before these: "On-site", "ON PREMISES", "IN-PERSON", "In - Office", "On-Campus".
+const NOT_A_WORK_MODE = `(?!\\s*-?\\s*(?:${['site', 'prem', 'campus', 'person', 'office']
+  .map((word) => [...word].map((c) => `[${c}${c.toUpperCase()}]`).join('')).join('|')}))`;
+
+/**
+ * Such a word is the code in capitals ("London, ON"), standing alone ("Portland, Or"), capitalised
+ * before punctuation, a postcode or the end ("Salem Or (Hybrid)", "Toronto, On M5V 2T6"), before a
+ * postcode in any case ("portland or 97201"), the last word ("toronto on") or after a country code
+ * ("us-or-portland"). Otherwise it is the word, and "New York, NY or San Carlos, CA" must not be
+ * found by an Oregon search.
+ */
+function writesCode(text, code) {
+  const raw = String(text);
+  const upper = code.toUpperCase();
+  const capitalised = upper[0] + code.slice(1);
+  const alone = new RegExp(`^\\s*${code}\\.?(\\s+\\d{5})?\\s*$`, 'i');
+  return new RegExp(`\\b${upper}\\b${NOT_A_WORK_MODE}`).test(raw)
+    || new RegExp(`\\b${capitalised}\\b${NOT_A_WORK_MODE}(?=\\s*([,;()|/]|$|-\\s))`).test(raw)
+    // A US ZIP or a Canadian postcode (letter, digit, letter) follows.
+    || new RegExp(`\\b${code}\\.?(?=\\s+(\\d{5}\\b|[a-z]\\d[a-z]\\b))`, 'i').test(raw)
+    || new RegExp(`\\S ${code}$`, 'i').test(raw)
+    || new RegExp(`^[a-z]{2,3}-${code}-`, 'i').test(raw)
+    || raw.split(/[,/|]|\s+-\s+/).some((seg) => alone.test(seg));
+}
+
 module.exports.locationTokens = locationTokens;
+module.exports.WORD_CODES = WORD_CODES;
+module.exports.FOREIGN_BY_CITY_STATE = FOREIGN_BY_CITY_STATE;
 module.exports.norm = norm;
 // Whether the trailing-US-state rule decides this location's countries. Every tag the rule
 // changed on 2026-09-26 went through it, so this is exactly the set of stored documents that

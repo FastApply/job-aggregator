@@ -1,7 +1,8 @@
 const { query, transaction, isPostgres } = require('../connection');
 const logger = require('../../logger');
 const { aliasGroup, isShortAlias } = require('../../utils/location-aliases');
-const { resolveCountry, norm, AMBIGUOUS_COUNTRY_NAMES } = require('../../utils/location-countries');
+const { resolveCountry, norm, NAME, AMBIGUOUS_COUNTRY_NAMES } = require('../../utils/location-countries');
+const { cityRegion } = require('../../utils/location-city-region');
 const { normalizeEmploymentType, normalizeWorkplaceType } = require('../../utils/extract');
 const { classifyRoleCategory } = require('../../utils/classify');
 const { annualiseSalary } = require('../../utils/salary');
@@ -303,6 +304,48 @@ function buildFilters(filters = {}) {
       return { sql: `(${countryEntries.map((e) => e.sql).join(' OR ')})`, entries: countryEntries };
     };
 
+    // "Portland, Oregon": the city AND the region, or a posting naming only the city. The same
+    // reading as cityRegionGroup in jobs-search.js, but narrower: this path has no country column,
+    // so "only the city" is the city alone or followed by the region's country.
+    const cityRegionSql = (place) => {
+      // "%" and "_" are ILIKE wildcards, and no city is written with them: match nothing.
+      if (/[%_\\]/.test(place.city)) {
+        return { sql: '(j.location IS NULL AND j.location IS NOT NULL)', entries: [] };
+      }
+      const like = (pattern) => ({ sql: 'j.location ILIKE ?', param: pattern });
+      const countryNames = (codes) => codes.map((code) => NAME.get(code)).filter(Boolean);
+      const any = (entries) => `(${entries.map((e) => e.sql).join(' OR ')})`;
+
+      const city = clausesForTerm(place.city);
+      const named = (name) => (name === 'virginia'
+        ? {
+          sql: '(j.location ILIKE ? AND NOT j.location ILIKE ?)',
+          params: ['%virginia%', '%west virginia%'],
+        }
+        : like(`%${name}%`));
+      const region = [
+        // "d c" as a substring also matches "and Chicago".
+        ...place.names.filter((name) => name !== 'd c').map(named),
+        // "Oklahoma City, Oklahoma": the state's name is also in the city's.
+        ...place.repeated.map((name) => like(`${place.city}, ${name}%`)),
+        // Capitals only on Postgres, so Oregon's "OR" is not the word "or". The trade-off: this
+        // path misses a code typed in lower case ("portland, or"), which the search index finds.
+        ...place.codes.flatMap(([code]) => (isPostgres
+          ? [{ sql: "j.location ~ ('\\y' || ? || '\\y')", param: code.toUpperCase() }]
+          : [like(`%, ${code}`), like(`%, ${code},%`), like(`%, ${code} %`)])),
+        ...countryNames(place.countries).map((name) => like(`%${name}%`)),
+        ...(place.strict ? [] : [
+          like(place.city),
+          ...countryNames(place.within).map((name) => like(`${place.city}, ${name}`)),
+          ...(place.within.includes('us') ? ['US', 'USA'].map((n) => like(`${place.city}, ${n}`)) : []),
+          // The city and a work mode, which names no other state.
+          ...['remote', 'hybrid', 'on'].flatMap(
+            (mode) => [like(`${place.city} (${mode}%`), like(`${place.city} - ${mode}%`)]),
+        ]),
+      ];
+      return { sql: `(${any(city)} AND ${any(region)})`, entries: [...city, ...region] };
+    };
+
     // Read one caller-supplied element into its closed groups. A country can close a run of
     // places from EITHER side, not just the trailing one — see the matching comment in
     // jobs-search.js buildFilter for the full rationale and the "United States, Nashville, New
@@ -373,10 +416,14 @@ function buildFilters(filters = {}) {
 
     const rawLocations = filters.location == null ? []
       : Array.isArray(filters.location) ? filters.location : [filters.location];
-    const groups = rawLocations.flatMap((raw) => (String(raw).trim() ? groupsForElement(raw) : []));
+    const groups = rawLocations.flatMap((raw) => {
+      if (!String(raw).trim()) return [];
+      const inRegion = cityRegion(raw);
+      return inRegion ? [cityRegionSql(inRegion)] : groupsForElement(raw);
+    });
     if (groups.length > 0) {
       clauses.push(`(${groups.map((g) => g.sql).join(' OR ')})`);
-      for (const g of groups) for (const e of g.entries) params.push(e.param);
+      for (const g of groups) for (const e of g.entries) params.push(...(e.params || [e.param]));
     }
   }
 

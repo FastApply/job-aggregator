@@ -14,10 +14,11 @@
 const meili = require('../../utils/meili');
 const logger = require('../../logger');
 const { isShortAlias } = require('../../utils/location-aliases');
-const { resolveCountry, norm, AMBIGUOUS_COUNTRY_NAMES } = require('../../utils/location-countries');
+const { resolveCountry, norm, AMBIGUOUS_COUNTRY_NAMES, countriesFromLocation } = require('../../utils/location-countries');
 const { queryTokens } = require('../../utils/city-aliases');
 const { placeVariants, usStateCode } = require('../../utils/location-places');
 const { subdivisionCode } = require('../../utils/location-subdivisions');
+const { cityRegion, otherRegionTerms } = require('../../utils/location-city-region');
 const { parsePostedWindow } = require('../../utils/posted-window');
 const { regionCountries, canonicalSpelling } = require('../../utils/location-regions');
 const { normalizeEmploymentType } = require('../../utils/extract');
@@ -124,6 +125,44 @@ function resolveTerm(term) {
 }
 
 
+/**
+ * "Portland, Oregon": the city, and either the region or a posting that names no region at all.
+ * See location-city-region.js.
+ */
+function cityRegionGroup(place) {
+  const inCountry = (code) => `location_countries = ${q(code)}`;
+  const unknown = ['location_countries IS EMPTY', 'NOT location_countries EXISTS'];
+  const cityClauses = [...new Set(resolveTerm(place.city).clauses)];
+  // "West Virginia" also carries the token "virginia".
+  const named = (name) => (name === 'virginia'
+    ? `(location_tokens = ${q(name)} AND NOT location_tokens = ${q('west virginia')})`
+    : `location_tokens = ${q(name)}`);
+  const region = [
+    ...place.names.map(named),
+    // A posting such as "Portland, OR (Hybrid)" carries the code and no country.
+    ...place.codes.map(([code, country]) => (
+      `(location_tokens = ${q(code)} AND (${[inCountry(country), ...unknown].join(' OR ')}))`)),
+    ...place.countries.map(inCountry),
+  ];
+  // "US-CA-San Francisco" and "San Francisco CA" carry the city's words and no token for the
+  // whole name, so those need the region as well.
+  const words = norm(place.city).split(/[^a-z0-9']+/).filter((w) => w.length > 1);
+  const byWords = words.length > 1
+    ? `(${words.map((w) => `location_tokens = ${q(w)}`).join(' AND ')}) AND (${region.join(' OR ')})`
+    : null;
+
+  if (!place.strict) {
+    const elsewhere = otherRegionTerms(place.city).map(q).join(', ');
+    const where = [...place.within.map(inCountry), ...unknown];
+    region.push(`(NOT location_tokens IN [${elsewhere}] AND (${where.join(' OR ')}))`);
+  }
+
+  const whole = `(${cityClauses.join(' OR ')}) AND (${region.join(' OR ')})`;
+  const group = byWords ? `((${whole}) OR (${byWords}))` : whole;
+  if (!place.country) return `(${group})`;
+  return `(${group} AND (${[inCountry(place.country), ...unknown].join(' OR ')}))`;
+}
+
 // ---- Remote + a place: which countries the place is in ----------------------------------------
 //
 // A city carries no country in the query ("San Diego"), so it is looked up the only way that
@@ -169,13 +208,33 @@ function homeGroup(home) {
 /** Location elements other than the home city, which carries its own country. */
 const isHomeElement = (home, raw) => !!home && placeKey(raw) === home.key;
 
-/** Every comma- or pipe-separated term the caller sent as a location. */
+const locationElements = (filters) => (filters.location == null ? []
+  : Array.isArray(filters.location) ? filters.location : [filters.location]);
+
+/** Every comma- or pipe-separated term the caller sent as a location, "City, Region" aside. */
 function locationTerms(filters) {
-  const raw = filters.location == null ? [] : Array.isArray(filters.location) ? filters.location : [filters.location];
   const home = homePlace(filters);
-  return raw.filter((r) => !isHomeElement(home, r))
+  return locationElements(filters).filter((r) => !isHomeElement(home, r) && !cityRegion(r))
     .flatMap((r) => String(r).split(/[,|]/)).map((t) => t.trim()).filter(Boolean);
 }
+
+/** The "City, Region" elements, each one place with its own countries. */
+function cityRegionElements(filters) {
+  const home = homePlace(filters);
+  return locationElements(filters).filter((r) => !isHomeElement(home, r))
+    .map((raw) => ({ raw, place: cityRegion(raw) }))
+    .filter((e) => e.place);
+}
+
+/**
+ * The countries a "City, Region" is in, read from the text as the indexer reads a posting
+ * ("Tbilisi, Georgia" is ge, "Alpharetta, Georgia" us), so no lookup is needed.
+ */
+const countriesOfCityRegion = (raw, place) => {
+  if (place.country) return [place.country];
+  const read = countriesFromLocation(String(raw)).filter((c) => place.within.includes(c));
+  return read.length ? read : place.within;
+};
 
 /** Remote is asked for, alone or among other modes, and not already "anywhere in the world". */
 function wantsRemoteWidening(filters) {
@@ -232,10 +291,13 @@ function remoteCountries(filters) {
   let fromPlace = false;
   // The home city widens to the home country, never to the namesake's (London -> ca, not gb).
   const home = homePlace(filters);
-  const raws = filters.location == null ? [] : Array.isArray(filters.location) ? filters.location : [filters.location];
-  if (home && raws.some((r) => isHomeElement(home, r))) {
+  if (home && locationElements(filters).some((r) => isHomeElement(home, r))) {
     fromPlace = true;
     home.codes.forEach((c) => codes.add(c));
+  }
+  for (const { raw, place } of cityRegionElements(filters)) {
+    fromPlace = true;
+    countriesOfCityRegion(raw, place).forEach((c) => codes.add(c));
   }
   for (const term of locationTerms(filters)) {
     const r = resolveTerm(term);
@@ -470,7 +532,9 @@ function buildFilter(filters = {}) {
   const home = homePlace(filters);
   const groups = rawLocations.flatMap((raw) => {
     if (!String(raw).trim()) return [];
-    return isHomeElement(home, raw) ? [homeGroup(home)] : groupsForElement(raw);
+    if (isHomeElement(home, raw)) return [homeGroup(home)];
+    const inRegion = cityRegion(raw);
+    return inRegion ? [cityRegionGroup(inRegion)] : groupsForElement(raw);
   });
   if (groups.length) {
     const locClause = `(${groups.join(' OR ')})`;
