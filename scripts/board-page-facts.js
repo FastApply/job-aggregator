@@ -12,7 +12,7 @@
  *      SAMPLE (per platform, implies dry), REVIEW (HTML path), DRY.
  */
 const fs = require('fs');
-const { Client } = require('pg');
+const { Pool } = require('pg');
 const { collectBoardPageFacts } = require('../src/tasks/board-page-facts');
 const { SUPPORTED } = require('../src/enrich/board-page');
 
@@ -44,10 +44,11 @@ function reviewPage(rows, names) {
 (async () => {
   if (!process.env.DATABASE_URL) { console.error('DATABASE_URL is required'); process.exit(1); }
   const local = /@(localhost|127\.0\.0\.1)(:5432)?\//.test(process.env.DATABASE_URL);
-  const client = new Client({ connectionString: process.env.DATABASE_URL, ssl: local ? false : { rejectUnauthorized: false },
-    application_name: 'board-page-facts' });
-  await client.connect();
-  await client.query('SET statement_timeout = 0');
+  // A pool: ADP boards read their job descriptions while other boards are in flight, and a
+  // connection the tunnel drops is replaced on the next query instead of ending the run.
+  const client = new Pool({ connectionString: process.env.DATABASE_URL, ssl: local ? false : { rejectUnauthorized: false },
+    application_name: 'board-page-facts', max: 4, options: '-c statement_timeout=0' });
+  client.on('error', (e) => console.error('idle connection dropped:', e.message));
   if (process.env.MEASURE === '1') {
     const { measureStoredLogos } = require('../src/tasks/board-page-facts');
     const r = await measureStoredLogos((sql, p) => client.query(sql, p), {

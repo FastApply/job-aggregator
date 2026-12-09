@@ -139,6 +139,8 @@ function icimsLogo(html, website, base) {
 // Phase 2.4: platforms read for the employer name only (no logo anchor yet). Their boards are often
 // named by slug ('proslide', 'whitedogcyber'); the page names the employer.
 const NAME_ONLY = ['bamboohr', 'jazzhr', 'personio', 'gem'];
+// Read through their own data, not the board's HTML (src/enrich/adp-employer.js).
+const API_ROUTED = ['adp_workforcenow'];
 
 // Titles that name the platform or a page, not the employer.
 const VENDOR_TITLE = /\b(?:icims|tellent|recruitee|teamtailor|bamboohr|jazzhr|personio|paylocity|workable|smartrecruiters|careerplug|manatal|successfactors|dayforce|gem\.com|applicant tracking|hiring software|page not found|not found|404)\b|^(?:current openings|job openings|open positions|careers?|jobs?|home|welcome|hvem er vi\??|about us|log ?in|sign ?in|page not found|404|error)$/i;
@@ -183,6 +185,6 @@ function extract(ats, html, { url, name } = {}) {
   return { logo: absolute(src, url), website: site ? site.website : null, evidence: site ? site.evidence : null, name: nameOf(html) };
 }
 
-const SUPPORTED = [...Object.keys(LOGO_RULES), ...NAME_ONLY];
+const SUPPORTED = [...Object.keys(LOGO_RULES), ...NAME_ONLY, ...API_ROUTED];
 
 module.exports = { extract, websiteOf, nameOf, cleanTitle, registrable, absolute, LOGO_RULES, SUPPORTED, NAME_ONLY };

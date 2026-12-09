@@ -11,6 +11,7 @@
 const crypto = require('crypto');
 const { extract, SUPPORTED } = require('../enrich/board-page');
 const { displayName, isWeakName, pageNameMatches } = require('../utils/display-name');
+const { careerCenterUrl, websiteFromCareerCenter, homeName, descriptionName } = require('../enrich/adp-employer');
 const { measureLogo } = require('../enrich/logo-light');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
@@ -56,10 +57,45 @@ async function checkLogo(url, { fetchImpl = fetchWithTimeout } = {}) {
   } catch (e) { return { reject: `fetch ${e.name === 'AbortError' ? 'timeout' : e.message}` }; }
 }
 
+/**
+ * ADP Workforce Now (src/enrich/adp-employer.js): the website from the career page's own data,
+ * then a name the website's home page states for that domain, else one the board's job
+ * descriptions state and a domain they link to confirms. No logo (ADP serves it as data).
+ */
+async function adpFacts(board, row, { fetchImpl, q }) {
+  const url = careerCenterUrl(board.ats_slug);
+  row.page_url = url;
+  const res = await fetchImpl(url, { headers: { 'user-agent': UA, accept: 'application/json', 'accept-language': 'en-US' } }, 20000);
+  row.http_status = res.status;
+  if (!res.ok) { row.error = `http ${res.status}`; return row; }
+  const site = websiteFromCareerCenter(await res.json().catch(() => null));
+  if (site) {
+    row.website = site; row.website_evidence = 'adp career center link';
+    try {
+      const home = await fetchImpl(`https://${site}/`, { headers: { 'user-agent': UA, accept: 'text/html' } }, 15000);
+      if (home.ok) row.name = homeName((await home.text()).slice(0, 500000), site);
+    } catch { /* the website is still known */ }
+  }
+  if (!row.name && q) {
+    const { rows: jobs } = await q(`SELECT description FROM jobs WHERE company_id = $1 AND removed_at IS NULL
+                                      AND description IS NOT NULL ORDER BY id DESC LIMIT 12`, [board.id]);
+    const d = descriptionName(jobs, { website: site });
+    if (d) {
+      row.name = d.name;
+      if (!row.website) { row.website = d.domain; row.website_evidence = 'named in job descriptions'; }
+    }
+  }
+  return row;
+}
+
 /** One board: fetch the page, extract, check the logo. Returns a board_page_facts row. */
-async function factsFor(board, { fetchImpl = fetchWithTimeout } = {}) {
+async function factsFor(board, { fetchImpl = fetchWithTimeout, q = null } = {}) {
   const row = { company_id: board.id, ats: board.ats, http_status: null, page_url: null, logo_url: null, logo_sha1: null,
     logo_bytes: null, logo_type: null, logo_reject: null, website: null, website_evidence: null, name: null, error: null };
+  if (board.ats === 'adp_workforcenow') {
+    try { return await adpFacts(board, row, { fetchImpl, q }); }
+    catch (e) { row.error = e.name === 'AbortError' ? 'timeout' : String(e.message).slice(0, 200); return row; }
+  }
   try {
     const res = await fetchImpl(board.career_url, { headers: { 'user-agent': UA, accept: 'text/html' } }, 20000);
     row.http_status = res.status;
@@ -89,7 +125,7 @@ const WEAK_NAME_SQL = `(coalesce(trim(e.name), '') = '' OR e.name ~* '[0-9a-f]{8
 // Main boards with jobs on a supported platform, whose employer lacks a logo, a website or a good name, not
 // fetched in the last retryDays. Busiest first: the most user-visible gaps go first.
 const BOARDS_SQL = `
-  SELECT c.id, c.ats, c.career_url, c.company_name
+  SELECT c.id, c.ats, c.career_url, c.company_name, c.ats_slug
     FROM companies c
     JOIN employers e ON e.id = c.employer_id
     LEFT JOIN board_page_facts f ON f.company_id = c.id
@@ -121,8 +157,8 @@ const COLS = ['company_id', 'ats', 'fetched_at', 'http_status', 'page_url', 'log
 // A random sample per platform for the review page, read without board_page_facts (so it works
 // before migration 0019 and writes nothing).
 const SAMPLE_SQL = `
-  SELECT id, ats, career_url, company_name FROM (
-    SELECT c.id, c.ats, c.career_url, c.company_name,
+  SELECT id, ats, career_url, company_name, ats_slug FROM (
+    SELECT c.id, c.ats, c.career_url, c.company_name, c.ats_slug,
            row_number() OVER (PARTITION BY c.ats ORDER BY random()) AS rn
       FROM companies c JOIN employers e ON e.id = c.employer_id
      WHERE c.canonical_id IS NULL AND c.status = 'active' AND coalesce(c.last_crawl_jobs, 0) > 0
@@ -141,7 +177,7 @@ async function collectBoardPageFacts(q, { ats = SUPPORTED, limit = 500, conc = 8
   await Promise.all(Array.from({ length: Math.max(1, conc) }, async () => {
     while (queue.length && !shouldStop()) {
       const b = queue.shift();
-      const r = await factsFor(b, { fetchImpl });
+      const r = await factsFor(b, { fetchImpl, q });
       r.fetched_at = new Date();
       out.push(r);
       if (out.length % 100 === 0) log(`${out.length}/${boards.length} boards read`);
