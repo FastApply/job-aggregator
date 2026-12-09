@@ -155,6 +155,25 @@ test("a Greenhouse id is one posting on the employer's page and on greenhouse.io
   assert.deepEqual([...(await findFeedTwins([feed], fakeDb([ats]).query)).entries()], [[11, 10]]);
 });
 
+// Transak's Breezy posting under an old title slug (pref-match loop, 2026-12-01): the feed row
+// #546606710 had an empty location and remote_worldwide beside the Breezy row #274870768 (Bangalore).
+const TRANSAK_ATS = { id: 274870768, ats: 'breezy', external_id: 'breezy_750b99be3a2101', url: 'https://transak-inc.breezy.hr/p/750b99be3a2101-software-engineer-backend-multiple-levels-sde-1-em' };
+const TRANSAK_FEED = { id: 546606710, ats: 'breezy', external_id: 'e644e5b1839ce9b5a2387f09e28bba49fdb623ed669a7592b57edc32941809ff', url: 'https://transak-inc.breezy.hr/p/750b99be3a2101-software-development-engineer-backend' };
+
+test('a Breezy URL names its posting by the id before the title slug', () => {
+  assert.deepEqual(atsPostingKey('breezy', TRANSAK_FEED.url), { externalId: 'breezy_750b99be3a2101', board: 'transak-inc' });
+  assert.deepEqual(atsPostingKey('breezy', 'https://acme.breezy.hr/p/fc138db16f5e/apply'), { externalId: 'breezy_fc138db16f5e', board: 'acme' });
+  assert.equal(atsPostingKey('breezy', 'https://acme.breezy.hr/'), null);
+  assert.equal(atsPostingKey('breezy', 'https://acme.example.com/p/fc138db16f5e-sales'), null);
+});
+
+test("the Transak feed row is a twin of its Breezy row, and another board's id is not", async () => {
+  const twins = await findFeedTwins([TRANSAK_FEED, TRANSAK_ATS], fakeDb([TRANSAK_ATS]).query);
+  assert.deepEqual([...twins.entries()], [[546606710, 274870768]]);
+  const other = { ...TRANSAK_FEED, id: 12, url: 'https://someone-else.breezy.hr/p/750b99be3a2101-software-development-engineer-backend' };
+  assert.equal((await findFeedTwins([other], fakeDb([TRANSAK_ATS]).query)).size, 0);
+});
+
 // J&J requisition R-110204 as the live board held it on 2026-12-07: the crawler's row and a
 // liftmycv row on the same board, one with the location segment and one with the locale.
 const JJ_ATS = { id: 1377072197, ats: 'workday', external_id: 'workday_R-110204',
