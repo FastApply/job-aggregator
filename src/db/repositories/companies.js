@@ -204,7 +204,13 @@ const companiesRepo = {
       successfactors: `https://${atsSlug}`, // atsSlug is the CSB career host, e.g. jobs.acme.com
       careerplug: `https://${atsSlug}.careerplug.com/jobs`,
     };
-    const careerUrl = boardUrls[ats] || `https://${atsSlug}.com/careers`;
+    // Adapters added from 2026-12-08 name their own board URL (careerUrl), so the list above stops growing.
+    let adapterUrl = null;
+    try {
+      const adapter = require('../../adapters').getAdapter(ats);
+      if (typeof adapter.careerUrl === 'function') adapterUrl = adapter.careerUrl(atsSlug);
+    } catch { /* unknown platform or a slug the adapter refuses: fall through */ }
+    const careerUrl = boardUrls[ats] || adapterUrl || `https://${atsSlug}.com/careers`;
     let domain;
     try {
       const parsed = new URL(careerUrl);

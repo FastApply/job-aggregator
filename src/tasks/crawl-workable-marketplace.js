@@ -14,6 +14,11 @@ const JOBS_PER_PAGE = 20; // API returns 20 per page
 // Heroku worker uses the default (500 pages = 10k latest/cycle). A deep local run
 // can set MARKETPLACE_MAX_PAGES much higher to walk the full ~170k marketplace.
 const MAX_PAGES_PER_CYCLE = parseInt(process.env.MARKETPLACE_MAX_PAGES, 10) || 500;
+// jobs.workable.com rate-limits by IP: on 2026-09-28 a walk at 1 page/s was answered 429 after
+// ~400 requests, and the host kept refusing for over 30 minutes. Every call to it (walk pages and
+// per-job lookups) is therefore spaced by MARKETPLACE_DELAY_MS, ~600/hour by default, and any 429
+// ends the cycle and parks it for an hour.
+const MKT_DELAY_MS = parseInt(process.env.MARKETPLACE_DELAY_MS || '6000', 10);
 
 function mapEmploymentType(type) {
   if (!type) return null;
@@ -105,10 +110,16 @@ async function upsertJob(job, companyId) {
       location = EXCLUDED.location,
       workplace_type = EXCLUDED.workplace_type,
       employment_type = EXCLUDED.employment_type,
-      description = COALESCE(EXCLUDED.description, jobs.description),
+      -- Only when changed: a walk re-sends all ~170k jobs several times a day, and assigning
+      -- the large TOASTed columns unconditionally rewrites them even when byte-identical (see
+      -- syncForCompany in jobs.js: 27 MB -> 3.6 MB of WAL per 2,000 unchanged rows).
+      description = CASE WHEN EXCLUDED.description IS NOT NULL
+                          AND EXCLUDED.description IS DISTINCT FROM jobs.description
+                         THEN EXCLUDED.description ELSE jobs.description END,
       url = EXCLUDED.url,
       posted_at = EXCLUDED.posted_at,
-      raw_data = EXCLUDED.raw_data,
+      raw_data = CASE WHEN EXCLUDED.raw_data IS DISTINCT FROM jobs.raw_data
+                      THEN EXCLUDED.raw_data ELSE jobs.raw_data END,
       last_seen_at = datetime('now'),
       removed_at = NULL`,
     [
@@ -132,8 +143,17 @@ async function upsertJob(job, companyId) {
   );
 }
 
-async function crawlWorkableMarketplace() {
-  logger.info('Workable marketplace crawl: starting');
+/**
+ * Walk the marketplace newest-first, upserting every job. Returns the walk's stats; `complete`
+ * means the API ran out of pages (not that we hit maxPages or an error), and `totalSize` is what
+ * the API said it held when the walk began — together they decide whether retirement may run.
+ */
+async function crawlWorkableMarketplace({ maxPages = MAX_PAGES_PER_CYCLE } = {}) {
+  logger.info({ maxPages }, 'Workable marketplace crawl: starting');
+  const startedAt = new Date();
+  let totalSize = null;
+  let complete = false;
+  let rateLimited = false;
 
   let pageToken = null;
   let totalProcessed = 0;
@@ -142,7 +162,7 @@ async function crawlWorkableMarketplace() {
   const companyCache = new Map();
 
   try {
-    while (pagesProcessed < MAX_PAGES_PER_CYCLE) {
+    while (pagesProcessed < maxPages) {
       const url = pageToken
         ? `${API_BASE}/jobs?query=&location=&pageToken=${encodeURIComponent(pageToken)}`
         : `${API_BASE}/jobs?query=&location=`;
@@ -153,6 +173,8 @@ async function crawlWorkableMarketplace() {
       for (let attempt = 1; attempt <= 6; attempt++) {
         try {
           const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+          // Rate limited: stop now. Retrying only extends the block (see MKT_DELAY_MS).
+          if (res.status === 429) { rateLimited = true; break; }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           data = await res.json();
           break;
@@ -161,10 +183,11 @@ async function crawlWorkableMarketplace() {
           else { await new Promise(r => setTimeout(r, 3000 * attempt)); }
         }
       }
-      if (!data) break;
+      if (rateLimited || !data) break;
+      if (totalSize == null && Number.isFinite(data.totalSize)) totalSize = data.totalSize;
       const jobs = data.jobs || [];
 
-      if (jobs.length === 0) break;
+      if (jobs.length === 0) { complete = true; break; }
 
       for (const job of jobs) {
         // A Workable demo/sandbox account (FA-053) is not an employer. This path inserts company
@@ -200,11 +223,11 @@ async function crawlWorkableMarketplace() {
 
       if (!pageToken) {
         logger.info('Workable marketplace crawl: reached end of results');
+        complete = true;
         break;
       }
 
-      // Delay to avoid 429 rate limits (1 second between pages)
-      await new Promise(r => setTimeout(r, 1000));
+      await new Promise(r => setTimeout(r, MKT_DELAY_MS));
     }
   } catch (err) {
     logger.error({ err: err.message }, 'Workable marketplace crawl error');
@@ -214,18 +237,74 @@ async function crawlWorkableMarketplace() {
     pagesProcessed,
     totalProcessed,
     totalAdded,
+    totalSize,
+    complete,
+    rateLimited,
     companiesCached: companyCache.size,
   }, 'Workable marketplace crawl: complete');
 
-  return totalAdded;
+  return { added: totalAdded, processed: totalProcessed, totalSize, complete, rateLimited, startedAt };
 }
 
-module.exports = { crawlWorkableMarketplace };
+// ---- Liveness: ask Workable about each job the walk no longer reaches -------------------------
+//
+// A walk reads only the newest postings (the host's rate limit allows a few hundred requests an
+// hour, and ~3,000 jobs are posted a day), so it can never prove an older job is gone. The
+// per-job endpoint can: /api/v1/jobs/<id> answers 200 with state "published" for a live job and
+// 410 Gone for a closed one (verified 2026-09-28 on jobs last seen in June). So every marketplace
+// job the walks have not touched for VERIFY_AFTER_HOURS is looked up, oldest first, at the shared
+// MKT_DELAY_MS pace, and retired
+// only on a 410. Nothing retired these before: dead-job-check needs a per-company crawl, and on
+// 2026-09-28 144,740 of 145,733 live marketplace jobs had not been seen for 7+ days.
+const VERIFY_AFTER_HOURS = parseInt(process.env.MARKETPLACE_VERIFY_AFTER_HOURS || '48', 10);
+const VERIFY_BATCH = parseInt(process.env.MARKETPLACE_VERIFY_BATCH || '550', 10);
+
+/** Pure. What a per-job lookup's answer means for the stored job. */
+function livenessAction(status, body) {
+  if (status === 410) return 'retire';
+  if (status === 200) return body && body.state && body.state !== 'published' ? 'retire' : 'alive';
+  if (status === 429) return 'back-off';
+  return 'unknown'; // 404, 5xx, network: decide nothing, try again another run
+}
+
+async function verifyMarketplaceJobs({ limit = VERIFY_BATCH, delayMs = MKT_DELAY_MS } = {}) {
+  const { rows } = await query(
+    `SELECT id, external_id FROM jobs
+      WHERE ats = 'workable' AND external_id LIKE 'workable_mkt_%' AND removed_at IS NULL
+        AND last_seen_at < NOW() - INTERVAL '${VERIFY_AFTER_HOURS} hours'
+      ORDER BY last_seen_at ASC LIMIT ${parseInt(limit, 10)}`);
+  const tally = { checked: 0, alive: 0, retired: 0, unknown: 0, backedOff: false };
+  for (const row of rows) {
+    const id = row.external_id.slice('workable_mkt_'.length);
+    let status = 0, body = null;
+    try {
+      const res = await fetch(`${API_BASE}/jobs/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
+      status = res.status;
+      if (status === 200) body = await res.json().catch(() => null);
+    } catch { status = 0; }
+    const action = livenessAction(status, body);
+    tally.checked++;
+    if (action === 'back-off') { tally.backedOff = true; break; }
+    if (action === 'retire') {
+      await query('UPDATE jobs SET removed_at = NOW() WHERE id = ? AND removed_at IS NULL', [row.id]);
+      tally.retired++;
+    } else if (action === 'alive') {
+      // Only last_seen_at: not an indexed field, so this costs the search index nothing.
+      await query('UPDATE jobs SET last_seen_at = NOW() WHERE id = ?', [row.id]);
+      tally.alive++;
+    } else tally.unknown++;
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+  logger.info({ ...tally, candidates: rows.length }, 'Workable marketplace: liveness check');
+  return tally;
+}
+
+module.exports = { crawlWorkableMarketplace, verifyMarketplaceJobs, livenessAction };
 
 // Standalone deep run: MARKETPLACE_MAX_PAGES=8500 walks the full ~170k marketplace.
 if (require.main === module) {
   if (!process.env.DATABASE_URL) { console.error('Set DATABASE_URL'); process.exit(1); }
   crawlWorkableMarketplace()
-    .then((added) => { console.log('Workable marketplace crawl finished — jobs upserted:', added); process.exit(0); })
+    .then((walk) => { console.log('Workable marketplace crawl finished — jobs upserted:', walk.added); process.exit(0); })
     .catch((e) => { console.error('FATAL', e); process.exit(1); });
 }

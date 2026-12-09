@@ -6,19 +6,8 @@
  * unsatisfied customers Phase 0 surfaced), splits the OR-lists into (title × location)
  * queries, and fetches those exact jobs from every ENABLED source, upserting into Postgres.
  *
- * Sources — all free, all keyword+location APIs:
- *   liftmycv    — always on. app.liftmycv.com/api/v1/jobs/search
- *   jobhose     — always on. jobhose-prod.scale.jobs (scale.jobs). Currently the strongest
- *                 contributor of the three by new companies per day.
- *   wonsulting  — on when WONSULTING_COOKIE and WONSULTING_XSRF are set (long-lived cookie).
- *
- * A `googledork` source (Serper-backed Google dorking for ATS boards) lived here until
- * 2026-08-14 and was removed — it was PAID per query and had been switched off in production
- * the whole time, contributing nothing. Discovery of that kind belongs in the dedicated
- * scripts/discover-*.js tools, not in the loop that answers user demand.
- *
- * `resumly` also once appeared as demand_resumly (2,568 companies) but has not been in SOURCES
- * for some time; it stopped producing on 2026-07-30.
+ * Source: liftmycv — public keyword+location API, free, no token. The token-based sources
+ * (wonsulting, jobhose, googledork) were removed 2026-10-04; see SOURCES below.
  *
  * Jobs are stored per-source (company keyed by career_url, external_id = source job id) so
  * they merge with existing rows rather than duplicating. origin = demand_<source>.
@@ -28,11 +17,10 @@
  *       DATABASE_URL=... DRY=1 node src/tasks/demand-crawl.js    # fetch+map, write nothing
  * Env:  DEMAND_MAX_RESULTS(10) DEMAND_BATCH(25) DEMAND_RECRAWL_HOURS(48)
  *       DEMAND_MAX_TITLES(3) DEMAND_MAX_LOCATIONS(2) DEMAND_PAGES(1) DEMAND_PAGE_SIZE(100)
- *       DEMAND_DELAY_MS(1200) RECHECK_S(600)
- *       WONSULTING_COOKIE  WONSULTING_XSRF  JOBHOSE_USER_ID
+ *       DEMAND_DELAY_MS(1200) RECHECK_S(600) DEMAND_STARVED_SHARE(0.4)
  */
-// Load .env at repo root so the always-on fleet picks up WONSULTING_COOKIE / SCRAPINGDOG_KEY /
-// SERPER_API_KEY without them being exported in the shell. Real env vars take precedence.
+// Load .env at repo root so a local run picks up settings without exporting them in the shell.
+// Real env vars take precedence.
 (function loadEnv() {
   try {
     const fs = require('fs'), path = require('path');
@@ -51,6 +39,7 @@ const { isSupportedAts, normalizeAts, SUPPORTED_ATS } = require('../utils/suppor
 const { findFeedTwins } = require('../utils/feed-twins');
 const { workableFeedCompany } = require('../utils/workable-feed-company');
 const sandboxGuard = require('../utils/sandbox-guard');
+const { boardFromUrl } = require('../utils/new-ats-urls');
 
 const THRESHOLD = parseInt(process.env.DEMAND_MAX_RESULTS || '10', 10);
 const BATCH = parseInt(process.env.DEMAND_BATCH || '25', 10);
@@ -65,6 +54,9 @@ const DELAY_MS = parseInt(process.env.DEMAND_DELAY_MS || '1200', 10);
 const LOOP = process.env.LOOP === '1';
 const DRY = process.env.DRY === '1';
 const RECHECK_S = parseInt(process.env.RECHECK_S || '600', 10);
+// Fraction of each batch reserved for STARVED demand — see selectDemand below.
+// 0 restores the old popularity-only behaviour without a redeploy.
+const STARVED_SHARE = Math.min(1, Math.max(0, parseFloat(process.env.DEMAND_STARVED_SHARE || '0.4')));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- HTTP helpers ----------
@@ -76,19 +68,6 @@ function httpGetJson(url, headers = {}) {
     }).on('error', reject).on('timeout', function () { this.destroy(); reject(new Error('timeout')); });
   });
 }
-function httpPostJson(hostname, path, body, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const payload = JSON.stringify(body);
-    const req = https.request({ hostname, path, method: 'POST', timeout: 45000,
-      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), ...headers } }, (res) => {
-      let d = ''; res.on('data', (c) => (d += c));
-      res.on('end', () => { try { resolve({ status: res.statusCode, json: JSON.parse(d || '{}') }); } catch { resolve({ status: res.statusCode, json: {} }); } });
-    });
-    req.on('error', reject); req.on('timeout', function () { this.destroy(); reject(new Error('timeout')); });
-    req.write(payload); req.end();
-  });
-}
-
 // ---------- shared company derivation (canonical career_url + ats + slug per employer) ----------
 const ATS_HOST_MAP = { greenhouse: 'greenhouse', lever: 'lever', ashby: 'ashby', workable: 'workable',
   bamboohr: 'bamboohr', smartrecruiters: 'smartrecruiters', recruitee: 'recruitee', breezy: 'breezy',
@@ -109,7 +88,7 @@ function deriveCompany(applyUrl, atsHint, companyName, sourceName) {
   // Fold alias labels (grnhse, taleo_careersection, …) to the adapter that can actually crawl
   // them — stored verbatim they pass the ingest gate but throw in getAdapter(), so the row can
   // never sync. See src/utils/supported-ats.js.
-  let ats = normalizeAts(atsHint) || null, slug = null, careerUrl = null;
+  let ats = normalizeAts(atsHint) || null, slug = null, careerUrl = null, newBoard = null;
   // Subdomain-tenant ATS (tenant lives in the hostname)
   if (host.endsWith('.myworkdayjobs.com')) { ats = 'workday'; slug = sub; careerUrl = `https://${sub}.myworkdayjobs.com`; }
   else if (host.endsWith('.icims.com')) { ats = 'icims'; slug = sub; careerUrl = `https://${sub}.icims.com`; }
@@ -118,6 +97,8 @@ function deriveCompany(applyUrl, atsHint, companyName, sourceName) {
   else if (host.endsWith('.breezy.hr')) { ats = 'breezy'; slug = sub; careerUrl = `https://${sub}.breezy.hr`; }
   // CareerPlug: {employer}.careerplug.com/jobs/{id}/apps/new. www/app are CareerPlug's own hosts.
   else if (host.endsWith('.careerplug.com') && !['www', 'app', 'api', 'help', 'blog', 'support'].includes(sub)) { ats = 'careerplug'; slug = sub; careerUrl = `https://${sub}.careerplug.com/jobs`; }
+  // Platforms added 2026-12-08: each adapter reads its own board and job URLs (src/utils/new-ats-urls.js).
+  else if ((newBoard = boardFromUrl(clean))) { ats = newBoard.ats; slug = newBoard.slug; careerUrl = newBoard.careerUrl; }
   else if (host.includes('teamtailor.com') && sub !== 'teamtailor') { ats = 'teamtailor'; slug = sub; careerUrl = `https://${sub}.teamtailor.com`; }
   // Taleo: the tenant is the subdomain ({tenant}.taleo.net/careersection/...). Without this the
   // generic fallback slugged them "careersection". Taleo Business Edition ({x}.tbe.taleo.net/
@@ -216,60 +197,12 @@ const liftmycv = {
   },
 };
 
-// Strip CR/LF/surrounding whitespace — env values pasted via a dashboard often pick up a
-// stray newline, which makes the derived x-xsrf-token header throw "Invalid character".
-const WONSULTING_COOKIE = (process.env.WONSULTING_COOKIE || '').replace(/[\r\n]+/g, '').trim();
-const WONSULTING_XSRF = (() => {
-  const m = WONSULTING_COOKIE.match(/XSRF-TOKEN=([^;]+)/);
-  let v = '';
-  try { v = m ? decodeURIComponent(m[1]) : ''; } catch { v = m ? m[1] : ''; }
-  return v.replace(/[^\x20-\x7E]/g, ''); // header-safe: drop any non-printable-ASCII
-})();
-const wonsulting = {
-  name: 'wonsulting',
-  enabled: () => !!(WONSULTING_COOKIE && WONSULTING_XSRF),
-  async search(title, location, page) {
-    const body = { job_title: title, location: location || '', work_setting: null, last_posted: null, longitude: null,
-      latitude: null, page, jobs_per_page: PAGE_SIZE, sort_by: 'posted_at', sort_direction: 'desc', industry: null,
-      radius: null, min_experience: null, max_experience: null, min_salary: null, max_salary: null, auto_apply_filter: true };
-    const { status, json } = await httpPostJson('app.wonsulting.com', '/api/job-board/find-jobs', body, {
-      accept: 'application/json, text/plain, */*', 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-      'x-xsrf-token': WONSULTING_XSRF, referer: 'https://app.wonsulting.com/job-board/search', origin: 'https://app.wonsulting.com', cookie: WONSULTING_COOKIE });
-    if (status !== 200) { logger.warn({ status }, 'wonsulting non-200 (cookie expired?)'); return []; }
-    return (json.jobs || []).filter((j) => j.apply_url && j.company).map((j) => {
-      const atsName = j.ats_platform && typeof j.ats_platform === 'object' ? (j.ats_platform.display_name || j.ats_platform.name) : (typeof j.ats_platform === 'string' ? j.ats_platform : null);
-      return { externalId: j.provider_job_id, source: 'wonsulting', atsHint: atsName, company: j.company, applyUrl: j.apply_url,
-        title: j.title, location: j.location, description: j.description || null, postedAt: j.posted_at || null, workplaceType: wp(j.workplace_type), jobUrl: j.apply_url };
-    });
-  },
-};
-
-// jobhose (scale.jobs) — free public keyword+location API. `userId` is required but any string
-// works (no account validation). Rich payload: ATS source, company, structured location, salary,
-// experience, remote flag, full description. Direct job source (like liftmycv/wonsulting).
-const JOBHOSE_USER = process.env.JOBHOSE_USER_ID || 'user_demandcrawl';
-const JH_COUNTRIES = new Set(['united states', 'usa', 'us', 'united kingdom', 'uk', 'canada', 'germany', 'france', 'netherlands', 'australia', 'ireland', 'india', 'spain', 'singapore', 'united arab emirates', 'uae', 'saudi arabia', 'qatar', 'brazil', 'italy', 'italia', 'sweden', 'switzerland', 'japan', 'european union', 'europe', 'mexico', 'poland', 'portugal']);
-const jobhose = {
-  name: 'jobhose',
-  enabled: () => true,
-  async search(title, location, page) {
-    const loc = (location || '').trim();
-    const isCountry = JH_COUNTRIES.has(loc.toLowerCase());
-    const locObj = loc ? [{ city: isCountry ? '' : loc, state: '', country: isCountry ? loc : '' }] : [{ city: '', state: '', country: 'United States' }];
-    const take = Math.min(PAGE_SIZE, 50);
-    const params = new URLSearchParams({ userId: JOBHOSE_USER, jobTitles: title, take: String(take), skip: String((page - 1) * take), source: 'live', searchMode: 'top-matched', locations: JSON.stringify(locObj) });
-    const data = await httpGetJson(`https://jobhose-prod.scale.jobs/api/search-jobs?${params}`, { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', origin: 'https://scale.jobs', referer: 'https://scale.jobs/' });
-    return (data?.jobs || []).filter((j) => j.url && j.organization && j.title).map((j) => {
-      const jl = (j.jobLocations && j.jobLocations[0]) || null;
-      const locStr = jl ? [jl.city, jl.country].filter(Boolean).join(', ') : ((j.locationsAltRaw && j.locationsAltRaw[0]) || j.locationType || null);
-      return { externalId: j.externalId || j.id, source: 'jobhose', atsHint: j.source, company: j.organization,
-        applyUrl: j.url, title: j.title, location: locStr, description: j.descriptionText || j.descriptionHtml || null,
-        postedAt: j.datePosted || null, workplaceType: wp(j.aiWorkArrangement || (j.isRemote ? 'Remote' : j.locationType)), jobUrl: j.url };
-    });
-  },
-};
-
-const SOURCES = [liftmycv, wonsulting, jobhose];
+// LiftMyCV is the only source (2026-10-04). Removed: wonsulting (needed a browser cookie that kept
+// expiring, and had been returning nothing), jobhose (its search API timed out on nearly every
+// call, ~30s each — about half of every cycle) and googledork (paid Serper key). The user's
+// decision: nothing here should depend on renewing a token. LiftMyCV is a free public API and
+// supplied nearly all of the ~40k jobs demand-crawl added in the week before.
+const SOURCES = [liftmycv];
 
 // ---------- storage ----------
 async function upsertNormalized(n) {
@@ -291,7 +224,18 @@ async function upsertNormalized(n) {
     return 0;
   }
   if (DRY) return 0;
-  const cRes = await query(
+  // Reuse the board we already hold under this (ats, slug), whatever its career_url spelling.
+  // career_url alone is not an identity: other importers store acme.bamboohr.com/careers and
+  // acme.wd5.myworkdayjobs.com/External where this path derives acme.bamboohr.com and
+  // acme.myworkdayjobs.com, so the ON CONFLICT below never fired and every demand hit on a held
+  // board minted a second row. On 2026-09-30 the VPS held thousands of such duplicate active rows
+  // (demand_liftmycv 2,739 on workday alone), each re-crawling its board and re-inserting its jobs.
+  // Only an ACTIVE row is reused: a demand hit on a retired board means it may be live again, and
+  // a fresh active row gets it crawled. Oldest active row wins; served by idx_companies_ats_lower_slug.
+  const held = await query(
+    `SELECT id FROM companies WHERE ats = ? AND LOWER(ats_slug) = LOWER(?) AND status = 'active'
+      ORDER BY id LIMIT 1`, [c.ats, c.slug]);
+  const cRes = held.rows.length ? held : await query(
     `INSERT INTO companies (company_name, domain, ats, ats_slug, career_url, status, origin, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'active', ?, NOW(), NOW())
      ON CONFLICT (career_url) DO UPDATE SET company_name = COALESCE(companies.company_name, EXCLUDED.company_name), updated_at = NOW()
@@ -300,7 +244,7 @@ async function upsertNormalized(n) {
   const companyId = cRes.rows[0]?.id;
   if (!companyId) return 0;
   // The feed's "remote" stands only when the posting's own words say remote (feed-workplace.js):
-  // Wonsulting calls on-site postings remote, and classifyJob takes a stated "remote" as given.
+  // feeds call on-site postings remote, and classifyJob takes a stated "remote" as given.
   const workplaceType = n.workplaceType === 'remote' ? feedRemoteTags(n).workplace_type : n.workplaceType;
   const tags = classifyJob({ title: n.title, location: n.location, description: n.description || '', workplace_type: workplaceType }) || {};
   const raw = JSON.stringify({ source: `demand_${n.source}`, applyUrl: n.jobUrl });
@@ -373,24 +317,78 @@ async function ensureColumns() {
   }
 }
 
+/**
+ * Choose this cycle's demand in TWO lanes.
+ *
+ * The single `ORDER BY search_count DESC` this replaced meant popularity alone
+ * decided what got crawled, and the long tail below the LIMIT was never
+ * reached at all. That is backwards for the case that matters most: a user on
+ * a paid plan with narrow criteria ("Non-Executive Director", UK, executive)
+ * generates a demand row searched once or twice a day, while a generic
+ * "software engineer" row has hundreds. The niche row sat below the cut-off
+ * permanently, so the only way its jobs ever arrived was someone loading them
+ * by hand — which is exactly what happened on 2026-09-05.
+ *
+ * Lane 1, popular: unchanged, most-searched first.
+ * Lane 2, starved: never crawled first, then longest-neglected, then emptiest.
+ *   search_count is deliberately NOT in this ordering — that is the whole
+ *   point. Every due demand reaches the front of this lane eventually, so
+ *   coverage no longer depends on being popular.
+ *
+ * Exported so the selection can be inspected against production without
+ * running a crawl: scripts/demand-queue-preview.js.
+ */
+async function selectDemand({ batch = BATCH, threshold = THRESHOLD, starvedShare = STARVED_SHARE } = {}) {
+  const DUE = `COALESCE(last_result_count, 0) <= ? AND query_text IS NOT NULL AND query_text <> ''
+        AND (last_crawled_at IS NULL OR last_crawled_at < NOW() - INTERVAL '${RECRAWL_HOURS} hours')`;
+  const COLS = 'demand_key, query_text, location, search_count, last_result_count, last_crawled_at';
+
+  const starvedWanted = Math.min(batch, Math.round(batch * starvedShare));
+  const popularWanted = batch - starvedWanted;
+
+  const popular = popularWanted > 0
+    ? (await query(
+      `SELECT ${COLS} FROM search_demand WHERE ${DUE}
+        ORDER BY search_count DESC, last_result_count ASC LIMIT ?`,
+      [threshold, popularWanted])).rows
+    : [];
+
+  // NULLS FIRST is explicit: Postgres defaults to NULLS LAST on ASC, which
+  // would put never-crawled demand — the most starved there is — at the back.
+  const starved = starvedWanted > 0
+    ? (await query(
+      `SELECT ${COLS} FROM search_demand WHERE ${DUE}
+        ORDER BY last_crawled_at ASC NULLS FIRST, last_result_count ASC, last_seen_at DESC
+        LIMIT ?`,
+      [threshold, starvedWanted + popular.length])).rows
+    : [];
+
+  // A row can qualify for both lanes; take it once, and let the starved lane
+  // top up from its own ordering so the reserved slots are not silently lost.
+  const seen = new Set(popular.map((r) => r.demand_key));
+  const picked = [...popular];
+  for (const row of starved) {
+    if (picked.length >= batch) break;
+    if (seen.has(row.demand_key)) continue;
+    seen.add(row.demand_key);
+    picked.push({ ...row, lane: 'starved' });
+  }
+  return picked;
+}
+
 async function cycle() {
   const active = SOURCES.filter((s) => s.enabled()).map((s) => s.name);
   logger.info({ sources: active, dry: DRY }, 'demand-crawl: active sources');
-  const { rows } = await query(
-    `SELECT demand_key, query_text, location, search_count, last_result_count
-       FROM search_demand
-      WHERE COALESCE(last_result_count, 0) <= ? AND query_text IS NOT NULL AND query_text <> ''
-        AND (last_crawled_at IS NULL OR last_crawled_at < NOW() - INTERVAL '${RECRAWL_HOURS} hours')
-      ORDER BY search_count DESC, last_result_count ASC LIMIT ?`,
-    [THRESHOLD, BATCH]);
+  const rows = await selectDemand();
   if (!rows.length) { logger.info('demand-crawl: no unmet demand due'); return { demands: 0, added: 0 }; }
   let totalAdded = 0, totalFetched = 0;
   for (const row of rows) {
     const { added, fetched, perSource, resultCount } = await crawlDemand(row);
     totalAdded += added; totalFetched += fetched;
-    logger.info({ q: (row.query_text || '').slice(0, 48), loc: row.location, searches: row.search_count, was_results: row.last_result_count, now_results: resultCount, fetched, added, perSource, dry: DRY }, 'demand crawled');
+    logger.info({ q: (row.query_text || '').slice(0, 48), loc: row.location, lane: row.lane || 'popular', searches: row.search_count, was_results: row.last_result_count, now_results: resultCount, fetched, added, perSource, dry: DRY }, 'demand crawled');
   }
-  logger.info({ demands: rows.length, fetched: totalFetched, added: totalAdded, dry: DRY }, 'demand-crawl cycle complete');
+  const starvedCount = rows.filter((r) => r.lane === 'starved').length;
+  logger.info({ demands: rows.length, starved: starvedCount, popular: rows.length - starvedCount, fetched: totalFetched, added: totalAdded, dry: DRY }, 'demand-crawl cycle complete');
   return { demands: rows.length, added: totalAdded };
 }
 
@@ -409,4 +407,4 @@ if (require.main === module) {
   })().catch((e) => { logger.error({ err: e.message }, 'demand-crawl fatal'); process.exit(1); });
 }
 
-module.exports = { cycle, crawlDemand, upsertNormalized, deriveCompany, ensureColumns };
+module.exports = { cycle, crawlDemand, upsertNormalized, deriveCompany, ensureColumns, selectDemand };

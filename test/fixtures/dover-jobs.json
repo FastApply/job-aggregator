@@ -1,0 +1,51 @@
+{
+ "count": 8,
+ "next": "https://jobs.dover.com/api/v1/careers-page/51e8f8b2-7e80-4479-8a5b-0c9bcfb3423c/jobs?limit=2&offset=2",
+ "previous": null,
+ "results": [
+  {
+   "id": "1a097ec4-7302-41f2-9fa9-84304e1dda3c",
+   "title": "Clinical Support ",
+   "locations": [
+    {
+     "location_type": "IN_OFFICE",
+     "location_option": {
+      "id": "37e54355-7a68-4a31-8159-6f6d1e7650f9",
+      "display_name": "Madison, WI",
+      "location_type": "CITY",
+      "city": "Madison",
+      "state": "Wisconsin",
+      "country": "US"
+     },
+     "name": "Madison, WI",
+     "is_primary": false
+    }
+   ],
+   "workplace_type": "ONSITE",
+   "is_published": true,
+   "is_sample": false
+  },
+  {
+   "id": "8e0fdb91-8df0-4cfa-b7b1-649803b00022",
+   "title": "Estimator",
+   "locations": [
+    {
+     "location_type": "IN_OFFICE",
+     "location_option": {
+      "id": "0700aa26-b63d-49a5-bae5-e792acf6f7a3",
+      "display_name": "Irving, TX",
+      "location_type": "CITY",
+      "city": "Irving",
+      "state": "Texas",
+      "country": "US"
+     },
+     "name": "Irving, TX",
+     "is_primary": false
+    }
+   ],
+   "workplace_type": "ONSITE",
+   "is_published": true,
+   "is_sample": false
+  }
+ ]
+}

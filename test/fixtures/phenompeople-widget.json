@@ -1,0 +1,100 @@
+{
+ "refineSearch": {
+  "status": 200,
+  "hits": 100,
+  "totalHits": 272,
+  "data": {
+   "jobs": [
+    {
+     "jobPostingEndDate": "",
+     "type": "Full time",
+     "descriptionTeaser": "We are recruiting an Engineering Manager to lead site reliability and developer experience teams, focusing on production infrastructure and Kubernetes-based services. Oversee engineering operations, drive automation, and collaborate with global teams. Ideal for experienced leaders in engineering management with strong technical and communication skills.",
+     "state": "",
+     "siteType": "external",
+     "multi_category": [
+      "Design",
+      "Engineering and Product"
+     ],
+     "reqId": "R173423",
+     "city": "Yerevan",
+     "latitude": "40.18111",
+     "multi_location": [
+      "Yerevan, Armenia"
+     ],
+     "experienceLevel": "Experienced",
+     "address": "Halabyan Street 22/5, 0036 Yerevan, Armenia",
+     "applyUrl": "https://adobe.wd5.myworkdayjobs.com/external_experienced/job/Yerevan/Engineering-Manager--Site-Reliability---Developer-Experience_R173423-1/apply",
+     "externalApply": false,
+     "cityState": "Yerevan",
+     "country": "Armenia",
+     "visibilityType": "External",
+     "longitude": "44.51361",
+     "jobId": "R173423",
+     "locale": "en_US",
+     "title": "Engineering Manager, Site Reliability & Developer Experience",
+     "jobSeqNo": "ADOBUSR173423EXTERNALENUS",
+     "postedDate": "2026-11-09T00:00:00.000+0000",
+     "dateCreated": "2026-11-02T12:30:54.124+0000",
+     "cityStateCountry": "Yerevan, Armenia",
+     "jobVisibility": [
+      "external"
+     ],
+     "location": "Yerevan, Armenia",
+     "category": "Design",
+     "isMultiLocation": true,
+     "isMultiCategory": true,
+     "badge": ""
+    },
+    {
+     "jobPostingEndDate": "",
+     "type": "Full time",
+     "descriptionTeaser": "We are expanding our team: As a Software Engineer in Big Data at Adobe Experience Platform, you will design and build complex features for a large-scale, multi-cloud SaaS product. Lead application and framework design, optimise for quality and scalability, and collaborate with cross-functional teams. Ideal for experienced engineers with strong programming and distributed data processing expertise.",
+     "state": "Bucure\u015fti",
+     "siteType": "external",
+     "multi_category": [
+      "Design",
+      "Engineering and Product"
+     ],
+     "reqId": "R172780",
+     "city": "Bucharest",
+     "latitude": "44.43225",
+     "multi_location": [
+      "Bucharest, Bucure\u015fti, Romania"
+     ],
+     "experienceLevel": "Experienced",
+     "address": "Calea Serban Voda 4 206-218, Bldg. U-Center 2, 040215 Bucharest, Bucure\u015fti, Romania",
+     "applyUrl": "https://adobe.wd5.myworkdayjobs.com/external_experienced/job/Bucharest/Software-Engineer---Big-Data--Compute-Data-Distiller---Adobe-Experience-Platform_R172780/apply",
+     "externalApply": false,
+     "cityState": "Bucharest, Bucure\u015fti",
+     "country": "Romania",
+     "visibilityType": "External",
+     "longitude": "26.10626",
+     "jobId": "R172780",
+     "locale": "en_US",
+     "title": "Software Engineer - Big Data (Compute/Data Distiller), Adobe Experience Platform",
+     "jobSeqNo": "ADOBUSR172780EXTERNALENUS",
+     "postedDate": "2026-10-30T00:00:00.000+0000",
+     "dateCreated": "2026-10-15T12:31:30.156+0000",
+     "cityStateCountry": "Bucharest, Bucure\u015fti, Romania",
+     "jobVisibility": [
+      "external"
+     ],
+     "location": "Bucharest, Bucure\u015fti, Romania",
+     "category": "Design",
+     "isMultiLocation": true,
+     "isMultiCategory": true,
+     "badge": ""
+    }
+   ],
+   "aggregations": [],
+   "SEARCH_CONFIG": {
+    "contextualSearch": false,
+    "isSuggestionsEnabled": true
+   },
+   "suggestions": {},
+   "ui_skills_selection": null,
+   "locationData": {}
+  },
+  "eid": {}
+ }
+}

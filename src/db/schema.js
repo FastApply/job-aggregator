@@ -1,6 +1,24 @@
 const { exec, query, isPostgres } = require('./connection');
 const logger = require('../logger');
 
+// Triggers and their functions are created here only when MISSING (a fresh database). On an
+// existing database they are owned by versioned migrations (migrations/), for two reasons:
+//   - this file runs on every API boot, so a CREATE OR REPLACE here silently reverted any trigger
+//     change a migration had made (migrations/0002 and 0003 had to be re-deployed to stick);
+//   - DROP TRIGGER / CREATE TRIGGER take an ACCESS EXCLUSIVE lock on the table. Doing that on
+//     every boot meant one long query on `jobs` could make the API's startup queue every read and
+//     write on the table behind it.
+async function triggerExists(name, table) {
+  const r = await query(`SELECT 1 FROM pg_trigger WHERE tgname = $1 AND tgrelid = to_regclass($2) LIMIT 1`, [name, table]);
+  return (r.rows || r).length > 0;
+}
+async function functionExists(name) {
+  const r = await query(`SELECT to_regproc($1) IS NOT NULL AS ok`, [name]);
+  return Boolean((r.rows || r)[0]?.ok);
+}
+async function ensureFunction(name, sql) { if (!(await functionExists(name))) await exec(sql); }
+async function ensureTrigger(name, table, sql) { if (!(await triggerExists(name, table))) await exec(sql); }
+
 async function migrate() {
   const autoId = isPostgres ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
   // SQLite requires a parenthesised expression in a column DEFAULT — bare
@@ -111,7 +129,9 @@ async function migrate() {
   }
 
   await exec('CREATE INDEX IF NOT EXISTS idx_jobs_company_id ON jobs(company_id)');
-  await exec('CREATE INDEX IF NOT EXISTS idx_jobs_external_id ON jobs(external_id)');
+  // No separate external_id index: the UNIQUE (external_id, company_id) constraint's index leads
+  // with external_id and serves the same lookups. Production never had one, and declaring it here
+  // made the first boot of this code build it, blocking writes on the 22M-row jobs table.
   await exec('CREATE INDEX IF NOT EXISTS idx_jobs_removed_at ON jobs(removed_at)');
   await exec('CREATE INDEX IF NOT EXISTS idx_companies_status ON companies(status)');
 
@@ -246,7 +266,9 @@ async function migrate() {
     // /api/roles a 40s full scan that Heroku's router killed at 30s — so the endpoint could
     // never populate its own cache. Stored and indexed, that becomes an indexed GROUP BY.
     await exec('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS role_category TEXT');
-    await exec('CREATE INDEX IF NOT EXISTS idx_jobs_role_category_active ON jobs (role_category) WHERE removed_at IS NULL');
+    // No Postgres index on role_category: /api/roles is gone and the facet is served by
+    // Meilisearch. Production never built it; declaring it here would have built it on boot,
+    // blocking writes on the 22M-row jobs table.
 
     await exec('CREATE INDEX IF NOT EXISTS idx_jobs_emptype_active ON jobs (employment_type) WHERE removed_at IS NULL AND employment_type IS NOT NULL');
     await exec('CREATE INDEX IF NOT EXISTS idx_jobs_ats_active ON jobs (ats) WHERE removed_at IS NULL');
@@ -276,7 +298,8 @@ async function migrate() {
     //   count, OR form (unindexable)              60,551ms
     //   count, COALESCE + expression index        17,149ms
     //   count, COALESCE + (expr, ats) composite    1,610ms
-    await exec('CREATE INDEX IF NOT EXISTS idx_jobs_active_posted_eff ON jobs (COALESCE(posted_at, first_seen_at) DESC) WHERE removed_at IS NULL');
+    // idx_jobs_active_posted_ats below leads with the same expression and predicate, so a
+    // separate single-column index only cost writes. Production dropped it; keep it dropped.
     await exec('CREATE INDEX IF NOT EXISTS idx_jobs_active_posted_ats ON jobs (COALESCE(posted_at, first_seen_at) DESC, ats) WHERE removed_at IS NULL');
 
     // jobs churns constantly (every sync touches last_seen_at). At the default scale factor
@@ -303,12 +326,13 @@ async function migrate() {
   // removed, and soft-deletes come through as an ordinary UPDATE of removed_at.
   if (isPostgres) {
     await exec('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS index_dirty_at TIMESTAMP');
-    // Nullable, no default: a catalogue-only change on Postgres, whatever the table's size.
+    // When a FEED row's employment_type and posted_at were read (or tried) from its own ATS
+    // (tasks/feed-ats-facts.js). Nullable, no default: a catalogue-only change on Postgres.
     await exec('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ats_facts_at TIMESTAMP');
     // Partial index: only dirty rows are ever scanned, so this stays tiny (it is the work
     // queue, not a copy of the table).
     await exec('CREATE INDEX IF NOT EXISTS idx_jobs_index_dirty ON jobs (index_dirty_at) WHERE index_dirty_at IS NOT NULL');
-    await exec(`
+    await ensureFunction('jobs_mark_index_dirty', `
       CREATE OR REPLACE FUNCTION jobs_mark_index_dirty() RETURNS trigger AS $$
       BEGIN
         IF TG_OP = 'INSERT' THEN
@@ -318,16 +342,20 @@ async function migrate() {
         -- Only re-index when something the index actually stores changed. Without this guard
         -- every sync would dirty every row it touches (syncForCompany bumps last_seen_at on
         -- ~every job, every cycle) and the queue would never drain.
+        -- role_category is deliberately NOT watched (migrations/0002): nothing reads it from the
+        -- index, and when the crawler began filling it (2026-12-04) every crawled job re-queued,
+        -- pushing search lag past 13 minutes. Enrichment fields reach the index through a paced
+        -- backfill, not as a side effect of a crawl.
         IF (NEW.title, NEW.location, NEW.company_id, NEW.ats, NEW.department,
             NEW.workplace_type, NEW.employment_type, NEW.experience_level,
             NEW.visa_sponsorship, NEW.is_remote, NEW.remote_worldwide,
-            NEW.role_category, NEW.salary_min, NEW.salary_max, NEW.url,
+            NEW.salary_min, NEW.salary_max, NEW.url,
             NEW.posted_at, NEW.removed_at)
            IS DISTINCT FROM
            (OLD.title, OLD.location, OLD.company_id, OLD.ats, OLD.department,
             OLD.workplace_type, OLD.employment_type, OLD.experience_level,
             OLD.visa_sponsorship, OLD.is_remote, OLD.remote_worldwide,
-            OLD.role_category, OLD.salary_min, OLD.salary_max, OLD.url,
+            OLD.salary_min, OLD.salary_max, OLD.url,
             OLD.posted_at, OLD.removed_at)
         THEN
           NEW.index_dirty_at := NOW();
@@ -335,8 +363,7 @@ async function migrate() {
         RETURN NEW;
       END $$ LANGUAGE plpgsql
     `);
-    await exec('DROP TRIGGER IF EXISTS trig_jobs_index_dirty ON jobs');
-    await exec('CREATE TRIGGER trig_jobs_index_dirty BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_mark_index_dirty()');
+    await ensureTrigger('trig_jobs_index_dirty', 'jobs', 'CREATE TRIGGER trig_jobs_index_dirty BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_mark_index_dirty()');
   }
 
   // Company changes also invalidate index documents.
@@ -353,7 +380,7 @@ async function migrate() {
   if (isPostgres) {
     await exec('ALTER TABLE companies ADD COLUMN IF NOT EXISTS index_dirty_at TIMESTAMP');
     await exec('CREATE INDEX IF NOT EXISTS idx_companies_index_dirty ON companies (index_dirty_at) WHERE index_dirty_at IS NOT NULL');
-    await exec(`
+    await ensureFunction('companies_mark_index_dirty', `
       CREATE OR REPLACE FUNCTION companies_mark_index_dirty() RETURNS trigger AS $$
       BEGIN
         -- Only the fields the index actually stores. Without this guard every last_synced_at
@@ -367,33 +394,36 @@ async function migrate() {
         RETURN NEW;
       END $$ LANGUAGE plpgsql
     `);
-    await exec('DROP TRIGGER IF EXISTS trig_companies_index_dirty ON companies');
-    await exec('CREATE TRIGGER trig_companies_index_dirty BEFORE UPDATE ON companies FOR EACH ROW EXECUTE FUNCTION companies_mark_index_dirty()');
+    await ensureTrigger('trig_companies_index_dirty', 'companies', 'CREATE TRIGGER trig_companies_index_dirty BEFORE UPDATE ON companies FOR EACH ROW EXECUTE FUNCTION companies_mark_index_dirty()');
   }
 
   // Full-text search (PostgreSQL only)
   if (isPostgres) {
     await exec(`ALTER TABLE jobs ADD COLUMN IF NOT EXISTS search_vector tsvector`);
     await exec(`CREATE INDEX IF NOT EXISTS idx_jobs_search ON jobs USING GIN(search_vector)`);
-    await exec(`
+    await ensureFunction('jobs_search_update', `
       CREATE OR REPLACE FUNCTION jobs_search_update() RETURNS trigger AS $$
       BEGIN
         NEW.search_vector := to_tsvector('english', coalesce(NEW.title, '') || ' ' || coalesce(NEW.department, '') || ' ' || coalesce(NEW.location, ''));
         RETURN NEW;
       END $$ LANGUAGE plpgsql
     `);
-    await exec(`DROP TRIGGER IF EXISTS trig_jobs_search ON jobs`);
-    await exec(`CREATE TRIGGER trig_jobs_search BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_search_update()`);
-    // Backfill existing rows (run in background, don't block startup)
+    await ensureTrigger('trig_jobs_search', 'jobs', `CREATE TRIGGER trig_jobs_search BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_search_update()`);
+  }
+
+  // One-off backfills that used to run on EVERY boot: each is a full scan of the 22M-row jobs
+  // table (neither predicate is indexed), cancelled by the API pool's statement timeout anyway.
+  // Opt-in for a fresh or local database only.
+  if (isPostgres && process.env.SCHEMA_BOOT_BACKFILLS === '1') {
     exec(`UPDATE jobs SET search_vector = to_tsvector('english', coalesce(title, '') || ' ' || coalesce(department, '') || ' ' || coalesce(location, '')) WHERE search_vector IS NULL`)
       .then(r => { if (r?.rowCount) logger.info({ rows: r.rowCount }, 'Backfilled search_vector'); })
       .catch(() => {});
-  }
 
-  // Reset empty-string descriptions back to NULL so backfill retries them
-  exec(`UPDATE jobs SET description = NULL WHERE description = '' AND removed_at IS NULL`)
-    .then(r => { if (r?.rowCount) logger.info({ rows: r.rowCount }, 'Reset empty descriptions to NULL for backfill retry'); })
-    .catch(() => {});
+    // Reset empty-string descriptions back to NULL so backfill retries them
+    exec(`UPDATE jobs SET description = NULL WHERE description = '' AND removed_at IS NULL`)
+      .then(r => { if (r?.rowCount) logger.info({ rows: r.rowCount }, 'Reset empty descriptions to NULL for backfill retry'); })
+      .catch(() => {});
+  }
 
   logger.info({ engine: isPostgres ? 'postgresql' : 'sqlite' }, 'Database schema migrated');
 }

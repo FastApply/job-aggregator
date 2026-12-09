@@ -856,6 +856,13 @@ async function search(filters = {}) {
     // A single query is paged in the deduped space; see searchSingle.
     if (!res) res = await searchSingle({ ...base, q, matchingStrategy: strict ? 'all' : 'last' }, { offset, limit });
 
+    // Reported to the caller (meta.widened). A client that asked for one role and is handed
+    // jobs matching only some of its words needs to know: FastApply's starved-platform rescue
+    // re-queries platforms the first page missed, and for a platform that truly has no
+    // "Technical Writer" the relaxed answer is a page of "Technical Recruiter" it then pays
+    // to reject. The log line below already said so; the response did not.
+    let widened = false;
+
     // Requiring every term can legitimately return nothing on a long or unusual query, and an
     // empty board is worse than a loose one. Fall back to the permissive strategy only then, so
     // precision is the default and recall is the safety net rather than the other way round.
@@ -875,6 +882,7 @@ async function search(filters = {}) {
           filters: summariseFilters(filters),
         }, 'Meili: no exact-match results, widened the query');
         res = loose;
+        widened = true;
       }
     }
     if (!res) return null;
@@ -947,7 +955,7 @@ async function search(filters = {}) {
       total,
       totalIsCapped: total >= COUNT_CAP,
       facets: res.facetDistribution || null,
-      widened: res.widened === true,
+      widened: widened || res.widened === true,
     };
   } catch (err) {
     // Never let an index problem break the board — but say so. Falling back is not free: the

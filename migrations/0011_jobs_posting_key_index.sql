@@ -1,0 +1,13 @@
+-- migrate:no-transaction
+-- Job identity, Phase 1.5: look a live posting up by posting_key (migrations/0010).
+--
+-- Apply AFTER scripts/backfill-posting-key.js has filled the live rows: while posting_key is not
+-- indexed, the backfill's UPDATEs can be HOT (no index entry written per row); with this index
+-- every filled row also writes an index entry.
+--
+-- NOT UNIQUE yet. Duplicate company rows for the same board exist (same ats and slug, differing
+-- only in case or created twice), so one posting is live under several company rows and a unique
+-- index would fail to build. scripts/posting-key-duplicates.js lists them. Merging those rows is
+-- Phase 2; only after it reports zero duplicates does a UNIQUE index (built CONCURRENTLY, then this
+-- one dropped) become the constraint that stops the same posting being stored twice.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_posting_key_live ON jobs (posting_key) WHERE removed_at IS NULL;

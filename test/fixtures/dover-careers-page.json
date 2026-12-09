@@ -1,0 +1,52 @@
+{
+ "id": "e4fbf128-87c3-43b2-90d6-ddd49fdbfce9",
+ "slug": "belfry",
+ "name": "Belfry",
+ "logo": "https://dover-django.t3.tigrisbucket.io/client-logos/e4fbf128-87c3-43b2-90d6-ddd49fdbfce9-1732913305-logo",
+ "careers_page_info": "<h2>About Belfry</h2><p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"http://belfrysoftware.com\">Belfry</a",
+ "careers_page_image": null,
+ "careers_page_logo_redirect_url": "https://belfrysoftware.com",
+ "careers_page_display_stats": [
+  {
+   "label": "Location",
+   "value": "New York, NY & Austin, TX"
+  },
+  {
+   "label": "Company Size",
+   "value": "45"
+  },
+  {
+   "label": "Funding",
+   "value": "$20M+"
+  }
+ ],
+ "careers_page_social_links": [
+  {
+   "link_type": "WEBSITE",
+   "url": "https://www.belfrysoftware.com/"
+  },
+  {
+   "link_type": "LINKEDIN",
+   "url": "https://www.linkedin.com/company/belfrysoftware/"
+  }
+ ],
+ "careers_page_font": null,
+ "careers_page_font_family": "'Inter', sans-serif",
+ "careers_page_google_font_url": "https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap",
+ "careers_page_accent_color": null,
+ "careers_page_background_color": null,
+ "careers_page_logo_height": null,
+ "bias_audit_link": null,
+ "dover_plan": "JOB_SLOTS",
+ "enable_talent_network": true,
+ "primary_domain": "belfrysoftware.com",
+ "can_embed": true,
+ "ai_compliance": {
+  "enabled": true,
+  "support_email": null,
+  "notice_url": null,
+  "link_text": null,
+  "uses_automated_tools": true,
+  "uses_knockouts": true
+ }
+}

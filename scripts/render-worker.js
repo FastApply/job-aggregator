@@ -5,7 +5,7 @@
  *
  * It covers exactly the gap the local Mac fleet does NOT: the four "sync-only" platforms
  * (workday, icims, oracle, successfactors), plus the worker's maintenance loops. The Macs
- * still crawl the other 9 platforms + the workable marketplace, so between this box and the
+ * still crawl the other 9 platforms (the workable marketplace moved here 2026-09-28), so between this box and the
  * Macs, everything the Heroku worker did is covered — and the worker can be scaled to 0.
  *
  *   crawl    — forks scripts/crawl-companies-local.js (ATS=the 4), the SAME claim-and-crawl
@@ -19,7 +19,9 @@
 // Keep demand-crawl's per-cycle memory small on the 512MB box (it shares the parent process
 // with the maintenance loops). MUST be set before requiring demand-crawl, which reads these
 // at module load. Smaller page/batch => fewer job objects in flight => no parent-heap OOM.
-process.env.DEMAND_BATCH = process.env.DEMAND_BATCH || '12';
+// 48, up from 12: 12 was sized for the 512MB Render box. On the VPS memory is not the limit, and
+// with only LiftMyCV left (no 30s Jobhose timeouts) a demand takes seconds, not a minute.
+process.env.DEMAND_BATCH = process.env.DEMAND_BATCH || '48';
 process.env.DEMAND_PAGE_SIZE = process.env.DEMAND_PAGE_SIZE || '40';
 process.env.DEMAND_MAX_TITLES = process.env.DEMAND_MAX_TITLES || '2';
 process.env.DEMAND_MAX_LOCATIONS = process.env.DEMAND_MAX_LOCATIONS || '2';
@@ -30,6 +32,7 @@ const { backfillForAts, ATS_CONFIG } = require('../src/tasks/backfill-descriptio
 const { backfillClassifications } = require('../src/tasks/backfill-classifications');
 const { pruneDeadJobs } = require('../src/tasks/dead-job-check');
 const { cycle: runDemandCycle, ensureColumns: ensureDemandColumns } = require('../src/tasks/demand-crawl');
+const { runHealthAlert } = require('./health-alert');
 const { query, closeDb } = require('../src/db/connection');
 
 const CRAWL_ATS = process.env.CRAWL_ATS || 'workday,icims,oracle,successfactors';
@@ -40,13 +43,18 @@ let shuttingDown = false;
 function startCrawler() {
   if (shuttingDown) return;
   child = fork(path.join(__dirname, 'crawl-companies-local.js'), [], {
-    // Cap the child heap below the ~258MB Node auto-picks on the 512MB Starter so a runaway
-    // tenant fails with a clean V8 error + restart rather than a container SIGKILL. The REAL
-    // fix is low concurrency/batch: the OOM was 4-way concurrency crawling 500-600-posting
-    // Workday tenants (each posting carries full description HTML) — several 10MB job arrays
-    // in flight at once. CONCURRENCY 2 + BATCH 8 keeps at most ~2 tenants' jobs resident and
-    // GCs between companies. Override via Render env if you later move to a bigger instance.
-    execArgv: ['--max-old-space-size=224'],
+    // Cap the child heap below what the container can give it, so a runaway tenant fails with a
+    // clean V8 error + restart rather than a container SIGKILL. The REAL fix is low
+    // concurrency/batch: the OOM was 4-way concurrency crawling 500-600-posting Workday tenants
+    // (each posting carries full description HTML) — several 10MB job arrays in flight at once.
+    // CONCURRENCY 2 + BATCH 8 keeps at most ~2 tenants' jobs resident and GCs between companies.
+    //
+    // 224 was sized for the 512MB Starter, where the parent's own maintenance loops left little
+    // room. It does not follow the instance: measured 2026-09-22 the worker sat at 427MB of 512
+    // and still SIGKILLed ~8x/day, each crash dropping the boards that child had in flight. On a
+    // larger instance the cap has to move with it or the extra memory is simply unused — hence
+    // CRAWL_HEAP_MB, set from Render env alongside the instance type (2GB box -> 1024).
+    execArgv: [`--max-old-space-size=${parseInt(process.env.CRAWL_HEAP_MB || '224', 10)}`],
     env: {
       ...process.env,
       ATS: CRAWL_ATS,
@@ -77,6 +85,7 @@ async function runDescBackfill() {
       // capped for the same reason. Slower per cycle, but it loops every 5m and re-drains.
       let filled = 0;
       for (const [ats, cfg] of Object.entries(ATS_CONFIG)) {
+        if (cfg.ownLoop) continue; // drained by runOwnDescLoop
         try {
           const r = await backfillForAts(ats, Math.min(cfg.batchSize, 40), Math.min(cfg.concurrency, 3));
           filled += r.filled;
@@ -87,6 +96,18 @@ async function runDescBackfill() {
     finally { descRunning = false; }
   }
   setTimeout(runDescBackfill, 5 * 60 * 1000);
+}
+// Platforms whose crawl stores no text drain in a loop each, back to back while rows remain:
+// the shared cycle above gives a platform 40 rows every ~10 minutes. The adapter's own pacing
+// sets the request rate. An empty or all-failed batch waits 10 minutes before the next.
+async function runOwnDescLoop(ats, cfg) {
+  let wait = 10 * 60 * 1000;
+  try {
+    const r = await backfillForAts(ats, cfg.batchSize, cfg.concurrency);
+    if (r.selected) logger.info({ ats, ...r }, 'desc backfill (own loop) batch');
+    if (r.filled + (r.na || 0) > 0) wait = 2000;
+  } catch (e) { logger.warn({ ats, err: e.message }, 'desc backfill (own loop) error'); }
+  setTimeout(() => runOwnDescLoop(ats, cfg), wait);
 }
 async function runClassify() {
   try { await backfillClassifications(); } catch (e) { logger.error({ err: e.message }, 'classification backfill error'); }
@@ -104,7 +125,22 @@ async function runStaleCleanup() {
       const { rows } = await query(
         `DELETE FROM jobs WHERE id IN (
            SELECT id FROM jobs
-            WHERE posted_at IS NOT NULL AND posted_at < NOW() - INTERVAL '90 days'
+            -- Keyed on removed_at, NOT posted_at. posted_at is when the EMPLOYER first
+            -- advertised the role, which says nothing about whether it is still open: a job
+            -- posted in April and still listed today is live, and this deleted it. Measured
+            -- 2026-09-12 against prod: the posted_at predicate matched ~150,600 rows that were
+            -- NOT removed, ~150,000 of which the crawlers had seen on a real board within the
+            -- last 7 days. It ran every 6 hours at up to 100k rows a cycle, so those jobs were
+            -- hard-deleted, re-crawled, and hard-deleted again, forever -- with no removed_at
+            -- trail, because this is the one DELETE in the system and it bypasses the
+            -- soft-removal rule everything else obeys. greenhouse/platacard lost exactly its 88
+            -- long-open roles this way, including a "Worldwide" posting still on the board.
+            --
+            -- A row is safe to purge only once it has ALREADY been retired and that retirement
+            -- has aged: removed_at is set by the absence counter and the dead-job pruner, both
+            -- of which require evidence the posting is gone. 7,948 prod rows qualify today and
+            -- none has been seen in the last 7 days. Uses idx_jobs_removed_at as a range scan.
+            WHERE removed_at IS NOT NULL AND removed_at < NOW() - INTERVAL '90 days'
             LIMIT 5000
          ) RETURNING id`
       );
@@ -195,6 +231,40 @@ async function runDemandCrawl() {
   setTimeout(runDemandCrawl, 20 * 60 * 1000);
 }
 
+// Health alerting lives here rather than only in laptop cron, because the
+// single most alert-worthy condition is the laptop being asleep — a monitor
+// that sleeps with it cannot report it. A handful of COUNT queries an hour.
+let healthRunning = false;
+async function runHealthCheck() {
+  if (!healthRunning) {
+    healthRunning = true;
+    try { await runHealthAlert(); }
+    catch (e) { logger.error({ err: e.message }, 'health-alert error'); }
+    finally { healthRunning = false; }
+  }
+  setTimeout(runHealthCheck, 60 * 60 * 1000);
+}
+
+// --- Workable marketplace: jobs.workable.com, ~170k postings, no per-company crawl ---
+// Each ~hourly cycle: walk the newest 25 pages (500 jobs; ~3,000 are posted a day) to pick up new
+// jobs, then look up ~550 older ones one by one and retire those Workable answers 410 for. All at
+// the shared 6s pace the host's rate limit allows (see crawl-workable-marketplace.js). Ran on a Mac until 2026-09-28, writing to
+// the local database, and the promotion that copied it here carried only NEW rows — so production
+// never learned a job was still live or had closed. MARKETPLACE_WALK=0 turns it off.
+async function runWorkableMarketplace() {
+  if (shuttingDown) return;
+  const { crawlWorkableMarketplace, verifyMarketplaceJobs } = require('../src/tasks/crawl-workable-marketplace');
+  let backedOff = false;
+  try {
+    const walk = await crawlWorkableMarketplace({ maxPages: parseInt(process.env.MARKETPLACE_MAX_PAGES || '25', 10) });
+    if (walk.rateLimited) backedOff = true;
+    else ({ backedOff } = await verifyMarketplaceJobs());
+  } catch (e) { logger.error({ err: e.message }, 'workable marketplace error'); }
+  // Rate limited: give Workable a long break before the next cycle.
+  const pauseMin = backedOff ? 60 : parseInt(process.env.MARKETPLACE_PAUSE_MIN || '5', 10);
+  setTimeout(runWorkableMarketplace, pauseMin * 60 * 1000);
+}
+
 function shutdown(sig) {
   shuttingDown = true;
   logger.info({ sig }, 'render-worker shutting down');
@@ -210,6 +280,9 @@ process.on('unhandledRejection', (err) => logger.error({ err: err?.message }, 'u
 logger.info({ crawlAts: CRAWL_ATS }, 'render-worker starting — crawl 4 sync-only platforms + maintenance + demand-crawl (no Redis)');
 startCrawler();
 setTimeout(runDescBackfill, 5 * 60 * 1000);
+for (const [ats, cfg] of Object.entries(ATS_CONFIG)) {
+  if (cfg.ownLoop) setTimeout(() => runOwnDescLoop(ats, cfg), 6 * 60 * 1000);
+}
 setTimeout(runClassify, 2 * 60 * 1000);
 setTimeout(runStaleCleanup, 5 * 60 * 1000);
 async function runSearchCanaryLoop() {
@@ -219,6 +292,141 @@ async function runSearchCanaryLoop() {
 }
 setTimeout(runSearchCanaryLoop, 3 * 60 * 1000);
 setTimeout(runDeadPrune, 8 * 60 * 1000);
+if (process.env.MARKETPLACE_WALK !== '0') setTimeout(runWorkableMarketplace, 4 * 60 * 1000);
 setTimeout(runMeiliSync, 90 * 1000);
 // demand-crawl: ensure its columns exist, then start the loop a bit after boot.
 ensureDemandColumns().catch((e) => logger.warn({ err: e.message }, 'demand ensureColumns')).finally(() => setTimeout(runDemandCrawl, 6 * 60 * 1000));
+// Late enough that a boot storm after an OOM restart does not run it repeatedly.
+setTimeout(runHealthCheck, 12 * 60 * 1000);
+
+// Boards named by newly imported job URLs (UKG, ADP, SilkRoad, Gem, Kula ...) that the crawler
+// does not have yet: each is read once by its own adapter and seeded only if it has jobs. See
+// src/tasks/seed-boards.js. The two-day window overlaps the daily cycle, and a re-run after a
+// deploy is harmless (known boards are skipped before any request). BOARD_SEED=0 turns it off.
+async function runBoardSeeding() {
+  if (shuttingDown) return;
+  try {
+    await require('../src/tasks/seed-boards').seedBoardsFromRecentJobs({ days: parseInt(process.env.BOARD_SEED_DAYS || '2', 10) });
+  } catch (e) { logger.error({ err: e.message }, 'board seeding error'); }
+  setTimeout(runBoardSeeding, 24 * 60 * 60 * 1000);
+}
+if (process.env.BOARD_SEED !== '0') setTimeout(runBoardSeeding, 20 * 60 * 1000);
+
+// Feed rows (Simplify, Wonsulting, LiftMyCV, Jobloo ...) take their job type and publish date
+// from the posting's own ATS, within minutes of whichever script loaded them
+// (src/tasks/feed-ats-facts.js). The same loop as src/worker.js, which this process does not
+// run: without it only the upsert's keep-the-ATS-values rule and the hand-run backfill were live.
+// Only rows first seen in the last 48 hours; FEED_ATS_FACTS=0 turns it off.
+async function runFeedAtsFacts() {
+  if (shuttingDown) return;
+  try {
+    await require('../src/tasks/feed-ats-facts').refreshFeedAtsFacts({ sinceHours: 48, limit: 200 });
+  } catch (e) { logger.error({ err: e.message }, 'feed ATS facts error'); }
+  setTimeout(runFeedAtsFacts, 5 * 60 * 1000);
+}
+if (process.env.FEED_ATS_FACTS !== '0') setTimeout(runFeedAtsFacts, 3 * 60 * 1000);
+
+// Data-quality scoreboard (src/tasks/quality-report.js): once a day, at QUALITY_REPORT_HOUR (UTC),
+// store today's metrics in quality_daily. Off unless the env is set, and a no-op until migration
+// 0001_quality_daily has been applied. It reads every live job (~2 minutes on production), so it
+// uses its own connection with no statement timeout rather than the pool's.
+async function runQualityReport() {
+  if (shuttingDown) return;
+  const hour = parseInt(process.env.QUALITY_REPORT_HOUR, 10);
+  if (new Date().getUTCHours() === hour) {
+    const { Client } = require('pg');
+    const { computeMetrics, storeMetrics, hasRunToday } = require('../src/tasks/quality-report');
+    const client = new Client({ connectionString: process.env.DATABASE_URL,
+      ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'quality-report' });
+    try {
+      await client.connect();
+      await client.query('SET statement_timeout = 0');
+      const q = (sql, params) => client.query(sql, params);
+      const { rows: [t] } = await q(`SELECT to_regclass('quality_daily') IS NOT NULL AS ok`);
+      if (!t.ok) logger.warn('quality report: quality_daily missing, apply migration 0001 first');
+      else if (!(await hasRunToday(q))) {
+        const m = await computeMetrics(q);
+        await storeMetrics(q, m);
+        logger.info({ metrics: m }, 'quality report stored');
+      }
+    } catch (e) { logger.error({ err: e.message }, 'quality report error'); }
+    finally { await client.end().catch(() => {}); }
+  }
+  setTimeout(runQualityReport, 15 * 60 * 1000);
+}
+if (process.env.QUALITY_REPORT_HOUR) setTimeout(runQualityReport, 10 * 60 * 1000);
+
+// Freshness, Phase 1.6 (src/tasks/mark-unverified.js): hide from search the live jobs no crawl has
+// confirmed for UNVERIFIED_AFTER_DAYS, Workday exempt by default. One pass, then the next an hour
+// after it ends. Off unless UNVERIFIED_MARK=1, and a no-op until migration 0013 is applied. Its own
+// connection without a statement timeout: a pass waits on the search outbox between chunks.
+async function runMarkUnverified() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'mark-unverified' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const { rows: [c] } = await q(`SELECT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name = 'jobs' AND column_name = 'unverified_at') AS ok`);
+    if (!c.ok) logger.warn('mark-unverified: jobs.unverified_at missing, apply migration 0013 first');
+    else {
+      const t0 = Date.now();
+      const r = await require('../src/tasks/mark-unverified').markUnverified(q, {
+        log: (m) => logger.info(m), shouldStop: () => shuttingDown });
+      logger.info({ ...r, minutes: Math.round((Date.now() - t0) / 60000) }, 'mark-unverified pass done');
+    }
+  } catch (e) { logger.error({ err: e.message }, 'mark-unverified error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runMarkUnverified, 60 * 60 * 1000);
+}
+if (process.env.UNVERIFIED_MARK === '1') setTimeout(runMarkUnverified, 7 * 60 * 1000);
+
+// Employer entity, Phase 2.2 (src/tasks/assign-employers.js): every board gets an employer, new
+// boards within the hour. Off unless EMPLOYERS_ASSIGN=1, and a no-op until migration 0017 is applied.
+async function runAssignEmployers() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'assign-employers' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const { rows: [t] } = await q("SELECT to_regclass('employers') IS NOT NULL AS ok");
+    if (!t.ok) logger.warn('assign-employers: employers table missing, apply migration 0017 first');
+    else {
+      const r = await require('../src/tasks/assign-employers').assignEmployers(q, { apply: true });
+      logger.info(r, 'assign-employers pass done');
+    }
+  } catch (e) { logger.error({ err: e.message }, 'assign-employers error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runAssignEmployers, 60 * 60 * 1000);
+}
+if (process.env.EMPLOYERS_ASSIGN === '1') setTimeout(runAssignEmployers, 9 * 60 * 1000);
+
+// One live row per posting, kept that way (Phase 2.1b): a crawl that finds a job a feed already
+// holds, or a feed row for a job the crawler holds, makes a new pair every day (319 between two
+// passes on 2026-12-08). Once a day: retire feed twins (src/tasks/retire-feed-twins.js), then
+// Workday rows repeating a requisition on one board (src/tasks/requisition-dups.js). Both pace on
+// the search outbox. Off unless DEDUPE_DAILY=1.
+async function runDailyDedupe() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'daily-dedupe' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const twins = await require('../src/tasks/retire-feed-twins').retireFeedTwins(q, { log: (m) => logger.debug(m) });
+    logger.info({ candidates: twins.candidates, twins: twins.twins, retired: twins.retired, perAts: twins.perAts }, 'daily dedupe: feed twins');
+    const reqs = await require('../src/tasks/requisition-dups').retireRequisitionDups(q, { apply: true, samples: 0, log: (m) => logger.debug(m) });
+    logger.info({ postings: reqs.postings, retired: reqs.retired, kinds: reqs.kinds }, 'daily dedupe: workday requisitions');
+  } catch (e) { logger.error({ err: e.message }, 'daily dedupe error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runDailyDedupe, 24 * 60 * 60 * 1000);
+}
+if (process.env.DEDUPE_DAILY === '1') setTimeout(runDailyDedupe, 30 * 60 * 1000);

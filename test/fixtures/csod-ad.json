@@ -1,0 +1,23 @@
+{
+ "status": 200,
+ "timeStamp": "2026-12-08T04:01:07+0000",
+ "totalRecords": 1,
+ "data": [
+  {
+   "actions": [],
+   "items": [
+    {
+     "fields": {
+      "id": 3410,
+      "reqId": "req3410",
+      "title": "Transportation Technician I/II - Loa",
+      "location": "Loa Maintenance Station 276 North Main",
+      "ad": "<font size=\"3\"><br></font><p style=\"text-align: center;\"><strong style=\"\"><font size=\"5\"><span style=\"font-family: &quot;Segoe UI&quot;;\"><img src=\"https://utdgohcm.csod.com/clientimg/utdgohcm/jobAdUploads/UDOT/UDOT_Logo_Blue.png\" style=\"width: 400px; height: 104px;\"></span></font></strong></p><p style=\"text-align: center;\"><span style=\"font-family: &quot;Segoe UI&quot;;\"><strong style=\"\"><font size=\"5\"><span style=\"color: rgb(11, 36, 68);\">Maintenance Transportation Technician I/II - Loa</span></font></strong></span></p><p>&nbsp;</p><p>&nbsp;</p><p><span style=\"font-family: &quot;Segoe UI&quot;;\"><b><font size=\"4\"><span style=\"color: rgb(11, 36, 68);\">About the Role</span></font><font size=\"3\"><span style=\"color: rgb(11, 36, 68);\">&nbsp;</span></font></b></span></p><p><font size=\"3\" style=\"font-family: &quot;Segoe UI&quot;;\">The Utah Department of Transportation (UDOT) is seeking a hard-working, hands-on individual to join our maintenance team. In this role, you will be part of the front-line crew responsible for the upkeep of Utah’s highways, ensuring our infrastructure remains safe for the traveling public in all conditions.</font></p><p><font size=\"3\" style=\"font-family: &quot;Segoe UI&quot;;\">",
+      "description": "<p>See next page.</p><p>&nbsp;</p>"
+     },
+     "actions": []
+    }
+   ]
+  }
+ ]
+}

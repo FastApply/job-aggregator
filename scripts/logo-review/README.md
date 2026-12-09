@@ -5,8 +5,22 @@ eyeball step** — a page of logo cards you scan and pick from — because autom
 returns the ATS vendor's own artwork, favicons, and random hero images often enough that
 unattended saving would put junk on the board.
 
-**Status:** ~28,053 companies reviewed so far (`data/logo/processed.txt`). Roughly **22,300 of
-77,775** companies with live jobs still have no logo (~29%).
+**Status (2026-09-26):** **108,037 of 179,417** companies with live jobs have no logo (~60%).
+The share jumped from ~29% because crawl coverage roughly doubled the company count, not
+because logos were lost.
+
+## Setup
+
+- **Database.** Every script connects through `lib.js`: `DATABASE_URL` if set, otherwise
+  `~/.fastapply-database-url`, the file the crawler fleet uses. That file points at the SSH
+  tunnel to the VPS Postgres (`co.fastapply.db-tunnel`, 127.0.0.1:15432). The old
+  `heroku config:get` fallback was removed: since 2026-09-25 it returns the retired Heroku
+  database, so saves would never reach the board.
+- **`data/logo/processed.txt`** holds the ids already reviewed and is gitignored. The copy
+  restored from git history (the parent of `0878772`) has **28,053** ids. The old machine had
+  **40,268**, so ~12k companies that were already reviewed and rejected will be offered
+  again until that newer file is copied over. Companies that were saved are not affected:
+  they have a `logo_url` and are never exported.
 
 ---
 
@@ -106,14 +120,16 @@ rejected don't come back in a later batch.
 ## After saving: it propagates automatically
 
 As of 2026-08-06 a Postgres trigger (`trig_companies_index_dirty`) marks the company whenever
-`logo_url`, `company_name`, `domain` or `ats_slug` changes. The Meilisearch sync loop on the
-Render worker (`job-aggregator-va`) then re-pushes that company's job documents within ~60s.
+`logo_url`, `company_name`, `domain` or `ats_slug` changes. The Meilisearch sync loop in the
+worker (the Coolify `worker` resource on the VPS since 2026-09-25, previously Render) then
+re-pushes that company's job documents within ~60s.
 
 **Nothing extra to run.** Before that trigger existed, saving a logo updated Postgres and left
 the search index serving the old value forever.
 
-Requirement: the Render worker must be running. If it is suspended, changes still queue safely
-in `companies.index_dirty_at` and ship when it comes back.
+Requirement: the VPS worker must be running. If it is stopped, changes still queue safely in
+`companies.index_dirty_at` and ship when it comes back. A backlog shows up as
+`SELECT count(*) FROM companies WHERE index_dirty_at IS NOT NULL` staying above zero.
 
 ---
 

@@ -22,7 +22,7 @@
 const fs=require('fs');
 const {query,closeDb}=require('../src/db/connection');
 const DRY=process.env.DRY==='1';
-const G="^(company|companies|jobs|job|job-openings|career|careers|careersection|opportunities|positions|openings|talent|people|team|about|home|index|search|apply|hiring|main|portal|site|page|default|external|internal|psc|en|us|www|vacancies|listings)$";
+const G="^(company|companies|jobs|job|job-openings|career|careers|careersection|opportunities|positions|openings|talent|people|team|about|home|index|search|apply|hiring|main|portal|site|page|default|external|internal|psc|en|us|www|vacancies|listings|hcmui)$";
 (async()=>{
   // Postgres-only: the generic-slug filter uses the `!~` regex operator.
   if(!process.env.DATABASE_URL){ console.error('Set DATABASE_URL (Postgres required)'); process.exit(1); }

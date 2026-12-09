@@ -153,6 +153,12 @@ DATABASE_URL=... node scripts/discover-workable-by-keyword.js --file keywords.tx
 | `fetch-jobloo.js` | jobloo.co public API. **Shard by category** — a plain offset walk degrades to 30+ hours. |
 | `fetch-liftmycv.js` | LiftMyCV public API. Still works; no credential needed. |
 | `import-ats-slugs.js` | Seed companies from an external slug dump. `SLUGS_FILE=... node scripts/import-ats-slugs.js` |
+| `import-fleet-slugs.js` | Seed the boards we lack from a fleet `slugs.json` export (schema 2), crawled ATS only. `PROBE=1 APPLY=1 node scripts/import-fleet-slugs.js slugs.json` |
+| `discover-commoncrawl-hosts.sh` | Pull every tenant hostname under the subdomain-style ATS zones out of a Common Crawl host graph (~1.9 GB streamed, quarterly). `bash scripts/discover-commoncrawl-hosts.sh [graph-id] [out-dir]` |
+| `build-slugs-from-hosts.js` | Turn that host list into a schema-2 `slugs.json` for `import-fleet-slugs.js`. Unprobed — always import with `PROBE=1`. |
+| `discover-commoncrawl-urls.js` | Path-style ATS (greenhouse, lever, ashby, workable, smartrecruiters, jobvite, rippling, paylocity) from Common Crawl's URL index, last 12 monthly crawls. Resumable. `node scripts/discover-commoncrawl-urls.js out/cc-urls` |
+| `detect-ats-from-domains.js` | Employer domains in, ATS boards out: reads the board links and embeds off each site's home and careers pages. `node scripts/detect-ats-from-domains.js domains.txt out/domains` |
+| `load-boards-csv.sh` | Load an `import-fleet-slugs.js OUT_CSV` file into a database, deduped on (ats, slug) server-side in one transaction. Use this for the VPS, not `seed-companies.js`. `DRY=1` rolls back. |
 | `import-ats-companies-csv.js` | Seed from the `ats-scrapers` tenant lists. |
 | `sync-jobs-to-postgres.js` | Push local SQLite rows into Postgres. |
 
@@ -319,8 +325,8 @@ node scripts/test-classify-visa.js
 ## `logo-review/`
 
 A separate multi-step pipeline for sourcing and approving company logos
-(harvest → export → eyeball → approve → save). Not part of job ingestion. Several `sprout-*.js`
-files there are uncommitted work in progress and were left untouched.
+(harvest → export → eyeball → approve → save). Not part of job ingestion. See
+`logo-review/README.md` for setup and the review loop.
 
 ---
 

@@ -1,0 +1,12 @@
+-- When a board's current run of empty crawls began: the clock for job-removal rule B.
+--
+-- scripts/crawl-companies-local.js (outcomeUpdate) sets it on the first 'empty' outcome and keeps
+-- it on later ones (COALESCE(empty_since, now())), clears it on 'ok' or 'partial', and leaves it
+-- alone on an error (an error says nothing about what the board lists). A board that has answered
+-- empty for EMPTY_DAYS (7) or more, last outcome still 'empty', is a rule B candidate: its jobs are
+-- never removed by the absence counter, which only counts non-empty syncs. Removal itself is not
+-- built yet; scripts/removal-dry-run.js lists the candidates.
+--
+-- Nullable, no default: catalog-only, no table rewrite. Existing rows start NULL, so every clock
+-- starts at the first empty crawl after this ships.
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS empty_since timestamptz;

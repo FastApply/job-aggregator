@@ -18,12 +18,11 @@ const { withoutNordicIntern } = require('./nordic-intern');
 const HOST = process.env.MEILI_HOST || '';
 const KEY = process.env.MEILI_MASTER_KEY || '';
 const INDEX = process.env.MEILI_INDEX || 'jobs';
-// 15s, not 5s. A city filter still uses `location CONTAINS`, an unindexed substring scan
-// measured at 8.6s, until location_tokens is populated by a re-index. At 5s the client aborted,
-// search() caught it, returned null, and the request fell back to Postgres — where countActive
-// then blew its own timeout and returned a 500 to the user. Waiting 8.6s for the index beats a
-// 500 from the fallback, and once location_tokens lands these are ~47ms and this ceiling is
-// never reached. It bounds a genuinely slow query; it does not make anything slower.
+// 25s ceiling. A city filter still uses `location CONTAINS`, an unindexed substring scan
+// measured at 12.7s on the live service, until location_tokens is populated by the re-index.
+// Below that ceiling the client aborts, search() catches it and returns null, and the request
+// falls to Postgres — where countActive blows its own timeout and returns 500 to the user.
+// Once location_tokens lands these queries are ~47ms and this ceiling is never approached.
 const TIMEOUT_MS = parseInt(process.env.MEILI_TIMEOUT_MS || '25000', 10);
 
 const enabled = !!HOST;

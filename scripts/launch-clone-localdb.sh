@@ -80,9 +80,19 @@ launch() { # name  ATS-list  [env-override]
 
 # Workers per platform, allocated by active company count in the staging DB.
 # NOT crawled, deliberately:
-#   icims / oracle / taleo / adp / dayforce — excluded on request.
-#   workable — IP-blocks outright and the IPRoyal proxy account died 2026-08-08; there is no
-#              working path, so a worker here would burn sockets for nothing.
+#   adp / dayforce — no adapter exists.
+#
+# icims, oracle, taleo, successfactors and workable were on this list and are now crawled again
+# (2026-09-25), because both reasons for excluding them had expired:
+#   - "excluded on request" for icims/oracle/taleo predates the Simplify corpus resolving 339
+#     employers onto exactly these platforms; every one of those boards sat at last_synced_at NULL
+#     with nothing able to claim it.
+#   - workable's "IP-blocks outright" was measured on 2026-08-08 against the dead IPRoyal account.
+#     Re-measured 2026-09-25: five random boards answered 200 directly and a full marketplace walk
+#     completed. It DOES rate-limit under load — a burst earned a 429 that ten retries could not
+#     outlast — so it runs at CONCURRENCY=1 with a 2.5s delay rather than $COMMON.
+# Each adapter was verified against a live board before its worker was added: icims 7 jobs,
+# workable 1, taleo 576, successfactors 2,000, oracle 18.
 echo "launching 28 workers:"
 launch bamboohr-1      "bamboohr"          # 16,160 companies -> 4 workers
 launch bamboohr-2      "bamboohr"
@@ -126,6 +136,17 @@ launch lever           "lever"             #  2,588 -> 1
 launch teamtailor      "teamtailor"        #  1,815 -> 1
 launch pinpoint        "pinpoint"          #  1,181 -> 1
 launch small           "comeet,jobvite"    #    456 -> 1 (combined)
+
+# icims, workable, oracle, successfactors: adapters we have had all along with no worker pointed at
+# them, so their boards were claimed by nothing. That went unnoticed until the Simplify corpus
+# resolved 339 employers onto exactly these four platforms and every one sat at last_synced_at NULL.
+# workable stays at CONCURRENCY=1 with a long delay: it rate-limits hard, and a burst earned a 429
+# that ten retries could not outlast (2026-09-19).
+launch icims          "icims"          "$COMMON"
+launch workable       "workable"       "CONCURRENCY=1 DELAY_MS=2500 PG_POOL_MAX=2 SYNC_ABSENCE_REMOVAL=1 PROXY_DISABLED=1"
+launch oracle         "oracle"         "$COMMON"
+launch successfactors "successfactors" "$COMMON FETCH_TIMEOUT=600000"
+launch taleo          "taleo"          "$COMMON FETCH_TIMEOUT=600000"
 
 ####################################################################################################
 # DESCRIPTION BACKFILLS

@@ -1,0 +1,214 @@
+{
+ "data": {
+  "hits": 30,
+  "results": [
+   {
+    "id": 2862647,
+    "brand": {
+     "id": 1975120,
+     "name": "City Winery Chicago",
+     "slug": "City-Winery-Chicago",
+     "external_business_name": null,
+     "store_number": null
+    },
+    "hecs": [
+     "Music Venue"
+    ],
+    "cuisines": [
+     "American"
+    ],
+    "position": {
+     "name": "Sommelier",
+     "brandName": "City Winery Chicago"
+    },
+    "locations": [
+     {
+      "longitude": -87.6571111,
+      "latitude": 41.884588,
+      "city": "Chicago",
+      "state": "Illinois",
+      "street": "West Randolph Street",
+      "country": "United States",
+      "country_code": "US",
+      "formatted_address": "1200 W Randolph St, Chicago, IL 60607, USA"
+     }
+    ],
+    "createdTime": "2026-11-11T16:04:35Z",
+    "publishTime": "2026-11-11T16:04:39Z",
+    "aliasPosition": "Sommelier",
+    "is_apprenticeship": false,
+    "is_available_for_bulk_apply": true,
+    "brand_media": {
+     "backgronud_image_href": "https://media-cdn.harri.com/brands/1975120/brand_background/2b9d959809ef4e4fa3174737008813d5/800_450.jpeg",
+     "profile_image_href": "https://media-cdn.harri.com/brands/1975120/brand_profile/4dea86a1d23846849311536eb86f8205/240_240.jpeg"
+    },
+    "compensation": {
+     "code": "SET_AMOUNT",
+     "compensation_from": 20.0,
+     "plus_overtime": false,
+     "is_ote": false,
+     "plus_tips": true,
+     "plus_tronc": false,
+     "compensation_to": null,
+     "fixed_term_contract": false,
+     "plus_bonus": false,
+     "amount_label": null,
+     "plus_company_car": false,
+     "mobile_working": false,
+     "rate": {
+      "code": "PER_HOUR",
+      "name": "Hour",
+      "id": 1
+     },
+     "field_based": false,
+     "plus_live_in_accommodation": false,
+     "name": "Set Amount",
+     "plus_service_charge": false,
+     "id": 4,
+     "plus_commission": false
+    },
+    "profileImageUUID": "4dea86a1d23846849311536eb86f8205",
+    "brackgroundImageUUID": "2b9d959809ef4e4fa3174737008813d5"
+   },
+   {
+    "id": 2875993,
+    "brand": {
+     "id": 14789411,
+     "name": "OfCorsica",
+     "slug": "Ofcorsica",
+     "external_business_name": null,
+     "store_number": null
+    },
+    "hecs": [
+     "Music Venue"
+    ],
+    "cuisines": [
+     "American"
+    ],
+    "position": {
+     "name": "Host",
+     "brandName": "OfCorsica"
+    },
+    "locations": [
+     {
+      "longitude": -74.0091131,
+      "latitude": 40.7429434,
+      "city": "New York",
+      "state": "New York",
+      "street": "25 11th Ave. North Foothouse",
+      "country": "United States",
+      "country_code": "US",
+      "formatted_address": "25 11th Ave. North Foothouse, New York, New York 10011, United States"
+     }
+    ],
+    "createdTime": "2026-12-03T18:52:57Z",
+    "publishTime": "2026-12-03T18:52:59Z",
+    "aliasPosition": "Host",
+    "is_apprenticeship": false,
+    "is_available_for_bulk_apply": true,
+    "brand_media": {
+     "backgronud_image_href": "https://media-cdn.harri.com/brands/712376/brand_background/931e5c227f694ef68ae8968d6df2c3b7/800_450.jpeg",
+     "profile_image_href": "https://media-cdn.harri.com/brands/14789411/brand_profile/667f0369ece8450d904c812f2403580e/240_240.png"
+    },
+    "compensation": {
+     "id": 1,
+     "code": "RANGE",
+     "name": "Range",
+     "rate": {
+      "id": 1,
+      "code": "PER_HOUR",
+      "name": "Hour"
+     },
+     "compensation_from": 17.0,
+     "compensation_to": 18.0,
+     "is_ote": false,
+     "plus_tips": false,
+     "plus_bonus": false,
+     "plus_tronc": false,
+     "field_based": false,
+     "amount_label": null,
+     "plus_overtime": false,
+     "mobile_working": false,
+     "plus_commission": false,
+     "plus_company_car": false,
+     "fixed_term_contract": false,
+     "plus_service_charge": false,
+     "plus_live_in_accommodation": false
+    },
+    "profileImageUUID": "667f0369ece8450d904c812f2403580e",
+    "brackgroundImageUUID": "931e5c227f694ef68ae8968d6df2c3b7",
+    "profile_image_file_extension": "png"
+   },
+   {
+    "id": 2870667,
+    "brand": {
+     "id": 1975149,
+     "name": "City Winery Nashville",
+     "slug": "City-Winery-Nashville",
+     "external_business_name": "City Winery Nashville",
+     "store_number": null
+    },
+    "hecs": [
+     "Music Venue"
+    ],
+    "cuisines": [
+     "American"
+    ],
+    "position": {
+     "name": "Exec Sous Chef",
+     "brandName": "City Winery Nashville"
+    },
+    "locations": [
+     {
+      "longitude": -86.7763561,
+      "latitude": 36.1522011,
+      "city": "Nashville",
+      "state": "Tennessee",
+      "street": "Lafayette Street",
+      "country": "United States",
+      "country_code": "US",
+      "formatted_address": "609 Lafayette St, Nashville, TN 37203, USA"
+     }
+    ],
+    "createdTime": "2026-11-24T15:30:29Z",
+    "publishTime": "2026-11-24T15:30:34Z",
+    "aliasPosition": "Executive Sous Chef",
+    "is_apprenticeship": false,
+    "is_available_for_bulk_apply": true,
+    "brand_media": {
+     "backgronud_image_href": "https://media-cdn.harri.com/brands/1975149/brand_background/c7b8bbc7cd274a3ba8c792769fc1c35e/800_450.jpeg",
+     "profile_image_href": "https://media-cdn.harri.com/brands/1975149/brand_profile/6f473d0cfacb4a6392307c0550522469/240_240.jpeg"
+    },
+    "compensation": {
+     "id": 4,
+     "code": "SET_AMOUNT",
+     "name": "Set Amount",
+     "rate": {
+      "id": 4,
+      "code": "PER_YEAR",
+      "name": "Year"
+     },
+     "compensation_from": 75000.0,
+     "compensation_to": null,
+     "is_ote": false,
+     "plus_tips": false,
+     "plus_bonus": false,
+     "plus_tronc": false,
+     "field_based": false,
+     "amount_label": null,
+     "plus_overtime": false,
+     "mobile_working": false,
+     "plus_commission": false,
+     "plus_company_car": false,
+     "fixed_term_contract": false,
+     "plus_service_charge": false,
+     "plus_live_in_accommodation": false
+    },
+    "profileImageUUID": "6f473d0cfacb4a6392307c0550522469",
+    "brackgroundImageUUID": "c7b8bbc7cd274a3ba8c792769fc1c35e"
+   }
+  ]
+ },
+ "status_code": 200,
+ "status": "SUCCESS"
+}

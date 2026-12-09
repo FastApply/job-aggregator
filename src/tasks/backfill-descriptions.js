@@ -51,12 +51,21 @@ const ATS_CONFIG = {
   eightfold:       { batchSize: 40, concurrency: 2 },
   avature:         { batchSize: 30, concurrency: 1 },
   // CareerPlug reads the text of a board's first 400 postings only (careerplug.fetchDescription).
-  careerplug:      { batchSize: 30, concurrency: 1 },
+  // Its own loop (scripts/render-worker.js): franchise boards hold thousands past 400 (Orangetheory about 2,700,
+  // Planet Fitness, SERVPRO, IICRC), and at 30 rows a shared cycle the rows crawled before the
+  // backfill went live were still empty a day later. FastApply 2026-11-22 11-23Z: 52 refusals
+  // "Industry cannot be checked: the posting has no description", every one a CareerPlug row,
+  // and 200 of 867 CareerPlug rows its searches returned had no text (ids 1415M-1440M).
+  // The adapter's queue keeps the request rate at one per CAREERPLUG_GAP_MS.
+  careerplug:      { batchSize: 30, concurrency: 1, ownLoop: true },
   // The crawl stores only a teaser (UKG) or no text (Workforce Now, SilkRoad); one request a
-  // posting fills it. Each adapter paces its own requests.
-  ukg:              { batchSize: 40, concurrency: 2 },
-  adp_workforcenow: { batchSize: 40, concurrency: 2 },
-  silkroad:         { batchSize: 40, concurrency: 2 },
+  // posting fills it. Each adapter paces its own requests, so concurrency only overlaps waiting
+  // (a UKG page takes 3-25 s). `ownLoop`: the worker drains these in a loop of their own
+  // (scripts/render-worker.js) — at 40 rows per ~10-minute shared cycle, the 98k rows they lacked
+  // on 2026-10-31 would have taken about ten days.
+  ukg:              { batchSize: 60, concurrency: 6, ownLoop: true },
+  adp_workforcenow: { batchSize: 60, concurrency: 3, ownLoop: true },
+  silkroad:         { batchSize: 40, concurrency: 2, ownLoop: true },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
   // that runs longest. Concurrency stays modest deliberately: the work is a courtesy scrape of
   // someone else's site, and measured throughput was already ~40 pages/min at 4.
@@ -1627,7 +1636,7 @@ async function scanCandidates(ats, batchSize) {
 
 /** Fetch and store descriptions for an already-scanned batch. Pure HTTP work, safe to parallelise. */
 async function processCandidates(ats, jobs, concurrency) {
-  if (!jobs.length) return { checked: 0, filled: 0, failed: 0, skipped: 0, failures: [] };
+  if (!jobs.length) return { checked: 0, selected: 0, filled: 0, failed: 0, skipped: 0, na: 0, failures: [] };
 
   const failures = [];
   const results = await runWithConcurrency(jobs, concurrency, (job) => processJob(job, ats, failures));
@@ -1638,8 +1647,10 @@ async function processCandidates(ats, jobs, concurrency) {
 
   // `checked` lets a caller tell "this batch was all unfillable" from "there is nothing left",
   // which a filled/failed pair cannot express. scripts/backfill-desc-generic.js needs the
-  // difference to walk past a wall of dead rows instead of halting at it.
-  return { checked: jobs.length, filled, failed, skipped, failures };
+  // difference to walk past a wall of dead rows instead of halting at it. `selected` and `na` are
+  // the same two counts under the names scripts/render-worker.js's runOwnDescLoop reads (it keeps
+  // draining while filled + na > 0, and logs a batch only when something was selected).
+  return { checked: jobs.length, selected: jobs.length, filled, failed, skipped, na: skipped, failures };
 }
 
 /**
