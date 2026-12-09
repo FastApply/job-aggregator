@@ -60,6 +60,28 @@ const PARSERS = {
     const m = u.pathname.match(/^\/([^/]+)\/jobs\/([0-9a-f-]{36})/i);
     return m ? { board: m[1], id: m[2] } : null;
   },
+  // Workday: the board is the tenant (jj.wd5.myworkdayjobs.com, jj.myworkdayjobs.com, or
+  // wd3.myworkdaysite.com/recruiting/jj/...). The id is what the adapter keys on when it reads the
+  // link (jobIdOf: after the last underscore), and `full` is the whole requisition after the title
+  // (Rexnord's ..._R26_01659-2 -> R26_01659-2). Two rows are one posting only when `full` agrees
+  // too: the last segment alone joined R25_00719 with R26_00719, and _1207303 with _1207303-2
+  // (a different posting of one requisition: "ASIC Front-end verification engineer" vs "FPGA
+  // Development Engineer"). The site, locale and location segments differ between the crawler's
+  // link and a feed's, so the URLs themselves never compare equal.
+  workday(u) {
+    const host = u.hostname.toLowerCase().match(/^([a-z0-9_-]+)\.(?:wd\d+\.)?(?:myworkdayjobs|myworkdaysite)\.com$/);
+    if (!host) return null;
+    let board = host[1];
+    if (/^wd\d+$/.test(board)) {
+      const r = u.pathname.match(/^\/recruiting\/([A-Za-z0-9_-]+)\//);
+      if (!r) return null;
+      board = r[1];
+    }
+    const m = u.pathname.match(/\/(?:job|details)\/(?:[^?#]*\/)?[^/_]*_([A-Za-z0-9][A-Za-z0-9_-]*?)\/?$/);
+    if (!m || !/\d/.test(m[1])) return null;
+    const full = m[1];
+    return { board, id: full.slice(full.lastIndexOf('_') + 1), full };
+  },
   bamboohr(u) {
     const sub = u.hostname.match(/^([^.]+)\.bamboohr\.com$/);
     const m = u.pathname.match(/\/careers\/(\d+)/);
@@ -75,7 +97,9 @@ function atsPostingKey(ats, url) {
   try { u = new URL(String(url).trim()); } catch { return null; }
   const hit = parse(u);
   if (!hit) return null;
-  return { externalId: `${String(ats).toLowerCase()}_${hit.id}`, board: hit.board.toLowerCase() };
+  const key = { externalId: `${String(ats).toLowerCase()}_${hit.id}`, board: hit.board.toLowerCase() };
+  if (hit.full) key.full = hit.full.toLowerCase();
+  return key;
 }
 
 /**
@@ -108,7 +132,7 @@ async function findFeedTwins(rows, query) {
     const key = atsPostingKey(row.ats, row.url);
     if (!key) continue;
     if (!want.has(key.externalId)) want.set(key.externalId, []);
-    want.get(key.externalId).push({ row, board: key.board });
+    want.get(key.externalId).push({ row, board: key.board, full: key.full });
   }
   const twins = new Map();
   if (!want.size) return twins;
@@ -119,9 +143,10 @@ async function findFeedTwins(rows, query) {
   );
   for (const d of direct) {
     const dKey = atsPostingKey(d.ats, d.url);
-    for (const { row, board } of want.get(d.external_id) || []) {
+    for (const { row, board, full } of want.get(d.external_id) || []) {
       if (row.id === d.id || String(row.ats).toLowerCase() !== String(d.ats).toLowerCase()) continue;
       if (!dKey || dKey.board !== board) continue;
+      if (full && dKey.full !== full) continue;   // Workday: the whole requisition, not its tail
       twins.set(row.id, d.id);
     }
   }

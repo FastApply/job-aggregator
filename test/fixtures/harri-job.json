@@ -1,0 +1,293 @@
+{
+ "data": {
+  "job": {
+   "id": 2862647,
+   "title": null,
+   "experience_from": 2.0,
+   "experience_to": null,
+   "description": "<div><p class=\"MsoNormal\"><i>A rare opportunity to join the\nCity Winery team as we reimagine the future of live music and hospitality. </i>City Winery to deliver the\nhighest end combined culinary and cultural experience to our customers who are\npassionate in sharing wine, music, and culinary arts. We are a unique facility,\ncombining a fully functioning winery with intimate concerts, food &amp; wine\nclasses, private events in a variety of configurations, and fine dining. We\nhave created a compelling mix for our sophisticated clientele of foodies, and\nactive cultural patrons—bringing the wine country experience to the middle of a\nlarge city.<br>\n<br>\n</p><div class=\"MsoNormal\">\n\n<hr>\n\n</div><p class=\"MsoNormal\"><span></span></p><p class=\"MsoNormal\"><span>Position Summary <br>\n</span>",
+   "private_description": null,
+   "estimated_start_date": null,
+   "job_application_type": "FULL",
+   "deleted": false,
+   "access_mode": "PUBLIC",
+   "post_type": "PUBLIC",
+   "duration_mode": "ONE_TIME",
+   "type_code": "PUBLISHED",
+   "template_id": 1685187,
+   "start_date": "Wed, 11 Nov 2026 16:04:36 GMT",
+   "alias_position": "Sommelier",
+   "language": null,
+   "request_video_cover_letter": false,
+   "third_party_tracking": null,
+   "ats_email_template": null,
+   "post_immediately": true,
+   "publish_date": "Wed, 11 Nov 2026 16:04:39 GMT",
+   "end_date": "Fri, 11 Dec 2026 23:59:59 GMT",
+   "is_apprenticeship": false,
+   "status": "PUBLISHED",
+   "weekly_work_time": null,
+   "work_eligibility_group": null,
+   "notification_settings": {
+    "users": []
+   },
+   "assignees": [],
+   "employment_types": [],
+   "carri_chatbot_enabled": false,
+   "job_application_options": [
+    "RESUME",
+    "WORK_HISTORY",
+    "AVAILABILITY",
+    "AVAILABILITY_MATRIX",
+    "REFERENCES"
+   ],
+   "is_static_job": false,
+   "open_calls": [],
+   "screening_forms": [],
+   "JobLocation": [
+    {
+     "Location": {
+      "id": 1033304,
+      "latitude": 41.884588,
+      "longitude": -87.6571111,
+      "postal_code": "60607",
+      "street": "West Randolph Street",
+      "suite": "1200",
+      "google_place_id": "ChIJY-KlbNgsDogRvH-EQHvpHQQ",
+      "formatted_address": "1200 W Randolph St, Chicago, IL 60607, USA",
+      "created": "Mon, 15 Oct 2018 20:52:08 GMT",
+      "updated": "Mon, 15 Oct 2018 20:52:08 GMT",
+      "city": {
+       "id": 40,
+       "code": "Chicago",
+       "name": "Chicago"
+      },
+      "country": {
+       "id": 1,
+       "code": "US",
+       "name": "United States"
+      },
+      "state": {
+       "id": 19,
+       "code": "IL",
+       "name": "Illinois"
+      }
+     },
+     "City": {
+      "id": 40,
+      "code": "Chicago",
+      "name": "Chicago"
+     },
+     "Country": {
+      "id": 1,
+      "code": "US",
+      "name": "United States"
+     },
+     "State": {
+      "id": 19,
+      "code": "IL",
+      "name": "Illinois"
+     }
+    }
+   ],
+   "Position": {
+    "id": 2760,
+    "code": "sommelier-1001",
+    "name": "Sommelier",
+    "position_type": {
+     "code": "FOH",
+     "name": "Front of House",
+     "id": 1
+    }
+   },
+   "Timing": [
+    {
+     "id": 2,
+     "name": "Full Time",
+     "code": "FULL_TIME"
+    }
+   ],
+   "Skill": [
+    {
+     "id": 33,
+     "code": "fine-dining-casual-experience",
+     "name": "Fine Dining Experience"
+    },
+    {
+     "id": 2,
+     "code": "tips-awareness",
+     "name": "TIPS Awareness"
+    },
+    {
+     "id": 508869,
+     "code": "Safe-Food-Handling",
+     "name": "Safe Food Handling "
+    },
+    {
+     "id": 29,
+     "code": "advanced-knowledge-of-wines",
+     "name": "Advanced Knowledge of Wines"
+    },
+    {
+     "id": 31,
+     "code": "advanced-beersspirits-knowledge",
+     "name": "Advanced Beers/Spirits Knowledge"
+    }
+   ],
+   "work_eligibility": null,
+   "Compensation": [
+    {
+     "JobCompensation": {
+      "job_id": 2862647,
+      "compensation_from": 20.0,
+      "plus_tips": true,
+      "Compensation": [
+       {
+        "id": 4,
+        "code": "SET_AMOUNT",
+        "name": "Set Amount"
+       }
+      ],
+      "CompensationRate": [
+       {
+        "id": 1,
+        "code": "PER_HOUR",
+        "name": "Hour"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "brand": {
+   "id": 1975120,
+   "name": "City Winery Chicago",
+   "created": "Mon, 15 Oct 2018 19:21:03 GMT",
+   "updated": "Mon, 14 Jan 2019 17:16:01 GMT",
+   "group_id": 712376,
+   "hide_images": false,
+   "slug": "City-Winery-Chicago",
+   "type": "child",
+   "external_business_name": "City Winery Chicago",
+   "is_privacy_shield": true,
+   "is_everify_enabled": true,
+   "is_financial_unit": false,
+   "follower": false,
+   "instagram_url": "https://www.instagram.com/citywineryCHI/",
+   "tiktok_url": null,
+   "linkedin_url": "",
+   "twitter_url": "https://twitter.com/citywinerychi",
+   "youtube_url": "",
+   "facebook_url": "https://www.facebook.com/CityWineryChicago",
+   "warnings_settings": {
+    "job_location_range": true,
+    "job_location_range_distance": 100,
+    "job_location_range_distance_unit": "MILES"
+   },
+   "force_media": [],
+   "logjam_settings": {
+    "show_expiry_date": false
+   },
+   "business_identifier": "fbe787e44b7e8d717b25234f343949",
+   "accessibility_tool_settings": null,
+   "Cusine": [
+    {
+     "id": 3,
+     "code": "american",
+     "name": "American",
+     "created": "Tue, 02 Sep 2014 16:04:59 GMT",
+     "updated": "Tue, 02 Sep 2014 16:04:59 GMT"
+    }
+   ],
+   "BrandMedia": [
+    {
+     "id": 616952,
+     "is_hosted": false,
+     "format": "IMAGE",
+     "path": "brands/1975120/brand_background/",
+     "status": "ACTIVE",
+     "media_secondary": [],
+     "type": "background_image",
+     "uuid": "2b9d959809ef4e4fa3174737008813d5",
+     "file_extension": null
+    },
+    {
+     "id": 642339,
+     "is_hosted": false,
+     "format": "IMAGE",
+     "path": "brands/1975120/brand_profile/",
+     "status": "ACTIVE",
+     "media_secondary": [],
+     "type": "profile_image",
+     "uuid": "4dea86a1d23846849311536eb86f8205",
+     "file_extension": null
+    },
+    {
+     "id": 616952,
+     "is_hosted": false,
+     "format": "IMAGE",
+     "path": "brands/1975120/brand_background/",
+     "status": "ACTIVE",
+     "media_secondary": [],
+     "type": "job_background_image",
+     "uuid": "2b9d959809ef4e4fa3174737008813d5",
+     "file_extension": null
+    }
+   ],
+   "hecs": [
+    {
+     "id": 130,
+     "code": "MV",
+     "name": "Music Venue",
+     "created": "2023-06-14T21:10:38",
+     "updated": "Wed, 14 Jun 2023 21:10:38 GMT",
+     "attitude": null,
+     "characteristic": null,
+     "naics": null,
+     "pay_time": null,
+     "style": null,
+     "tips": null
+    }
+   ],
+   "Location": [
+    {
+     "id": 1033304,
+     "latitude": 41.884588,
+     "longitude": -87.6571111,
+     "is_primary": false,
+     "postal_code": "60607",
+     "street": "West Randolph Street",
+     "suite": "1200",
+     "district": null,
+     "google_place_id": "ChIJY-KlbNgsDogRvH-EQHvpHQQ",
+     "formatted_address": "1200 W Randolph St, Chicago, IL 60607, USA",
+     "created": "Mon, 15 Oct 2018 20:52:08 GMT",
+     "updated": "Mon, 15 Oct 2018 20:52:08 GMT",
+     "City": {
+      "id": 40,
+      "code": "Chicago",
+      "name": "Chicago"
+     },
+     "State": {
+      "id": 19,
+      "code": "IL",
+      "name": "Illinois"
+     },
+     "Country": {
+      "id": 1,
+      "code": "US",
+      "name": "United States"
+     }
+    }
+   ],
+   "settings": {}
+  },
+  "top_parent_brand": {
+   "id": 712376,
+   "name": "City Winery International",
+   "external_business_name": "City Winery International",
+   "slug": "city-winery-international",
+   "type": "enterprise"
+  }
+ }
+}

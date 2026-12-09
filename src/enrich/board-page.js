@@ -1,0 +1,151 @@
+'use strict';
+/**
+ * Phase 2.3: what an ATS board's own page says about its employer — the logo the employer
+ * uploaded to the platform, and a link to the employer's own website.
+ *
+ * Each platform gets its own anchor, because the page also carries art that is not the logo
+ * (vendor wordmarks, browser icons, cover banners, stock photos) and a generic "first image with
+ * logo in it" rule picks those (scripts/logo-review/ats-logos.js learned this on Recruitee and
+ * JazzHR). Anchors read off live pages on 2026-12-08:
+ *
+ *   careerplug       <img src=".../system/logos/<id>/original/...">; the og:image of a board with
+ *                    no upload is CareerPlug's own cplook art, so og:image is never used
+ *   smartrecruiters  <img src="c.smartrecruiters.com/sr-company-logo-prod/<id>/..."> (the footer
+ *                    sr-logo wordmark is SmartRecruiters')
+ *   teamtailor       <img src=".../teamtailor-production/logotype-v3/image_uploads/...">
+ *   manatal          <img src="...manatal-backend-public-assets.../career_portal_logo_direct_upload/...">
+ *   successfactors   <img class="logo" src="//rmkcdn.successfactors.com/...">
+ *   dayforce         <img test-id="header-logo" srcSet="/_next/image?url=<the real URL>&...">
+ *   paylocity        the og:image .../Recruiting/Jobs/GetLogoFile (the page renders in the browser)
+ *   icims            no platform asset: the first <img> served from the employer website the
+ *                    page links to (careers-joneshava.icims.com -> joneshava.com/...logo.png)
+ *
+ * Not here yet: Oracle (stored career URLs often 404 at /hcmUI; the logo needs the tenant's
+ * CandidateExperience page) and Eightfold, UKG, ADP, Paycom, Taleo, Zoho (the page renders in the
+ * browser; their APIs are a later step).
+ *
+ * The website is a link off the page to a host that is not a job platform, social network or CDN,
+ * kept only with evidence it is this employer's: the link text names the host or says "website"
+ * / "home page", or the host's registrable domain contains the board's name core.
+ */
+const { nameCore, isPlatformHost } = require('../utils/employer-key');
+
+const NOT_EMPLOYER = /(?:^|\.)(?:facebook\.com|fb\.com|linkedin\.com|twitter\.com|x\.com|instagram\.com|youtube\.com|youtu\.be|tiktok\.com|pinterest\.\w+|glassdoor\.\w+|indeed\.\w+|google\.\w+|gstatic\.com|googleapis\.com|apple\.com|microsoft\.com|mozilla\.org|w3\.org|schema\.org|enable-javascript\.com|cloudfront\.net|amazonaws\.com|azureedge\.net|akamaihd\.net|cloudflare\.com|jsdelivr\.net|unpkg\.com|onetrust\.com|cookielaw\.org|hotjar\.com|doubleclick\.net|arcgis\.com|eeoc\.gov|dol\.gov|e-verify\.gov|uscis\.gov|adobe\.com|vimeo\.com|wikipedia\.org|vscdn\.net|recruiteecdn\.com|teamtailor-cdn\.com|bit\.ly|wa\.me|whatsapp\.com|t\.me|transparency-in-coverage\.[\w.]+|hr\.cloud\.sap|sapsf\.\w+|cvent\.com)$/;
+
+const TWO_LEVEL = /\.(?:co|com|org|net|gov|ac|edu|ltd|plc|nhs|sch|govt|or|ne|go)\.[a-z]{2}$/;
+
+/** example.co.uk from careers.example.co.uk; example.com from www.jobs.example.com. */
+function registrable(host) {
+  const h = String(host || '').toLowerCase().replace(/^www\./, '');
+  const parts = h.split('.');
+  if (parts.length < 2) return null;
+  return parts.slice(TWO_LEVEL.test(h) ? -3 : -2).join('.');
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return null; }
+}
+
+/** Absolute http(s) URL of src against the page, or null (data: URIs and junk are dropped). */
+function absolute(src, base) {
+  if (!src) return null;
+  const s = String(src).trim().replace(/&amp;/g, '&');
+  if (/^data:/i.test(s)) return null;
+  try {
+    const u = new URL(s, base);
+    return /^https?:$/.test(u.protocol) ? u.href : null;
+  } catch { return null; }
+}
+
+const imgTags = (html) => [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+const attr = (tag, name) => (tag.match(new RegExp(`\\s${name}=["']([^"']*)["']`, 'i')) || [])[1] || null;
+// Lazy-loaded images carry a placeholder in src and the real file in data-src.
+const srcOf = (tag) => { const s = attr(tag, 'src'); return (!s || /^data:/i.test(s)) ? (attr(tag, 'data-src') || attr(tag, 'data-lazy-src') || s) : s; };
+const firstImg = (html, test) => imgTags(html).find(test) || null;
+const srcMatching = (re) => (html) => { const t = firstImg(html, (x) => re.test(srcOf(x) || '')); return t && srcOf(t); };
+
+// ats -> (html, base) -> logo src (relative or absolute) | null
+const LOGO_RULES = {
+  careerplug: srcMatching(/\/system\/logos\/\d+\/original\//i),
+  smartrecruiters: srcMatching(/\/\/c\.smartrecruiters\.com\/sr-company-logo-prod\//i),
+  teamtailor: srcMatching(/teamtailor-production\/logotype-v3\/image_uploads\//i),
+  manatal: srcMatching(/manatal-backend-public-assets[^"']*\/career_portal_logo_direct_upload\//i),
+  successfactors(html) {
+    const t = firstImg(html, (x) => /\sclass=["'][^"']*\blogo\b/i.test(x) && /rmkcdn\.successfactors\.com|\/sites\/|\.png|\.jpe?g|\.svg/i.test(attr(x, 'src') || ''));
+    return t && attr(t, 'src');
+  },
+  dayforce(html) {
+    const t = firstImg(html, (x) => /test-id=["']header-logo["']/i.test(x));
+    const set = t && (attr(t, 'srcSet') || attr(t, 'srcset') || attr(t, 'src'));
+    const m = set && set.match(/[?&]url=([^&\s"']+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+  },
+  // Paylocity renders in the browser; only the share image is in the HTML.
+  paylocity(html) {
+    const m = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']*\/Recruiting\/Jobs\/GetLogoFile[^"']*)/i)
+      || html.match(/content=["']([^"']*\/Recruiting\/Jobs\/GetLogoFile[^"']*)["'][^>]+property=["']og:image/i);
+    return m ? m[1] : null;
+  },
+  // iCIMS has no platform asset: see icimsLogo, which needs the website first.
+  icims: () => null,
+};
+
+/** Outbound links: [{ url, host, text }] to hosts that could be an employer website. */
+function outboundLinks(html) {
+  return [...html.matchAll(/<a\b[^>]*\shref=["'](https?:\/\/[^"'#\s]+)["'][^>]*>([\s\S]{0,3000}?)<\/a>/gi)]
+    .map((m) => ({ url: m[1].replace(/&amp;/g, '&'), host: hostOf(m[1].replace(/&amp;/g, '&')), text: m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() }))
+    .filter((l) => l.host && !isPlatformHost(l.host) && !NOT_EMPLOYER.test(l.host));
+}
+
+/**
+ * The employer website a page links to, with the evidence for it, or null.
+ * name: the board's company name; pageHost: the page's own host (links back to it are ignored).
+ */
+function websiteOf(html, { name, pageHost } = {}) {
+  const own = registrable(pageHost);
+  // A board served on the employer's own domain (careers.somerset.gov.uk) names the website itself.
+  if (own && !isPlatformHost(pageHost) && !NOT_EMPLOYER.test(pageHost)) return { website: own, evidence: 'board on own domain' };
+  const core = (nameCore(name) || '').replace(/\s+/g, '');
+  const cores = [core, core.replace(/s$/, '')].filter((c) => c.length >= 4);   // "Melton's" -> meltons, melton
+  const by = new Map();
+  for (const l of outboundLinks(html)) {
+    const reg = registrable(l.host);
+    if (!reg || reg === own) continue;
+    if (!by.has(reg)) by.set(reg, { reg, n: 0, texts: [] });
+    const e = by.get(reg); e.n++; e.texts.push(l.text.toLowerCase());
+  }
+  let best = null;
+  for (const e of by.values()) {
+    const label = e.reg.split('.')[0].replace(/-/g, '');
+    const named = e.texts.some((t) => t.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '') === e.reg
+      || t.replace(/^www\./, '').startsWith(e.reg));
+    const says = e.texts.some((t) => /\b(website|home ?page|homepage|visit us|our site|company site)\b/.test(t));
+    const core4 = cores.some((c) => label.includes(c) || (label.length >= 4 && c.includes(label)));
+    const evidence = named ? 'link names host' : says ? 'link says website' : core4 ? 'name in domain' : null;
+    if (!evidence) continue;
+    const rank = (named ? 4 : 0) + (says ? 2 : 0) + (core4 ? 1 : 0);
+    if (!best || rank > best.rank || (rank === best.rank && e.n > best.n)) best = { ...e, rank, evidence };
+  }
+  return best ? { website: best.reg, evidence: best.evidence } : null;
+}
+
+/** iCIMS: the first <img> served from the employer's own website. */
+function icimsLogo(html, website, base) {
+  if (!website) return null;
+  const t = firstImg(html, (x) => registrable(hostOf(absolute(srcOf(x), base))) === website);
+  return t ? srcOf(t) : null;
+}
+
+/** Everything the page says: { logo, website, evidence } (any may be null). */
+function extract(ats, html, { url, name } = {}) {
+  const pageHost = hostOf(url);
+  const site = websiteOf(html, { name, pageHost });
+  const rule = LOGO_RULES[ats];
+  let src = rule ? rule(html, url) : null;
+  if (ats === 'icims') src = icimsLogo(html, site && site.website, url);
+  return { logo: absolute(src, url), website: site ? site.website : null, evidence: site ? site.evidence : null };
+}
+
+const SUPPORTED = Object.keys(LOGO_RULES);
+
+module.exports = { extract, websiteOf, registrable, absolute, LOGO_RULES, SUPPORTED };

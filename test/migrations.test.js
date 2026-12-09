@@ -158,3 +158,74 @@ test('schema.js never drops or replaces a trigger on an existing database', () =
   }
   assert.match(code, /SCHEMA_BOOT_BACKFILLS === '1'/, 'full-table boot backfills are opt-in');
 });
+
+test('migration 0006 owns board_link_cache, with the columns nordic-resolve reads and writes', () => {
+  const m = load(DIR).find((x) => x.version === '0006');
+  assert.equal(m.name, 'board_link_cache');
+  assert.equal(m.statements.length, 1);
+  const s = m.statements[0];
+  assert.match(s, /^CREATE TABLE IF NOT EXISTS board_link_cache \(/, 'idempotent: production may already have it');
+  for (const col of ['url_key\\s+TEXT PRIMARY KEY', 'ats\\s+TEXT', 'slug\\s+TEXT', 'career_url\\s+TEXT', 'domain\\s+TEXT', 'resolved_at\\s+TIMESTAMPTZ DEFAULT now\\(\\)']) {
+    assert.match(s, new RegExp(col));
+  }
+  const code = require('fs').readFileSync(require('path').join(__dirname, '../scripts/lib/nordic-resolve.js'), 'utf8');
+  assert.ok(!/CREATE TABLE/i.test(code.replace(/^\s*\/\/.*$/gm, '')), 'nordic-resolve no longer creates the table at runtime');
+  for (const col of ['url_key', 'ats', 'slug', 'career_url', 'domain']) assert.match(code, new RegExp(`\\b${col}\\b`));
+});
+
+test('migration 0008 adds companies.empty_since, nullable with no default (no table rewrite)', () => {
+  const m = load(DIR).find((x) => x.version === '0008');
+  assert.equal(m.name, 'board_empty_since');
+  assert.equal(m.noTransaction, false);
+  assert.deepEqual(m.statements, ['ALTER TABLE companies ADD COLUMN IF NOT EXISTS empty_since timestamptz']);
+});
+
+test('migration 0009 builds the url hash index online', () => {
+  const m = load(DIR).find((x) => x.version === '0009');
+  assert.equal(m.name, 'jobs_url_hash_index');
+  assert.equal(m.noTransaction, true);
+  assert.deepEqual(m.statements, ['CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_url_hash ON jobs USING hash (url)']);
+});
+
+test('migration 0010 adds posting_key (nullable, no default) and its trigger, in one transaction', () => {
+  const m = load(DIR).find((x) => x.version === '0010');
+  assert.equal(m.name, 'jobs_posting_key');
+  assert.equal(m.noTransaction, false, 'trigger function and trigger go in a transactional file');
+  assert.equal(m.statements.length, 3);
+  const [col, fn, trig] = m.statements;
+  assert.equal(col, 'ALTER TABLE jobs ADD COLUMN IF NOT EXISTS posting_key text');
+  // the whole plpgsql function is ONE statement despite its inner semicolons
+  assert.match(fn, /^CREATE OR REPLACE FUNCTION jobs_set_posting_key\(\) RETURNS trigger AS \$\$[\s\S]*END \$\$ LANGUAGE plpgsql$/);
+  assert.match(fn, /c\.ats \|\| ':' \|\| lower\(c\.ats_slug\) \|\| ':' \|\| NEW\.external_id\s+INTO NEW\.posting_key/);
+  assert.match(fn, /WHERE c\.id = NEW\.company_id/);
+  assert.match(trig, /^CREATE OR REPLACE TRIGGER trig_jobs_posting_key\s+BEFORE INSERT OR UPDATE OF company_id, external_id ON jobs\s+FOR EACH ROW EXECUTE FUNCTION jobs_set_posting_key\(\)$/);
+});
+
+test('posting_key is not watched by the search-index trigger, so filling it never re-queues indexing', () => {
+  const defs = load(DIR).filter((x) => x.statements.some((s) => /FUNCTION jobs_mark_index_dirty\(\)/.test(s)));
+  assert.ok(defs.length >= 1);
+  const latest = defs[defs.length - 1].statements.find((s) => /FUNCTION jobs_mark_index_dirty\(\)/.test(s));
+  assert.ok(defs[defs.length - 1].version < '0010', 'no later migration redefines the index trigger');
+  assert.match(latest, /NEW\.url/, 'sanity: this is the watched-column list');
+  assert.ok(!/posting_key/.test(latest), 'posting_key not in the watched columns');
+  const schema = fs.readFileSync(path.join(__dirname, '../src/db/schema.js'), 'utf8');
+  const start = schema.indexOf('FUNCTION jobs_mark_index_dirty');
+  assert.ok(!/posting_key/.test(schema.slice(start, schema.indexOf('LANGUAGE plpgsql', start))), 'nor in schema.js');
+});
+
+
+test('migration 0011 indexes live posting_keys online, not unique until Phase 2 merges duplicate boards', () => {
+  const m = load(DIR).find((x) => x.version === '0011');
+  assert.equal(m.name, 'jobs_posting_key_index');
+  assert.equal(m.noTransaction, true);
+  assert.deepEqual(m.statements, ['CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_posting_key_live ON jobs (posting_key) WHERE removed_at IS NULL']);
+  assert.ok(!/UNIQUE/i.test(m.statements[0]));
+});
+
+test('migration 0012 also fires the posting_key trigger on removed_at, so a revived job gets its key', () => {
+  const m = load(DIR).find((x) => x.version === '0012');
+  assert.equal(m.name, 'posting_key_on_revive');
+  assert.equal(m.noTransaction, false);
+  assert.equal(m.statements.length, 1, 'trigger only: no table scan inside the migration');
+  assert.match(m.statements[0], /^CREATE OR REPLACE TRIGGER trig_jobs_posting_key\s+BEFORE INSERT OR UPDATE OF company_id, external_id, removed_at ON jobs\s+FOR EACH ROW EXECUTE FUNCTION jobs_set_posting_key\(\)$/);
+});

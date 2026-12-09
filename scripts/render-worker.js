@@ -355,3 +355,78 @@ async function runQualityReport() {
   setTimeout(runQualityReport, 15 * 60 * 1000);
 }
 if (process.env.QUALITY_REPORT_HOUR) setTimeout(runQualityReport, 10 * 60 * 1000);
+
+// Freshness, Phase 1.6 (src/tasks/mark-unverified.js): hide from search the live jobs no crawl has
+// confirmed for UNVERIFIED_AFTER_DAYS, Workday exempt by default. One pass, then the next an hour
+// after it ends. Off unless UNVERIFIED_MARK=1, and a no-op until migration 0013 is applied. Its own
+// connection without a statement timeout: a pass waits on the search outbox between chunks.
+async function runMarkUnverified() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'mark-unverified' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const { rows: [c] } = await q(`SELECT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name = 'jobs' AND column_name = 'unverified_at') AS ok`);
+    if (!c.ok) logger.warn('mark-unverified: jobs.unverified_at missing, apply migration 0013 first');
+    else {
+      const t0 = Date.now();
+      const r = await require('../src/tasks/mark-unverified').markUnverified(q, {
+        log: (m) => logger.info(m), shouldStop: () => shuttingDown });
+      logger.info({ ...r, minutes: Math.round((Date.now() - t0) / 60000) }, 'mark-unverified pass done');
+    }
+  } catch (e) { logger.error({ err: e.message }, 'mark-unverified error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runMarkUnverified, 60 * 60 * 1000);
+}
+if (process.env.UNVERIFIED_MARK === '1') setTimeout(runMarkUnverified, 7 * 60 * 1000);
+
+// Employer entity, Phase 2.2 (src/tasks/assign-employers.js): every board gets an employer, new
+// boards within the hour. Off unless EMPLOYERS_ASSIGN=1, and a no-op until migration 0017 is applied.
+async function runAssignEmployers() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'assign-employers' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const { rows: [t] } = await q("SELECT to_regclass('employers') IS NOT NULL AS ok");
+    if (!t.ok) logger.warn('assign-employers: employers table missing, apply migration 0017 first');
+    else {
+      const r = await require('../src/tasks/assign-employers').assignEmployers(q, { apply: true });
+      logger.info(r, 'assign-employers pass done');
+    }
+  } catch (e) { logger.error({ err: e.message }, 'assign-employers error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runAssignEmployers, 60 * 60 * 1000);
+}
+if (process.env.EMPLOYERS_ASSIGN === '1') setTimeout(runAssignEmployers, 9 * 60 * 1000);
+
+// One live row per posting, kept that way (Phase 2.1b): a crawl that finds a job a feed already
+// holds, or a feed row for a job the crawler holds, makes a new pair every day (319 between two
+// passes on 2026-12-08). Once a day: retire feed twins (src/tasks/retire-feed-twins.js), then
+// Workday rows repeating a requisition on one board (src/tasks/requisition-dups.js). Both pace on
+// the search outbox. Off unless DEDUPE_DAILY=1.
+async function runDailyDedupe() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'daily-dedupe' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const twins = await require('../src/tasks/retire-feed-twins').retireFeedTwins(q, { log: (m) => logger.debug(m) });
+    logger.info({ candidates: twins.candidates, twins: twins.twins, retired: twins.retired, perAts: twins.perAts }, 'daily dedupe: feed twins');
+    const reqs = await require('../src/tasks/requisition-dups').retireRequisitionDups(q, { apply: true, samples: 0, log: (m) => logger.debug(m) });
+    logger.info({ postings: reqs.postings, retired: reqs.retired, kinds: reqs.kinds }, 'daily dedupe: workday requisitions');
+  } catch (e) { logger.error({ err: e.message }, 'daily dedupe error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runDailyDedupe, 24 * 60 * 60 * 1000);
+}
+if (process.env.DEDUPE_DAILY === '1') setTimeout(runDailyDedupe, 30 * 60 * 1000);

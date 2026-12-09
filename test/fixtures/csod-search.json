@@ -1,0 +1,53 @@
+{
+ "status": "Success",
+ "timestamp": "2026-12-08T04:00:20.1954857Z",
+ "data": {
+  "totalCount": 165,
+  "requisitions": [
+   {
+    "requisitionId": 3415,
+    "postingEffectiveDate": "12/7/2026",
+    "postingExpirationDate": "1/31/2027",
+    "displayJobTitle": "Recreational Therapist II",
+    "locations": [
+     {
+      "city": "American Fork",
+      "state": "UT",
+      "country": "US"
+     }
+    ],
+    "externalDescription": " Key responsibilities and day to day responsibilities of this position: Lead or functionally supervise staff; delegate work assignments, monitor/review quality of work, schedule staff, provide technical assistance or training, and/or provide input on performance appraisal, hiring and discipline. Prepares and recommends therapeutic recreation, leisure education, and diversionary recreation activiti"
+   },
+   {
+    "requisitionId": 3410,
+    "postingEffectiveDate": "12/7/2026",
+    "postingExpirationDate": "12/21/2026",
+    "displayJobTitle": "Transportation Technician I/II - Loa",
+    "locations": [
+     {
+      "city": "Loa",
+      "state": "UT",
+      "country": "US"
+     }
+    ],
+    "externalDescription": " See next page. "
+   },
+   {
+    "requisitionId": 3407,
+    "postingEffectiveDate": "12/7/2026",
+    "postingExpirationDate": "12/21/2026",
+    "displayJobTitle": "Software Engineer",
+    "locations": [
+     {
+      "city": "Salt Lake City",
+      "state": "UT",
+      "country": "US"
+     }
+    ],
+    "externalDescription": " The Utah State Board of Education (USBE) is seeking a highly motivated Software Engineer experienced in secure coding practices, Domain-Driven Design, Microservices design, Event-Driven Architecture, and Test-Driven Development, who also possesses the ability to incorporate and integrate data visualization capabilities into web application development. This is a senior-level position requiring a "
+   }
+  ],
+  "filters": [],
+  "customFieldFilters": []
+ }
+}

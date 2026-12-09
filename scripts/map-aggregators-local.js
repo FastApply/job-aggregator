@@ -28,6 +28,7 @@
 const { Pool } = require('pg');
 const { cutLocationSql, realCompanyNameSql } = require('../src/utils/aggregator-fields');
 const { feedRemoteTags } = require('../src/utils/feed-workplace');
+const { boardFromUrl, HOST_SQL_REGEX } = require('../src/utils/new-ats-urls');
 
 const DB = process.env.DB || 'postgres://codev@localhost:5432/jobs_local';
 {
@@ -234,6 +235,36 @@ const JOBS_KEPT_ATS = "'workday'";
 const DESC_KIND_CASE = Object.keys(FIELDS).filter((s) => FIELDS[s].descKind)
   .map((s) => `WHEN '${s}' THEN '${FIELDS[s].descKind}'`).join(' ') || "WHEN '' THEN NULL";
 
+/**
+ * The platforms added 2026-12-08 (src/utils/new-ats-urls.js). Their URL shapes are too varied for the
+ * CASE blocks above, and each adapter already parses its own URLs, so the rows the CASE left as
+ * 'direct' on one of their hosts are read in JS, one distinct URL at a time, and re-pointed at the
+ * board. agg_newats keeps each board's career URL for the company insert.
+ */
+async function mapNewPlatforms() {
+  await q('DROP TABLE IF EXISTS agg_newats');
+  await q('CREATE UNLOGGED TABLE agg_newats (url text PRIMARY KEY, ats text, slug text, career_url text)');
+  const { rows } = await q(`SELECT DISTINCT url FROM agg_mapped WHERE ats = 'direct' AND ats_override IS NULL AND host ~ $1`, [HOST_SQL_REGEX]);
+  const hits = [];
+  for (const { url } of rows) {
+    const b = boardFromUrl(url);
+    if (!b) continue;
+    // Board rows are matched on lower(ats_slug) below; every new adapter reads its slug case-blind.
+    const slug = b.slug.toLowerCase();
+    let careerUrl = b.careerUrl;
+    try { careerUrl = require('../src/adapters').getAdapter(b.ats).careerUrl(slug); } catch { /* keep the adapter's first answer */ }
+    hits.push([url, b.ats, slug, careerUrl]);
+  }
+  for (let i = 0; i < hits.length; i += 5000) {
+    const part = hits.slice(i, i + 5000);
+    await q(`INSERT INTO agg_newats (url, ats, slug, career_url)
+             SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) ON CONFLICT (url) DO NOTHING`,
+      [part.map((h) => h[0]), part.map((h) => h[1]), part.map((h) => h[2]), part.map((h) => h[3])]);
+  }
+  const up = await q(`UPDATE agg_mapped m SET ats = x.ats, slug = x.slug FROM agg_newats x WHERE m.url = x.url AND m.ats = 'direct'`);
+  console.log(`  new platforms: ${n(rows.length)} candidate URLs, ${n(up.rowCount)} rows re-pointed to ${n(new Set(hits.map((h) => h[1] + '/' + h[2])).size)} boards`);
+}
+
 async function main() {
   const sources = Object.keys(FIELDS).filter((s) => !SOURCES.length || SOURCES.includes(s));
   console.log(`${APPLY ? 'APPLY' : 'SHADOW'} | sources: ${sources.join(', ')} |${SINCE ? ` pulled since ${SINCE} |` : ''} ${STALE_MONTHS ? `skipping postings older than ${STALE_MONTHS} months` : 'keeping every posting'}\n`);
@@ -259,6 +290,7 @@ async function main() {
         FROM r WHERE url IS NOT NULL AND url <> '' AND title IS NOT NULL AND title <> '')
     SELECT b.*, coalesce(ats_override, ${ATS_CASE}) AS ats, NULL::text AS slug FROM b`);
   await q(`UPDATE agg_mapped SET slug = coalesce(slug_override, ${SLUG_CASE}) WHERE ats IS NOT NULL`);
+  await mapNewPlatforms();
   // A generic path word is not an employer id on a real ATS, but it is fine for a 'direct' row,
   // whose slug comes from the company name.
   await q(`DELETE FROM agg_mapped WHERE ats IS NULL OR slug IS NULL OR slug = ''
@@ -293,7 +325,7 @@ async function main() {
       SELECT ats, slug, (array_agg(company_name ORDER BY length(coalesce(company_name,'')) DESC)
                            FILTER (WHERE ${realCompanyNameSql('company_name')}))[1] AS name
         FROM agg_mapped WHERE company_name IS NOT NULL GROUP BY ats, slug),
-    n AS (SELECT b.*, ${CAREER_CASE} AS career_url FROM b
+    n AS (SELECT b.*, coalesce(${CAREER_CASE}, (SELECT x.career_url FROM agg_newats x WHERE x.ats = b.ats AND x.slug = b.slug LIMIT 1)) AS career_url FROM b
            WHERE NOT EXISTS (SELECT 1 FROM companies c WHERE c.ats = b.ats AND lower(c.ats_slug) = b.slug))
     INSERT INTO companies (company_name, domain, ats, ats_slug, career_url, status, origin, last_synced_at, created_at, updated_at)
     SELECT coalesce(name, slug), split_part(regexp_replace(career_url,'^https?://',''),'/',1), ats, slug, career_url,

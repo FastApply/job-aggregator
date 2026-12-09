@@ -1,0 +1,112 @@
+{
+ "took": 2,
+ "timed_out": false,
+ "_shards": {
+  "total": 5,
+  "successful": 5,
+  "skipped": 0,
+  "failed": 0
+ },
+ "hits": {
+  "total": 15,
+  "max_score": null,
+  "hits": [
+   {
+    "_index": "search-en-us",
+    "_type": "posting",
+    "_id": "10902599",
+    "_score": null,
+    "_source": {
+     "address": {
+      "country": "US",
+      "stateOrProvince": "FL",
+      "city": "Riverview",
+      "postalCode": "33579",
+      "street1": "10721 Big Bend Rd",
+      "street2": "Culvers - Store #TBD - Riverview FL"
+     },
+     "clientId": 13046,
+     "positionType": "Assistant General Manager",
+     "internalOrExternal": "externalOnly",
+     "clientName": "Brandon",
+     "contractType": "fullTime",
+     "pubCompensation": 0,
+     "description": "<b>JOB SUMMARY</b><p>Assists the General Manager to develop maximum sales volume and profit    margin. Develops managers and team members to ensure every guest who    chooses Culver’s leaves happy.</p><p>    <b>ESSENTIAL FUNCTIONS</b><ol><li>Assists general manager to increase sales and net profit of the    business.</li><li>Meets annual budget while ensuring the mission is attained.</li><li>Prepares and reviews daily summary report.</li><li>Prepares and reviews weekly operations report.</li><li>Prepares the team schedule with Radiant and daily deployment sheets    based on forecasts and labor budget.</li><li>Consistently ensures proper portion control for all menu items.</li><li>Ensures training and demonstration of food safety using Culver’s Food    Safety Plan.</li><li>Routinely monitors and coaches team on safety best practices related to    the Culver’s hazard communication program and workplace safety.</li><li>Recruits, hires and terminates team members.</li><li>Provides ongoing training, development and coaching to efficiently lead    team.</li><li>Provides ongoing development of managers.</li><li>Performs quarterly performance appraisals of team members.**</li><li>",
+     "title": "Assistant General Manager",
+     "url": "/apply/c_culvers/l_en/Assistant-General-Manager-job-Riverview-FL-US-10902599.html",
+     "isSalaried": false,
+     "jobId": 10902599,
+     "socialRecruitingAttribute1": "Culver's of Riverview",
+     "createdDate": "2026-02-16",
+     "brandId": "217",
+     "maxCompensationType": "hourly",
+     "location": {
+      "number": "719",
+      "name": "719 - Big Bend Rd - Riverview FL",
+      "id": 147912
+     },
+     "department": {
+      "name": "Restaurant Management",
+      "id": 658973
+     },
+     "category": "Assistant Manager",
+     "brand": "Culver's",
+     "startDate": "2026-02-16"
+    },
+    "sort": [
+     "Assistant General Manager",
+     10902599
+    ]
+   },
+   {
+    "_index": "search-en-us",
+    "_type": "posting",
+    "_id": "9660416",
+    "_score": null,
+    "_source": {
+     "address": {
+      "country": "US",
+      "stateOrProvince": "FL",
+      "city": "Tampa",
+      "postalCode": "33618",
+      "street1": "10902 N. Dale Mabry Hwy",
+      "street2": ""
+     },
+     "clientId": 13046,
+     "positionType": "Porter",
+     "internalOrExternal": "externalOnly",
+     "clientName": "Brandon",
+     "contractType": "fullTime",
+     "pubCompensation": 1,
+     "description": "<p><strong>CULVER&rsquo;S</strong><strong><sup>&reg;</sup></strong> <strong>JOB</strong><strong> DESCRIPTION</strong></p><p><strong>PORTER</strong></p><p>Reports to manager on duty</p><p><strong>JOB</strong><strong> SUMMARY:</strong></p><p>Provides superior maintenance to interior and exterior of restaurant timely and accurately.</p><p><strong>&nbsp;</strong></p><p><strong>ESSENTIAL FUNCTIONS:</strong></p><ol><li>Demonstrates sanitation and food safety practices consistently.</li><li>Checks over restaurant from previous close to ensure a safe and secure environment.</li><li>Completes daily jobs timely and accurately.</li><li>Completes weekly jobs timely and accurately.</li><li>Completes monthly jobs timely and accurately.</li><li>Maintains the appearance of the building exterior and grounds effectively, including landscaping and snow removal.</li><li>Follows company safety standards at all times and looks out for the safety of other team members and guests.</li><li>Coordinates job duties around other opening team members to help ensure efficient preparation for opening.</li><li>",
+     "title": "Porter",
+     "url": "/apply/c_culvers/l_en/Porter-job-Tampa-FL-US-9660416.html",
+     "minCompensation": 16,
+     "isSalaried": false,
+     "jobId": 9660416,
+     "maxCompensation": 18,
+     "socialRecruitingAttribute1": "Culver's of Carrollwood",
+     "createdDate": "2026-04-28",
+     "brandId": "217",
+     "maxCompensationType": "hourly",
+     "location": {
+      "number": "835",
+      "name": "N Dale Mabry Hwy  - Tampa FL",
+      "id": 223053
+     },
+     "department": {
+      "name": "Restaurant Crew",
+      "id": 955955
+     },
+     "category": "Crew Member",
+     "brand": "Culver's",
+     "startDate": "2026-04-28"
+    },
+    "sort": [
+     "Porter",
+     9660416
+    ]
+   }
+  ]
+ }
+}

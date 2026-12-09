@@ -1,0 +1,112 @@
+{
+ "meta": {
+  "llms": "https://spielstation.career.softgarden.de/llms.txt",
+  "source": "https://spielstation.career.softgarden.de/",
+  "schema": "https://schema.org/JobPosting"
+ },
+ "@context": "https://schema.org",
+ "@type": "DataFeed",
+ "name": "Active job ads",
+ "dateModified": "2026-12-07T23:12:21.668Z",
+ "numberOfItems": 2,
+ "dataFeedElement": [
+  {
+   "@type": "DataFeedItem",
+   "dateModified": "2026-12-07T04:19:27.000Z",
+   "item": {
+    "@type": "JobPosting",
+    "title": "Servicekraft (m/w/d) in Teil- oder Vollzeit, Speyer",
+    "url": "https://spielstation.career.softgarden.de/jobs/56963918/Servicekraft-m-w-d-in-Teil--oder-Vollzeit,-Speyer/",
+    "datePosted": "2025-10-31T11:58:28.815+01:00",
+    "identifier": {
+     "name": "Spielstation",
+     "@type": "PropertyValue",
+     "value": 56963918
+    },
+    "description": "<p style=\"text-align: center;\">&nbsp;</p>\n<p style=\"text-align: center;\"><span style=\"font-size: 24px;\"><strong>Sie haben keinen Lebenslauf zur Hand? Kein Problem!</strong>&nbsp;</span></p>\n<p style=\"text-align: center;\"><em><strong>Für unsere Spielhalle in Speyer (Karl-Spindler-Str. 6) suchen wir im Schichtdienst</strong></em></p>\n<p style=\"text-align: center;\"><em><strong>ServicemitarbeiterInnen (m/w/d) in Teil- oder Vollzeit.</strong></em></p>\n<p>&nbsp;</p>\n<p>Wir suchen motivierte MitarbeiterInnen, die Freude daran haben Gäste zu betreuen und im Team zu arbeiten. Gerne auch Quereinsteiger! Sie als Mensch stehen im Fokus.&nbsp;</p>\n\n<b>Wir bieten:</b>\n<ul>\n<li>Steuerfreie Nachtzuschläge ab 20 Uhr und steuerfreie Sonn- und Feiertagszuschläge&nbsp;</li>\n<li><strong>Bezahlte</strong> Überstunden</li>\n<li>Prämien (z.B. Mitarbeiter*innen werben Mitarbeiter*innen)&nbsp;</li>\n<li><strong>Bezahlte</strong>, umfangreiche Einarbeitung, unabhängig vom Vorwissen</li>\n<li><strong>Sicherer</strong> Arbeitsplatz: <span style=\"font-size: 11.0pt; mso-fareast-mso-ansi-language: DE; mso-fareast-language: EN-US; mso-bidi-language: AR-SA;\">Wir stellen uns gemeinsam allen Herausforderungen</span></li>\n<li><strong>Kostenlose</strong> Getränke&nbsp;</li>\n<li><strong>Frisches</strong> Obst&nbsp;</li>\n<li><strong>Mitarbeiterrabatte</strong> (z.B. Corporate Benefits)</li>\n<li><strong>Kostenlose </strong>Fitnessstudio-Mitgliedschaft (FitX)&nbsp;&nbsp;</li>\n<li>Betriebsinterne Gewinnspiele (z.B. Verlosungen)</li>\n<li>Mitarbeiterevents (z.B. Mitarbeiterfahrt)</li>\n<li><strong>Attraktiver </strong>Arbeitsplatz (Offene und zugewandte Unternehmenskultur)</li>\n<li>Möglichkeit zur flexiblen Arbeitszeitgestaltung in Abstimmung mit dem Team</li>\n<li>Hochqualifizierte Arbeitsschutzkonzepte (z.B. <strong>Bargeldloses Arbeiten</strong>)</li>\n<li>Entwicklungsmöglichkeit in unserem Ausbildungsprogramm, qualifizierte Mitarbeiterschulungen und ein interessantes Schulungsangebot</li>\n</ul>\n\n<b>Ihre Aufgaben:&nbsp;</b>\n<ul>\n<li>Gästebewirtung und Gästebetreuung</li>\n<li>Leichte administrative und organisatorische Tätigkeiten&nbsp;</li>\n<li>Einhaltung und Dokumentation unserer gesetzlichen Vorgaben und Standards</li>\n<li>Reinigungstätigkeiten&nbsp;</li>\n</ul>\n\n<b>Ihr Profil:</b>\n<ul>\n<li>Mindestalter 18-99+ Jahre&nbsp;😊</li>\n<li>Bereitschaft zur Schichtarbeit, auch an Sonn- und Feiertagen</li>\n<li>Fairness und Respekt im Umgang mit anderen</li>\n<li>Teamfähig&nbsp;</li>\n<li>Gerne Quereinsteiger</li>\n<li>Gute Grundkenntnisse in Deutsch</li>\n<li><span class=\"TextRun SCXW45215159 BCX0\"><span class=\"NormalTextRun CommentStart SCXW45215159 BCX0\">Diskreter professioneller verschwiegener Umgang mit Firmendaten</span></span><span class=\"EOP SCXW45215159 BCX0\">&nbsp;</span></li>\n</ul>\n<p>&nbsp;</p>\n<p class=\"MsoNormal\">In den über 160 SPIELSTATIONEN und SPIELSTUBEN erwartet die Gäste ein breit gefächertes, modernes Unterhaltungsprogramm mit innovativen Geldspielgeräten. Für die rund 1400 Mitarbeitenden steht der Gast stets im Mittelpunkt, einen hohen Stellenwert hat dabei das Spieler- und Jugendschutzkonzept.</p>\n<p class=\"MsoNormal\">Unter dem Namen SPIELSTATION betreibt die familiengeführte <strong>SCHMIDT</strong>.GRUPPE bundesweit Spielhallen.&nbsp;</p>\n\n<b>Wir&nbsp;haben Ihr Interesse geweckt?&nbsp;Dann bewerben Sie sich hier. &nbsp;</b>\n<p><strong>Wichtig:</strong>&nbsp;Ein Lebenslauf und ein Anschreiben sind keine Voraussetzung für eine Bewerbung.&nbsp;&nbsp;</p>\n<p>Bewerbungsunterlagen werden nicht zurückgeschickt. In der Regel findet die weitere Kommunikation per E-Mail statt. Bitte kontrollieren Sie Ihr Postfach inkl. <strong>Spam-Ordner</strong>.&nbsp;</p>\n<p>Bei Rückfragen: 02541/9406473&nbsp;</p>\n<p>SG Service Zentral GmbH | Personalakquise |&nbsp;Druffels&nbsp;Weg 1 | 48653 Coesfeld&nbsp;</p>\n\n",
+    "employmentType": "OTHER",
+    "hiringOrganization": {
+     "@id": "https://spielstation.career.softgarden.de",
+     "url": "https://spielstation.career.softgarden.de",
+     "logo": "https://pcw-cdn.softgarden.de/uploads/spielstation/de/widget/header/design/image_1h0u0d6il848r74g?timestamp=1663318275304",
+     "name": "Spielstation",
+     "@type": "Organization",
+     "sameAs": "https://spielstation.career.softgarden.de",
+     "aggregateRating": {
+      "bestRating": 5,
+      "ratingCount": 1473,
+      "ratingValue": 4.26,
+      "worstRating": 1
+     }
+    },
+    "jobLocation": {
+     "@type": "Place",
+     "address": {
+      "@type": "PostalAddress",
+      "postalCode": "67346",
+      "addressRegion": "Rheinland-Pfalz",
+      "streetAddress": "Karl-Spindler-Straße 6",
+      "addressCountry": "Deutschland",
+      "addressLocality": "Speyer"
+     }
+    }
+   }
+  },
+  {
+   "@type": "DataFeedItem",
+   "dateModified": "2026-12-07T04:19:27.000Z",
+   "item": {
+    "@type": "JobPosting",
+    "title": "Servicekraft (m/w/d) in Teil- oder Vollzeit",
+    "url": "https://spielstation.career.softgarden.de/jobs/58453528/Servicekraft-m-w-d-in-Teil--oder-Vollzeit/",
+    "datePosted": "2025-08-06T10:45:32.232+02:00",
+    "identifier": {
+     "name": "Spielstation",
+     "@type": "PropertyValue",
+     "value": 58453528
+    },
+    "description": "<p style=\"text-align: center;\">&nbsp;</p>\n<p style=\"text-align: center;\"><span style=\"font-size: 24px;\"><strong>Sie haben keinen Lebenslauf zur Hand? Kein Problem!</strong>&nbsp;</span></p>\n<p style=\"text-align: center;\"><em><strong>Für unsere Spielhalle in Edenkoben (Lerchenweide 11) suchen wir im Schichtdienst</strong></em></p>\n<p style=\"text-align: center;\"><em><strong>ServicemitarbeiterInnen (m/w/d) in Teil- oder Vollzeit.</strong></em></p>\n<p>&nbsp;</p>\n<p>Wir suchen motivierte MitarbeiterInnen, die Freude daran haben Gäste zu betreuen und im Team zu arbeiten. Gerne auch Quereinsteiger! Sie als Mensch stehen im Fokus.&nbsp;</p>\n<p><strong>Mögliche Arbeitszeiten: 8.00-17.00 Uhr, 11.00-17.00 Uhr oder 17.00-2.00 Uhr</strong></p>\n\n<b>Wir bieten:</b>\n<ul>\n<li>Steuerfreie Nachtzuschläge ab 20 Uhr und steuerfreie Sonn- und Feiertagszuschläge&nbsp;</li>\n<li><strong>Bezahlte</strong> Überstunden</li>\n<li>Prämien (z.B. Mitarbeiter*innen werben Mitarbeiter*innen)&nbsp;</li>\n<li><strong>Bezahlte</strong>, umfangreiche Einarbeitung, unabhängig vom Vorwissen</li>\n<li><strong>Bei uns</strong> <strong>sind Sie nie allein</strong>: Es wird immer im Team gearbeitet</li>\n<li><strong>Kostenlose</strong> Getränke&nbsp;</li>\n<li><strong>Frisches</strong> Obst&nbsp;</li>\n<li><strong>Mitarbeiterrabatte</strong> (z.B. Corporate Benefits)</li>\n<li><strong>Kostenlose </strong>Fitnessstudio-Mitgliedschaft (FitX)&nbsp;&nbsp;</li>\n<li>Betriebsinterne Gewinnspiele (z.B. Verlosungen)</li>\n<li>Mitarbeiterevents (z.B. Mitarbeiterfahrt)</li>\n<li><strong>Attraktiver </strong>Arbeitsplatz (Offene und zugewandte Unternehmenskultur)</li>\n<li>Möglichkeit zur flexiblen Arbeitszeitgestaltung in Abstimmung mit dem Team</li>\n<li>Hochqualifizierte Arbeitsschutzkonzepte (z.B. <strong>Bargeldloses Arbeiten</strong>)</li>\n<li>Entwicklungsmöglichkeit in unserem Ausbildungsprogramm, qualifizierte Mitarbeiterschulungen und ein interessantes Schulungsangebot</li>\n</ul>\n\n<b>Ihre Aufgaben:&nbsp;</b>\n<ul>\n<li>Gästebewirtung und Gästebetreuung</li>\n<li>Leichte administrative und organisatorische Tätigkeiten&nbsp;</li>\n<li>Einhaltung und Dokumentation unserer gesetzlichen Vorgaben und Standards</li>\n<li>Reinigungstätigkeiten&nbsp;</li>\n</ul>\n\n<b>Ihr Profil:</b>\n<ul>\n<li>Mindestalter 18-99+ Jahre&nbsp;😊</li>\n<li>Bereitschaft zur Schichtarbeit, auch an Sonn- und Feiertagen</li>\n<li>Fairness und Respekt im Umgang mit anderen</li>\n<li>Teamfähig&nbsp;</li>\n<li>Gerne Quereinsteiger</li>\n<li>Gute Grundkenntnisse in Deutsch</li>\n<li><span class=\"TextRun SCXW45215159 BCX0\"><span class=\"NormalTextRun CommentStart SCXW45215159 BCX0\">Diskreter professioneller verschwiegener Umgang mit Firmendaten</span></span><span class=\"EOP SCXW45215159 BCX0\">&nbsp;</span></li>\n</ul>\n<p>&nbsp;</p>\n<p class=\"MsoNormal\">In den über 150 SPIELSTATIONEN und SPIELSTUBEN erwartet die Gäste ein breit gefächertes, modernes Unterhaltungsprogramm mit innovativen Geldspielgeräten. Für die rund 1400 Mitarbeitenden steht der Gast stets im Mittelpunkt, einen hohen Stellenwert hat dabei das Spieler- und Jugendschutzkonzept.</p>\n<p class=\"MsoNormal\">Unter dem Namen SPIELSTATION betreibt die familiengeführte <strong>SCHMIDT</strong>.GRUPPE bundesweit Spielhallen.&nbsp;</p>\n\n<b>Wir&nbsp;haben Ihr Interesse geweckt?&nbsp;Dann bewerben Sie sich hier. &nbsp;</b>\n<p><strong>Wichtig:</strong>&nbsp;Ein Lebenslauf und ein Anschreiben sind keine Voraussetzung für eine Bewerbung.&nbsp;&nbsp;</p>\n<p>Bewerbungsunterlagen werden nicht zurückgeschickt. In der Regel findet die weitere Kommunikation per E-Mail statt. Bitte kontrollieren Sie Ihr Postfach inkl. <strong>Spam-Ordner</strong>.&nbsp;</p>\n<p>Bei Rückfragen: 02541/9406473&nbsp;</p>\n<p>SG Service GmbH | Personalakquise | Druffels Weg 1 | 48653 Coesfeld&nbsp;</p>\n\n",
+    "employmentType": "OTHER",
+    "hiringOrganization": {
+     "@id": "https://spielstation.career.softgarden.de",
+     "url": "https://spielstation.career.softgarden.de",
+     "logo": "https://pcw-cdn.softgarden.de/uploads/spielstation/de/widget/header/design/image_1h0u0d6il848r74g?timestamp=1663318275304",
+     "name": "Spielstation",
+     "@type": "Organization",
+     "sameAs": "https://spielstation.career.softgarden.de",
+     "aggregateRating": {
+      "bestRating": 5,
+      "ratingCount": 1381,
+      "ratingValue": 4.26,
+      "worstRating": 1
+     }
+    },
+    "jobLocation": {
+     "@type": "Place",
+     "address": {
+      "@type": "PostalAddress",
+      "postalCode": "67482",
+      "addressRegion": "Rheinland-Pfalz",
+      "streetAddress": "Lerchenweide 11",
+      "addressCountry": "Deutschland",
+      "addressLocality": "Edenkoben"
+     }
+    }
+   }
+  },
+  {
+   "@type": "DataFeedItem",
+   "item": {
+    "@type": "JobPosting",
+    "title": "Initiativbewerbung (m/w/d)",
+    "url": "https://spielstation.career.softgarden.de/jobs/11111111/Initiativbewerbung-m-w-d-/",
+    "identifier": {
+     "name": "Spielstation",
+     "@type": "PropertyValue",
+     "value": 11111111
+    },
+    "description": "<p>Initiativ</p>"
+   }
+  }
+ ]
+}

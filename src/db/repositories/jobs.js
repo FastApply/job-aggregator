@@ -16,13 +16,47 @@ const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
 // retire anything, while a genuinely closed job still clears within roughly a day at
 // current sync cadence rather than waiting on a 5,000/cycle HTTP scan of 5M rows.
 const ABSENT_LIMIT = parseInt(process.env.SYNC_ABSENT_LIMIT || '3', 10);
+// What a removal by the absence counter writes to removed_reason.
+const ABSENT_REASON = `absent_${ABSENT_LIMIT}_syncs`;
+// Mass-removal guard: a sync that would retire more than this share of a company's live jobs,
+// on a company with more than MASS_REMOVAL_MIN_LIVE of them, removes nothing.
+const MASS_REMOVAL_SHARE = 0.5;
+const MASS_REMOVAL_MIN_LIVE = 20;
+
+/**
+ * Platforms whose absence counts are not trusted to remove jobs: ABSENCE_REMOVAL_SKIP_ATS, a comma
+ * list, default 'workday'. Read per call so an env change needs no code path of its own; set it to
+ * the empty string to skip nothing.
+ *
+ * Workday is the default because its counts were shown wrong on 2026-12-04: 3 of 3 reachable
+ * "missing" Workday postings were live. Workday crawls are heavily throttled, and older crawls
+ * dropped postings whose detail call failed, so a posting can be absent from three "successful"
+ * syncs while still open. Counting continues for these platforms (it is harmless and keeps the
+ * numbers observable); only removal is skipped.
+ */
+function absenceRemovalSkipAts(env = process.env) {
+  const raw = env.ABSENCE_REMOVAL_SKIP_ATS === undefined ? 'workday' : env.ABSENCE_REMOVAL_SKIP_ATS;
+  return new Set(String(raw).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+}
+
+/**
+ * The mass-removal guard. True when removing `doomed` of `live` live jobs looks like an adapter
+ * fault (a board that suddenly lists a fraction of itself) rather than an employer closing roles.
+ */
+function massRemovalHeld(doomed, live) {
+  return live > MASS_REMOVAL_MIN_LIVE && doomed > live * MASS_REMOVAL_SHARE;
+}
 
 /**
  * Build WHERE clauses from filters.
  * Returns { clauses: string[], params: any[], needsJoin: boolean }
  */
+// What search shows: live, and confirmed by a crawl within the window (migration 0013,
+// src/tasks/mark-unverified.js). SQLite (local dev) has no unverified_at column.
+const SEARCHABLE = isPostgres ? 'j.removed_at IS NULL AND j.unverified_at IS NULL' : 'j.removed_at IS NULL';
+
 function buildFilters(filters = {}) {
-  const clauses = ['j.removed_at IS NULL'];
+  const clauses = [SEARCHABLE];
   const params = [];
   let needsJoin = false;
 
@@ -495,7 +529,7 @@ const jobsRepo = {
     const { clauses, params, needsJoin } = buildFilters(filters);
 
     // For unfiltered counts on Postgres, use fast estimated count
-    const isUnfiltered = clauses.length === 1 && clauses[0] === 'j.removed_at IS NULL';
+    const isUnfiltered = clauses.length === 1 && clauses[0] === SEARCHABLE;
     if (isUnfiltered && isPostgres) {
       const { rows } = await query(
         "SELECT reltuples::bigint AS count FROM pg_class WHERE relname = 'jobs'"
@@ -532,6 +566,7 @@ const jobsRepo = {
   async syncForCompany(companyId, ats, incomingJobs, { partial = false, company = null } = {}) {
     let added = 0;
     let updated = 0;
+    let seen = 0;
 
     // ATS demo/sandbox boards are not employers (FA-053): real candidates' applications went into
     // six of them. This is the one function every crawler, feed loader and import funnels through,
@@ -560,6 +595,30 @@ const jobsRepo = {
       );
       incomingJobs = guarded.kept;
       rejected = guarded.rejected.length;
+    }
+
+    // Phase 2.1 (migrations/0015): a board merged into a main board files its postings under the
+    // main board. The insert trigger redirects every write; the reads and the absence step here
+    // must look at the same row, so they use `owner`. `sources` counts the crawled rows of the
+    // board: when more than one site is crawled (a Workday tenant's sites), no single crawl sees the
+    // whole board, so absence is not counted from it (held 'multi_source'); the 7-day unverified
+    // pass (src/tasks/mark-unverified.js) scans such boards instead. The lookup must not fail a
+    // sync: on an error, or before the column exists, the board is its own owner, as before.
+    let owner = companyId;
+    let sources = 1;
+    if (isPostgres) {
+      const r = await query(
+        `SELECT coalesce(c.canonical_id, c.id) AS owner,
+                (SELECT count(*) FROM companies s
+                  WHERE (s.id = coalesce(c.canonical_id, c.id) OR s.canonical_id = coalesce(c.canonical_id, c.id))
+                    AND s.status = 'active') AS sources
+           FROM companies c WHERE c.id = ?`,
+        [companyId]
+      ).catch(() => ({ rows: [] }));
+      if (r.rows && r.rows[0] && r.rows[0].owner != null) {
+        owner = Number(r.rows[0].owner);
+        sources = Number(r.rows[0].sources) || 1;
+      }
     }
 
     // NOTE: posting age is a query-time concern (the API/UI filters by posted_at),
@@ -595,10 +654,25 @@ const jobsRepo = {
     // "missing from latest sync" population gets verified promptly instead of
     // waiting out the general 30-day-old rotation.
 
+    // Presence-only records (`{ external_id, seenOnly: true }`): postings the adapter listed but did
+    // not re-read because their text is already stored (the Workday crawl, opts.describedIds).
+    // They must NOT go through the upsert below: with no title, place or description it would
+    // overwrite raw_data and recompute is_remote / remote_worldwide / role_category from nothing.
+    // They are only marked seen (one batched UPDATE in the transaction), and they stay in
+    // incomingJobs, so the absence counter below counts them as present. A full row for the same
+    // id wins over a presence-only one.
+    const fullJobs = [];
+    const seenOnlyIds = new Set();
+    for (const j of incomingJobs) {
+      if (j && j.seenOnly) seenOnlyIds.add(j.external_id);
+      else fullJobs.push(j);
+    }
+    for (const j of fullJobs) seenOnlyIds.delete(j.external_id);
+
     await transaction(async (tx) => {
       const { rows: existingJobs } = await tx.query(
         'SELECT id, external_id FROM jobs WHERE company_id = ? AND removed_at IS NULL',
-        [companyId]
+        [owner]
       );
 
       const existingMap = new Map(existingJobs.map(j => [j.external_id, j.id]));
@@ -607,7 +681,7 @@ const jobsRepo = {
       // errors outright ("cannot affect row a second time") if one statement carries the
       // same conflict key twice, and adapters do occasionally emit a duplicate posting.
       // Last occurrence wins, which is what the old row-at-a-time loop ended up with.
-      const deduped = [...new Map(incomingJobs.map(j => [j.external_id, j])).values()];
+      const deduped = [...new Map(fullJobs.map(j => [j.external_id, j])).values()];
 
       for (const job of deduped) {
         if (existingMap.has(job.external_id)) updated++;
@@ -629,7 +703,7 @@ const jobsRepo = {
         const params = [];
         for (const job of slice) {
           params.push(
-            job.external_id, companyId, ats,
+            job.external_id, owner, ats,
             job.title, job.department || null, job.location,
             // Normalised here rather than at each caller: every sync path (worker queue,
             // local crawler, demand crawl) funnels through this insert, and each ATS spells
@@ -736,11 +810,41 @@ const jobsRepo = {
           params
         );
       }
+
+      // Mark the presence-only postings seen: the same three columns the upsert's conflict branch
+      // sets, nothing else, so nothing the search index stores changes and the index trigger does
+      // not re-queue them (it ignores last_seen_at and absent_syncs) -- unless removed_at flips
+      // back to NULL, which re-indexes a job that is live again, as the upsert does. An id with no
+      // row (deleted since the crawler read the stored set) updates nothing; the next crawl, not
+      // finding it stored, reads it in full.
+      if (seenOnlyIds.size) {
+        const ids = [...seenOnlyIds];
+        if (isPostgres) {
+          const r = await tx.query(
+            `UPDATE jobs SET last_seen_at = datetime('now'), absent_syncs = 0, removed_at = NULL
+              WHERE company_id = ? AND external_id = ANY(?::text[])`,
+            [owner, ids]
+          );
+          seen += r.rowCount || 0;
+        } else {
+          // SQLite has no arrays: an IN list, chunked under its bind-parameter limit.
+          for (let i = 0; i < ids.length; i += 500) {
+            const part = ids.slice(i, i + 500);
+            const r = await tx.query(
+              `UPDATE jobs SET last_seen_at = datetime('now'), absent_syncs = 0, removed_at = NULL
+                WHERE company_id = ? AND external_id IN (${part.map(() => '?').join(', ')})`,
+              [owner, ...part]
+            );
+            seen += r.rowCount || 0;
+          }
+        }
+      }
     });
 
     // ---- Absence counting. The replacement for the list-diff removal that was ripped out.
     //
-    // Everything the adapter returned has just had absent_syncs reset to 0 by the upsert above.
+    // Everything the adapter returned has just had absent_syncs reset to 0 by the upsert above
+    // (or, for a presence-only record, by the seen UPDATE).
     // So anything still live for this company with an external_id OUTSIDE the incoming set was
     // missing from this sync — increment it. When a job has been missing from ABSENT_LIMIT
     // consecutive successful syncs, retire it.
@@ -757,11 +861,14 @@ const jobsRepo = {
     //      harmless, so the counter can be observed accumulating for days before anything is
     //      wired to act on it. That ordering is deliberate — the numbers get checked first.
     let removed = 0;
+    let held = null; // why removal was skipped this sync, if it was: 'skip_ats' | 'mass_removal' | 'multi_source'
     // Postgres only: absent_syncs is added under the isPostgres branch in schema.js, so on
     // SQLite (the local dev database) the column does not exist and these statements would
     // throw on every sync.
-    const countable = isPostgres && !partial && incomingJobs.length > 0;
+    const countable = isPostgres && !partial && incomingJobs.length > 0 && sources <= 1;
+    if (isPostgres && sources > 1) held = 'multi_source';
     if (countable) {
+      // Presence-only records included: a posting listed but not re-read is present.
       const incomingIds = [...new Set(incomingJobs.map((j) => j.external_id))];
       try {
         // `?` throughout — connection.js rewrites them to $1, $2 ... in order. Hand-writing a
@@ -771,16 +878,47 @@ const jobsRepo = {
           `UPDATE jobs SET absent_syncs = absent_syncs + 1
             WHERE company_id = ? AND removed_at IS NULL
               AND external_id <> ALL(?::text[])`,
-          [companyId, incomingIds]
+          [owner, incomingIds]
         );
         if (process.env.SYNC_ABSENCE_REMOVAL === '1') {
-          const { rows } = await query(
-            `UPDATE jobs SET removed_at = datetime('now')
-              WHERE company_id = ? AND removed_at IS NULL AND absent_syncs >= ?
-              RETURNING id`,
-            [companyId, ABSENT_LIMIT]
-          );
-          removed = rows.length;
+          // Rule A guards (2026-12-04), in order:
+          //   a. platforms in ABSENCE_REMOVAL_SKIP_ATS (default workday) never remove here; their
+          //      counts were shown wrong (see absenceRemovalSkipAts).
+          //   b. nothing is due -> stop. Served by idx_jobs_absent_syncs (partial on
+          //      absent_syncs > 0), so the common case costs one small index read.
+          //   c. the mass-removal guard: more than half of a 20+ job board going at once is held
+          //      and logged. The counter keeps climbing, so a real mass closure is still visible in
+          //      absent3 and the dry run (scripts/removal-dry-run.js) for a person to act on.
+          if (absenceRemovalSkipAts().has(String(ats || '').toLowerCase())) {
+            held = 'skip_ats';
+          } else {
+            const { rows: due } = await query(
+              `SELECT count(*) AS n FROM jobs
+                WHERE company_id = ? AND removed_at IS NULL AND absent_syncs >= ?`,
+              [owner, ABSENT_LIMIT]
+            );
+            const doomed = Number(due[0] && due[0].n) || 0;
+            if (doomed > 0) {
+              const { rows: lv } = await query(
+                'SELECT count(*) AS n FROM jobs WHERE company_id = ? AND removed_at IS NULL',
+                [owner]
+              );
+              const live = Number(lv[0] && lv[0].n) || 0;
+              if (massRemovalHeld(doomed, live)) {
+                held = 'mass_removal';
+                logger.warn({ companyId, ats, doomed, live },
+                  'absence removal held: would retire more than half of the board (likely an adapter fault)');
+              } else {
+                const { rows } = await query(
+                  `UPDATE jobs SET removed_at = datetime('now'), removed_reason = ?
+                    WHERE company_id = ? AND removed_at IS NULL AND absent_syncs >= ?
+                    RETURNING id`,
+                  [ABSENT_REASON, owner, ABSENT_LIMIT]
+                );
+                removed = rows.length;
+              }
+            }
+          }
         }
       } catch (err) {
         // Absence accounting must never fail a sync — the jobs themselves are already committed.
@@ -788,11 +926,16 @@ const jobsRepo = {
       }
     }
 
-    logger.info({ companyId, added, updated, removed, rejected, countable }, 'Job sync diff complete');
-    return { added, updated, removed, rejected };
+    logger.info({ companyId, owner: owner === companyId ? undefined : owner, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, countable, held }, 'Job sync diff complete');
+    return { added, updated, seen, removed, rejected, held };
   },
 };
 
 module.exports = jobsRepo;
 module.exports.COUNT_CAP = COUNT_CAP;
 module.exports._buildFilters = buildFilters; // exported for tests
+module.exports.ABSENT_LIMIT = ABSENT_LIMIT;
+module.exports.ABSENT_REASON = ABSENT_REASON;
+module.exports.absenceRemovalSkipAts = absenceRemovalSkipAts;
+module.exports.massRemovalHeld = massRemovalHeld;
+module.exports.SEARCHABLE = SEARCHABLE;
