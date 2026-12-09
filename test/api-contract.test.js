@@ -13,7 +13,8 @@ const EXPECTED_KEYS = ['id', 'external_id', 'title', 'department', 'location', '
   'employment_type', 'is_remote', 'remote_worldwide', 'visa_sponsorship', 'experience_level', 'url',
   'posted_at', 'ats', 'salary', 'company'];
 const EXPECTED_SALARY_KEYS = ['min', 'max', 'currency', 'interval', 'min_annual', 'max_annual'];
-const EXPECTED_COMPANY_KEYS = ['id', 'name', 'domain', 'ats_slug', 'logo_url'];
+// employer_id added in Phase 2.5 (additive: the employer behind the board; id stays the board).
+const EXPECTED_COMPANY_KEYS = ['id', 'employer_id', 'name', 'domain', 'ats_slug', 'logo_url'];
 
 const row = {
   id: 42, external_id: 'gh-123', title: 'Senior Data Engineer', department: 'Data',
@@ -46,6 +47,19 @@ test('values map from the row as clients expect', () => {
   assert.strictEqual(job.salary.max, '160000');
   assert.strictEqual(job.salary.min_annual, 120000);
   assert.strictEqual(job.salary.max_annual, 160000);
+});
+
+test('a hydrated row shows the employer: cleaned name, real website, board logo first', () => {
+  const hydrated = { ...row, company_name: '0005a0af-b8ae-4a24-9ae3-458109fffbda', domain: 'recruiting.paylocity.com', logo_url: null,
+    employer_id: 99, employer_name: 'Woodmans', employer_domain: 'woodmans-food.com', employer_logo_url: 'https://cdn/woodmans.png' };
+  const job = formatJob(hydrated);
+  assert.deepEqual(job.company, { id: 7, employer_id: 99, name: 'Woodmans', domain: 'woodmans-food.com', ats_slug: 'acme',
+    logo_url: 'https://cdn/woodmans.png' });
+  assert.equal(formatJob({ ...hydrated, logo_url: 'https://board/own.png' }).company.logo_url, 'https://board/own.png',
+    "the board's own logo wins: it is what that board shows");
+  // Not hydrated (lookup failed, SQLite): the board's fields, as before 2.5.
+  assert.deepEqual(formatJob(row).company, { id: 7, employer_id: null, name: 'Acme', domain: 'acme.com', ats_slug: 'acme',
+    logo_url: 'https://acme.com/logo.png' });
 });
 
 test('missing values come back as the documented defaults, never undefined', () => {

@@ -7,6 +7,7 @@ const { recordSearchDemand, getTopDemand } = require('../searchDemand');
 const { parsePostedWindow } = require('../../utils/posted-window');
 const logger = require('../../logger');
 const retire = require('../../db/repositories/jobs-retire');
+const { withEmployers } = require('../../db/repositories/employers');
 // Live and confirmed by a crawl within the window (migration 0013); SEARCHABLE_BARE for unaliased jobs.
 const { SEARCHABLE } = require('../../db/repositories/jobs');
 const SEARCHABLE_BARE = SEARCHABLE.replace(/j\./g, '');
@@ -45,12 +46,17 @@ function formatJob(row, includeDescription = false) {
       min_annual: row.salary_min_annual == null ? null : Number(row.salary_min_annual),
       max_annual: row.salary_max_annual == null ? null : Number(row.salary_max_annual),
     },
+    // Phase 2.5: id stays the board; employer_id names the employer behind it (owner's call
+    // 2026-12-06). Name, website and logo prefer the employer's cleaned values when the response
+    // was hydrated (withEmployers), the board's own otherwise: the board logo stays first, being
+    // what that board itself shows.
     company: {
       id: row.company_id,
-      name: row.company_name,
-      domain: row.domain,
+      employer_id: row.employer_id ?? null,
+      name: row.employer_name || row.company_name,
+      domain: row.employer_domain || row.domain,
       ats_slug: row.ats_slug,
-      logo_url: row.logo_url,
+      logo_url: row.logo_url || row.employer_logo_url || null,
     },
   };
   if (includeDescription) {
@@ -188,7 +194,7 @@ router.get('/api/jobs', async (req, res) => {
       // of them. The Postgres path never widens, so it is always false there.
       widened,
     },
-    data: jobs.map(j => formatJob(j, includeDesc)),
+    data: (await withEmployers(jobs)).map(j => formatJob(j, includeDesc)),
   });
 
   // Fire-and-forget demand capture — NEVER awaited, self-contained try/catch, so it cannot
@@ -259,11 +265,12 @@ router.get('/api/companies', async (req, res) => {
   const total = parseInt(countRows[0].count, 10);
   res.json({
     meta: { total, limit, page, totalPages: Math.ceil(total / limit) },
-    data: rows.map(r => ({
+    data: (await withEmployers(rows, { idKey: 'id' })).map(r => ({
       id: r.id,
-      name: r.name || r.company_name,
-      domain: r.domain,
-      logo_url: r.logo_url,
+      employer_id: r.employer_id ?? null,
+      name: r.employer_name || r.name || r.company_name,
+      domain: r.employer_domain || r.domain,
+      logo_url: r.logo_url || r.employer_logo_url || null,
       ats: r.ats,
       job_count: r.job_count,
       remote_job_count: r.remote_job_count,
@@ -288,7 +295,11 @@ router.get('/api/companies/:id', async (req, res) => {
     [req.params.id]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Company not found' });
-  res.json({ data: rows[0] });
+  const [c] = await withEmployers(rows, { idKey: 'id' });
+  // Board fields as before; the employer's id and cleaned values beside them (Phase 2.5).
+  const { employer_name, employer_domain, employer_logo_url, ...board } = c;
+  res.json({ data: { ...board, employer_id: c.employer_id ?? null, display_name: employer_name || c.company_name,
+    website: employer_domain || null, logo_url: c.logo_url || employer_logo_url || null } });
 });
 
 
@@ -432,7 +443,7 @@ router.get('/api/jobs/:id', async (req, res) => {
   const job = await jobsRepo.findById(req.params.id);
   if (!job) return res.status(404).json({ error: 'Job not found' });
 
-  const formatted = formatJob(job, true);
+  const formatted = formatJob((await withEmployers([job]))[0], true);
   formatted.description_html = job.description;
   res.json({ data: formatted });
 });
