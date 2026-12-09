@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { extract, websiteOf, registrable } = require('../src/enrich/board-page');
-const { sniff, applyBoardPageFacts } = require('../src/tasks/board-page-facts');
+const { sniff, applyBoardPageFacts, sharedByOneBrand } = require('../src/tasks/board-page-facts');
 const { load, DIR } = require('../src/db/migrations');
 
 test('careerplug: the uploaded logo, never the og:image art; the website link that names its host', () => {
@@ -72,14 +72,15 @@ test('Postgres: apply fills empty logos and guessed websites, refuses shared byt
     try {
       await q(`CREATE SCHEMA ${schema}`);
       await q(`SET search_path = ${schema}`);
-      await q('CREATE TABLE companies (id int PRIMARY KEY, employer_id int, logo_url text, index_dirty_at timestamp)');
+      await q('CREATE TABLE companies (id int PRIMARY KEY, employer_id int, company_name text, logo_url text, index_dirty_at timestamp)');
       for (const v of ['0017', '0019']) for (const s of load(DIR).find((m) => m.version === v).statements) await q(s);
       await q(`INSERT INTO employers (id, key, logo_url, logo_source, domain, domain_source) VALUES
         (1, 'board:1', NULL, NULL, 'acme.com', 'board'),          -- guessed site: replaced
         (2, 'board:2', 'https://kept/logo.png', 'board', 'beta.io', 'board_page'),
         (3, 'board:3', NULL, NULL, NULL, NULL), (4, 'board:4', NULL, NULL, NULL, NULL),
         (5, 'board:5', NULL, NULL, NULL, NULL), (6, 'board:6', NULL, NULL, NULL, NULL)`);
-      await q('INSERT INTO companies (id, employer_id) VALUES (1,1),(2,2),(3,3),(4,4),(5,5),(6,6)');
+      await q(`INSERT INTO companies (id, employer_id, company_name) VALUES (1,1,'Acme'),(2,2,'Beta'),
+        (3,3,'Fish Window Cleaning'),(4,4,'Holmstrom Wealth'),(5,5,'Haydo LLC'),(6,6,'Orion Dental')`);   // one image, unrelated names: a default
       await q(`INSERT INTO board_page_facts (company_id, ats, logo_url, logo_sha1, website, website_evidence) VALUES
         (1, 'teamtailor', 'https://cdn/acme.png', 'a1', 'acmecorp.com', 'link names host'),
         (2, 'teamtailor', 'https://cdn/beta.png', 'b1', 'other.io', 'link names host'),
@@ -99,3 +100,34 @@ test('Postgres: apply fills empty logos and guessed websites, refuses shared byt
       await c.end();
     }
   });
+
+test('light logos: white on transparent is light; a coloured mark, an opaque logo or dark SVG is not', () => {
+  const { measureRgba, measureSvg, measureLogo } = require('../src/enrich/logo-light');
+  const img = (w, h, px) => { const d = new Uint8Array(w * h * 4); for (let i = 0; i < w * h; i++) d.set(px(i), i * 4); return d; };
+  const W = 100, H = 40;
+  // 70% transparent, the rest white: Itero / O'Learys.
+  assert.equal(measureRgba(img(W, H, (i) => (i % 10 < 7 ? [0, 0, 0, 0] : [255, 255, 255, 255])), W, H).light, true);
+  // Same, but a fifth of the visible pixels are blue: Enerlis' dots stay visible on white.
+  assert.equal(measureRgba(img(W, H, (i) => (i % 10 < 7 ? [0, 0, 0, 0] : i % 10 === 9 ? [20, 90, 220, 255] : [255, 255, 255, 255])), W, H).light, false);
+  // Opaque white background with dark text: fine on white.
+  assert.equal(measureRgba(img(W, H, (i) => (i % 10 === 0 ? [10, 10, 10, 255] : [255, 255, 255, 255])), W, H).light, false);
+  assert.equal(measureSvg('<svg><style>.st0{fill:#FFFFFF;}</style><polygon class="st0"/></svg>').light, true);
+  assert.equal(measureSvg('<svg><path fill="#fff"/><path fill="#E4002B"/></svg>').light, false);
+  assert.equal(measureSvg('<svg><path d="M0"/></svg>'), null, 'no colour named: unknown');
+  assert.equal(measureLogo(Buffer.from('GIF89a......'), 'image/gif'), null, 'undecoded format: unknown, not skipped');
+  // A real PNG through pngjs.
+  const { PNG } = require('pngjs');
+  const png = new PNG({ width: W, height: H });
+  png.data.set(img(W, H, (i) => (i % 10 < 7 ? [0, 0, 0, 0] : [250, 250, 250, 255])));
+  assert.equal(measureLogo(PNG.sync.write(png), 'image/png').light, true);
+});
+
+test('a shared image is a brand logo when its employers share a name, a default when they do not', () => {
+  assert.equal(sharedByOneBrand(['Adam Herndon - State Farm Agent', 'Adam Hopkins - State Farm', 'Beth Lo State Farm Insurance', 'Carl Ng']), true);
+  assert.equal(sharedByOneBrand(['keyruscolombia', 'keyrusbrazil', 'keyrusbelgium', 'Keyrus Canada']), true);
+  assert.equal(sharedByOneBrand(['The NOW Fort Worth', 'The NOW Midtown', 'The NOW Wake Forest', 'The NOW Pasadena']), true);
+  assert.equal(sharedByOneBrand(['OEC', 'OEC', 'OEC', 'OEC']), true);
+  assert.equal(sharedByOneBrand(['Blo Homewood', 'Blo Blow Dry Bar', 'Blo Scottsdale', 'Blo Lakeshore']), true);
+  assert.equal(sharedByOneBrand(['Fish Window Cleaning', 'Holmstrom Wealth', 'Haydo LLC', "Baehr's Professional"]), false);
+  assert.equal(sharedByOneBrand([null, '', null, '  ']), false, 'empty names are no brand');
+});
