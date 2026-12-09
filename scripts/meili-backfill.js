@@ -78,9 +78,10 @@ async function apiBusy() {
               j.salary_min, j.salary_max, j.salary_currency, j.salary_interval,
               j.salary_min_annual, j.salary_max_annual,
               j.posted_at, j.first_seen_at, j.company_id,
-              c.company_name, c.domain, c.ats_slug, c.logo_url
+              ${meili.INDEX_COMPANY_SELECT}
          FROM jobs j
          LEFT JOIN companies c ON c.id = j.company_id
+         ${meili.INDEX_COMPANY_JOIN}
         WHERE j.id > ${from} AND j.removed_at IS NULL
         ORDER BY j.id LIMIT ${BATCH}`
     );

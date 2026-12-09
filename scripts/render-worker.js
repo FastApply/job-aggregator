@@ -400,6 +400,18 @@ async function runAssignEmployers() {
     else {
       const r = await require('../src/tasks/assign-employers').assignEmployers(q, { apply: true });
       logger.info(r, 'assign-employers pass done');
+      // Phase 2.5b: boards whose employer name changed get their jobs re-indexed, paced on the
+      // job outbox (src/tasks/reindex-employer-names.js). Off unless INDEX_EMPLOYER_NAMES=1.
+      if (process.env.INDEX_EMPLOYER_NAMES === '1') {
+        const { rows: [c] } = await q(`SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                                         WHERE table_name = 'companies' AND column_name = 'indexed_name') AS ok`);
+        if (!c.ok) logger.warn('reindex-employer-names: apply migration 0021 first');
+        else {
+          const t = await require('../src/tasks/reindex-employer-names').reindexEmployerNames(q, { apply: true,
+            maxJobs: parseInt(process.env.INDEX_EMPLOYER_NAMES_MAX_JOBS || '300000', 10) });
+          logger.info(t, 'reindex-employer-names pass done');
+        }
+      }
     }
   } catch (e) { logger.error({ err: e.message }, 'assign-employers error'); }
   finally { await client.end().catch(() => {}); }

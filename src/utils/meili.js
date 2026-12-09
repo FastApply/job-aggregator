@@ -230,8 +230,18 @@ function toDocument(row) {
   };
 }
 
+/**
+ * The company columns every index writer selects (meili-sync's two paths, scripts/meili-backfill.js),
+ * with INDEX_COMPANY_JOIN after the companies join. company_name is the employer's display name
+ * when it has one (Phase 2.5b), so searching "Woodmans" finds the Paylocity board named by its
+ * UUID; the API shows the same name (src/db/repositories/employers.js). Domain and logo stay the
+ * board's: the API hydrates the employer's at read time.
+ */
+const INDEX_COMPANY_SELECT = "coalesce(nullif(e.display_name, ''), c.company_name) AS company_name, c.domain, c.ats_slug, c.logo_url";
+const INDEX_COMPANY_JOIN = 'LEFT JOIN employers e ON e.id = c.employer_id';
+
 module.exports = {
-  enabled, INDEX, HOST,
+  enabled, INDEX, HOST, INDEX_COMPANY_SELECT, INDEX_COMPANY_JOIN,
   health, ensureIndex, addDocuments, deleteDocuments, search, multiSearch, stats, toDocument, call,
   indexEmploymentType, INTERNSHIP_TITLE,
 };
