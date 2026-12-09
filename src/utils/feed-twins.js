@@ -102,10 +102,22 @@ function atsPostingKey(ats, url) {
   return key;
 }
 
-/** A row the ATS crawl itself wrote: its external_id is `<ats>_<posting id>`. */
+/**
+ * A row the ATS crawl itself wrote: its external_id is `<ats>_<posting id>`, and when its URL
+ * names a posting, that posting. A feed row the aggregator mapper filed under the ATS's prefix with
+ * the feed's own id is no ATS row: NielsenIQ's "Sales Director, UK Government and Public Sector -
+ * Remote" as smartrecruiters_72126619 (URL .../744000154045360-sales-director-...) beside the crawled
+ * smartrecruiters_744000154045360, and Cornerstone's "Customer Service Representative" as
+ * smartrecruiters_94103073 beside smartrecruiters_3743990016504586. Read as ATS rows, those twins
+ * were never dropped, and they carried the feed's on-site where the crawl and SmartRecruiters say
+ * remote (FastApply pref-match audit, 2026-12-04 12h).
+ */
 function isAtsRow(row) {
   const ats = String(row.ats || '').toLowerCase();
-  return !!ats && String(row.external_id || '').startsWith(`${ats}_`);
+  const externalId = String(row.external_id || '');
+  if (!ats || !externalId.startsWith(`${ats}_`)) return false;
+  const key = atsPostingKey(ats, row.url);
+  return !key || key.externalId.toLowerCase() === externalId.toLowerCase();
 }
 
 /**

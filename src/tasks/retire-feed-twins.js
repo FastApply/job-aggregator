@@ -18,7 +18,10 @@ const CANDIDATES_SQL = `
   SELECT id, ats, external_id, url FROM jobs
    WHERE COALESCE(removed_at, 'infinity'::timestamp) = 'infinity'::timestamp
      AND (ats || '') = ANY($1::text[])
-     AND external_id NOT LIKE ats || '\\_%'`;
+     AND (external_id NOT LIKE ats || '\\_%'
+          -- A feed row filed under SmartRecruiters' prefix with the feed's id (8 digits, a sha):
+          -- the posting ids the crawl keys on are 13 digits or more (isAtsRow reads the URL).
+          OR (ats = 'smartrecruiters' AND external_id !~ '^smartrecruiters_[0-9]{12,}$'))`;
 
 async function retireFeedTwins(q, { dry = false, chunk = 5000, maxOutbox = 40000, pollMs = 20000,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, samples = 10 } = {}) {
