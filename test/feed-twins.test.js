@@ -133,6 +133,28 @@ test('the demand crawler does not store a twin of a live ATS row', async () => {
   }
 });
 
+// Housecall Pro's posting on its own careers page (pref-match loop, 2026-11-30): the feed row
+// #232924217, dated 2026-07-16, was served beside the Greenhouse row #337725973 (2022-06-03).
+const HOUSECALL_ATS = { id: 337725973, ats: 'greenhouse', external_id: 'greenhouse_4540960004', url: 'https://www.housecallpro.com/careers/open-positions/?gh_jid=4540960004' };
+const HOUSECALL_FEED = { id: 232924217, ats: 'greenhouse', external_id: '2261641610', url: 'https://www.housecallpro.com/careers/open-positions/?gh_jid=4540960004' };
+
+test("an employer's own page with gh_jid names the Greenhouse posting", () => {
+  assert.deepEqual(atsPostingKey('greenhouse', HOUSECALL_FEED.url), { externalId: 'greenhouse_4540960004', board: 'housecallpro.com' });
+  assert.equal(atsPostingKey('greenhouse', 'https://careers.example.com/open-roles?gh_jid=abc'), null);
+  assert.equal(atsPostingKey('greenhouse', 'https://careers.example.com/open-roles?gh_src=1'), null);
+});
+
+test('the Housecall Pro feed row is a twin of its Greenhouse row', async () => {
+  const twins = await findFeedTwins([HOUSECALL_FEED, HOUSECALL_ATS], fakeDb([HOUSECALL_ATS]).query);
+  assert.deepEqual([...twins.entries()], [[232924217, 337725973]]);
+});
+
+test("a Greenhouse id is one posting on the employer's page and on greenhouse.io", async () => {
+  const ats = { id: 10, ats: 'greenhouse', external_id: 'greenhouse_7564911', url: 'https://job-boards.greenhouse.io/avepoint/jobs/7564911' };
+  const feed = { id: 11, ats: 'greenhouse', external_id: 'feedhash', url: 'https://www.avepoint.com/careers/job-detail?gh_jid=7564911' };
+  assert.deepEqual([...(await findFeedTwins([feed], fakeDb([ats]).query)).entries()], [[11, 10]]);
+});
+
 // J&J requisition R-110204 as the live board held it on 2026-12-07: the crawler's row and a
 // liftmycv row on the same board, one with the location segment and one with the locale.
 const JJ_ATS = { id: 1377072197, ats: 'workday', external_id: 'workday_R-110204',
