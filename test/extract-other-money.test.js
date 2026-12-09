@@ -18,6 +18,9 @@ test('a benefit figure is not the salary', () => {
     'corporate wide bonus plan and educational assistance program offering up to $10,000 a year for graduate courses.',
     // University of Arkansas's Financial Operations Manager: no pay stated, stored as $50,000/yr.
     '<p>Salary Information: Commensurate with education and experience</p><ul><li>Retirement: Up to 10% matched contribution</li><li>Basic Life Insurance up to $50,000</li><li>Career Training and Educational Opportunities</li></ul>',
+    // ARCO's Project Manager: no pay stated, stored as $28,000/yr (verdict audit, 2026-12-06 02h).
+    '<ul><li>Tuition reimbursement for associates</li><li>Scholarship for associates’ children up to $28,000 per child</li><li>1-month paid sabbatical</li></ul>',
+    'The Benefits: As a registered NFP we offer <ul><li>Salary packaging up to $15,900 tax free + $2,650 meal entertainment benefit</li></ul>',
   ]) {
     assert.strictEqual(extractSalary(text), null, text);
   }
