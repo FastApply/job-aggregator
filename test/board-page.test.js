@@ -90,7 +90,12 @@ test('Postgres: apply fills empty logos and guessed websites, refuses shared byt
       assert.deepEqual([dry.logos, dry.sharedRefused, dry.websites], [1, 4, 1]);
       assert.equal((await q("SELECT count(*)::int n FROM employers WHERE logo_source = 'board_page'")).rows[0].n, 0, 'dry run writes nothing');
       const t = await applyBoardPageFacts(q, { apply: true, sleep: async () => {} });
-      assert.deepEqual(t.written, { employerLogos: 1, employerWebsites: 1, boardLogos: 1 });
+      // Board 2 takes its own page logo although its employer kept a logo from elsewhere.
+      assert.deepEqual(t.written, { employerLogos: 1, employerWebsites: 1, boardLogos: 2 });
+      // A rerun after the employer write landed still fills a board logo the first run did not reach.
+      await q('UPDATE companies SET logo_url = NULL WHERE id = 1');
+      const again = await applyBoardPageFacts(q, { apply: true, sleep: async () => {} });
+      assert.deepEqual(again.written, { employerLogos: 0, employerWebsites: 0, boardLogos: 1 });
       const e = (await q('SELECT id, logo_url, logo_source, domain, domain_source FROM employers WHERE id IN (1,2) ORDER BY id')).rows;
       assert.deepEqual(e[0], { id: 1, logo_url: 'https://cdn/acme.png', logo_source: 'board_page', domain: 'acmecorp.com', domain_source: 'board_page' });
       assert.deepEqual(e[1], { id: 2, logo_url: 'https://kept/logo.png', logo_source: 'board', domain: 'beta.io', domain_source: 'board_page' });

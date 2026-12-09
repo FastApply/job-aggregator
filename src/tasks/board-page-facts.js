@@ -227,13 +227,16 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
   }
   const brand = new Map([...namesBySha].map(([sha, m]) => [sha, sharedByOneBrand([...m.values()])]));
   for (const r of rows) {
-    if (r.logo_sha1 && !r.employer_logo) {
-      if (r.logo_reject) totals.lightRefused++;
-      else if (Number(r.logo_share) > maxShare && !brand.get(r.logo_sha1)) totals.sharedRefused++;
-      else {
-        if (!seenEmployerLogo.has(r.employer_id)) { logos.push({ id: r.employer_id, logo: r.logo_url }); seenEmployerLogo.add(r.employer_id); }
-        if (!r.board_logo) boardLogos.push({ id: r.company_id, logo: r.logo_url });
+    if (r.logo_sha1) {
+      const refused = r.logo_reject ? 'lightRefused'
+        : Number(r.logo_share) > maxShare && !brand.get(r.logo_sha1) ? 'sharedRefused' : null;
+      if (!r.employer_logo) {
+        if (refused) totals[refused]++;
+        else if (!seenEmployerLogo.has(r.employer_id)) { logos.push({ id: r.employer_id, logo: r.logo_url }); seenEmployerLogo.add(r.employer_id); }
       }
+      // A board's own page logo fills its empty logo whether or not the employer already has one,
+      // so a rerun (after the employer write landed, or a stopped pacing loop) still finishes the boards.
+      if (!refused && !r.board_logo) boardLogos.push({ id: r.company_id, logo: r.logo_url });
     }
     if (r.website && (!r.employer_domain || r.domain_source === 'board') && r.website !== r.employer_domain) {
       sites.push({ id: r.employer_id, site: r.website });
