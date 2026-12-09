@@ -10,6 +10,7 @@
  */
 const crypto = require('crypto');
 const { extract, SUPPORTED } = require('../enrich/board-page');
+const { displayName, isWeakName, pageNameMatches } = require('../utils/display-name');
 const { measureLogo } = require('../enrich/logo-light');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
@@ -58,7 +59,7 @@ async function checkLogo(url, { fetchImpl = fetchWithTimeout } = {}) {
 /** One board: fetch the page, extract, check the logo. Returns a board_page_facts row. */
 async function factsFor(board, { fetchImpl = fetchWithTimeout } = {}) {
   const row = { company_id: board.id, ats: board.ats, http_status: null, page_url: null, logo_url: null, logo_sha1: null,
-    logo_bytes: null, logo_type: null, logo_reject: null, website: null, website_evidence: null, error: null };
+    logo_bytes: null, logo_type: null, logo_reject: null, website: null, website_evidence: null, name: null, error: null };
   try {
     const res = await fetchImpl(board.career_url, { headers: { 'user-agent': UA, accept: 'text/html' } }, 20000);
     row.http_status = res.status;
@@ -66,7 +67,7 @@ async function factsFor(board, { fetchImpl = fetchWithTimeout } = {}) {
     if (!res.ok) { row.error = `http ${res.status}`; return row; }
     const html = (await res.text()).slice(0, 3_000_000);
     const x = extract(board.ats, html, { url: row.page_url, name: board.company_name });
-    row.website = x.website; row.website_evidence = x.evidence;
+    row.website = x.website; row.website_evidence = x.evidence; row.name = x.name;
     if (x.logo) {
       row.logo_url = x.logo;
       const c = await checkLogo(x.logo, { fetchImpl });
@@ -81,7 +82,11 @@ async function factsFor(board, { fetchImpl = fetchWithTimeout } = {}) {
   return row;
 }
 
-// Main boards with jobs on a supported platform, whose employer lacks a logo or a website, not
+// SQL twin of isWeakName (src/utils/display-name.js), for picking boards to read.
+const WEAK_NAME_SQL = `(coalesce(trim(e.name), '') = '' OR e.name ~* '[0-9a-f]{8}-?[0-9a-f]{4}' OR e.name ~ '^[a-z0-9]+([-_.][a-z0-9]+)*$'
+  OR e.name ~* '^(careers|jobs?|karriere)[-_ ]')`;
+
+// Main boards with jobs on a supported platform, whose employer lacks a logo, a website or a good name, not
 // fetched in the last retryDays. Busiest first: the most user-visible gaps go first.
 const BOARDS_SQL = `
   SELECT c.id, c.ats, c.career_url, c.company_name
@@ -90,24 +95,24 @@ const BOARDS_SQL = `
     LEFT JOIN board_page_facts f ON f.company_id = c.id
    WHERE c.canonical_id IS NULL AND c.status = 'active' AND coalesce(c.last_crawl_jobs, 0) > 0
      AND c.ats = ANY($1::text[]) AND c.career_url ~* '^https?://'
-     AND (e.logo_url IS NULL OR e.domain IS NULL)
+     AND (e.logo_url IS NULL OR e.domain IS NULL OR ${WEAK_NAME_SQL})
      AND (f.company_id IS NULL OR f.fetched_at < now() - ($2 || ' days')::interval)
    ORDER BY c.last_crawl_jobs DESC NULLS LAST, c.id
    LIMIT $3`;
 
 const UPSERT_SQL = `
   INSERT INTO board_page_facts (company_id, ats, fetched_at, http_status, page_url, logo_url, logo_sha1, logo_bytes,
-                                logo_type, logo_reject, website, website_evidence, error)
+                                logo_type, logo_reject, website, website_evidence, error, name)
   SELECT * FROM unnest($1::int[], $2::text[], $3::timestamptz[], $4::int[], $5::text[], $6::text[], $7::text[], $8::int[],
-                       $9::text[], $10::text[], $11::text[], $12::text[], $13::text[])
+                       $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[])
   ON CONFLICT (company_id) DO UPDATE SET ats = EXCLUDED.ats, fetched_at = EXCLUDED.fetched_at,
     http_status = EXCLUDED.http_status, page_url = EXCLUDED.page_url, logo_url = EXCLUDED.logo_url,
     logo_sha1 = EXCLUDED.logo_sha1, logo_bytes = EXCLUDED.logo_bytes, logo_type = EXCLUDED.logo_type,
     logo_reject = EXCLUDED.logo_reject, website = EXCLUDED.website, website_evidence = EXCLUDED.website_evidence,
-    error = EXCLUDED.error`;
+    error = EXCLUDED.error, name = EXCLUDED.name`;
 
 const COLS = ['company_id', 'ats', 'fetched_at', 'http_status', 'page_url', 'logo_url', 'logo_sha1', 'logo_bytes',
-  'logo_type', 'logo_reject', 'website', 'website_evidence', 'error'];
+  'logo_type', 'logo_reject', 'website', 'website_evidence', 'error', 'name'];
 
 /**
  * Fetch up to `limit` boards of `ats` (default: every supported platform) and store their facts.
@@ -122,7 +127,7 @@ const SAMPLE_SQL = `
       FROM companies c JOIN employers e ON e.id = c.employer_id
      WHERE c.canonical_id IS NULL AND c.status = 'active' AND coalesce(c.last_crawl_jobs, 0) > 0
        AND c.ats = ANY($1::text[]) AND c.career_url ~* '^https?://'
-       AND (e.logo_url IS NULL OR e.domain IS NULL)) x
+       AND (e.logo_url IS NULL OR e.domain IS NULL OR ${WEAK_NAME_SQL})) x
    WHERE rn <= $2`;
 
 async function collectBoardPageFacts(q, { ats = SUPPORTED, limit = 500, conc = 8, retryDays = 30, dry = false,
@@ -148,15 +153,16 @@ async function collectBoardPageFacts(q, { ats = SUPPORTED, limit = 500, conc = 8
       await q(UPSERT_SQL, COLS.map((c) => part.map((r) => r[c] ?? null)));
     }
   }
-  const totals = { boards: boards.length, read: out.length, ok: 0, logo: 0, logoOk: 0, website: 0, perAts: {}, rejects: {} };
+  const totals = { boards: boards.length, read: out.length, ok: 0, logo: 0, logoOk: 0, website: 0, name: 0, perAts: {}, rejects: {} };
   for (const r of out) {
-    const a = (totals.perAts[r.ats] = totals.perAts[r.ats] || { read: 0, ok: 0, logo: 0, website: 0 });
+    const a = (totals.perAts[r.ats] = totals.perAts[r.ats] || { read: 0, ok: 0, logo: 0, website: 0, name: 0 });
     a.read++;
     if (r.http_status && r.http_status < 400) { totals.ok++; a.ok++; }
     if (r.logo_url) totals.logo++;
     if (r.logo_sha1) { totals.logoOk++; a.logo++; }
     if (r.logo_reject) totals.rejects[r.logo_reject.split(' (')[0]] = (totals.rejects[r.logo_reject.split(' (')[0]] || 0) + 1;
     if (r.website) { totals.website++; a.website++; }
+    if (r.name) { totals.name++; a.name++; }
   }
   return { totals, rows: out };
 }
@@ -199,7 +205,9 @@ function sharedByOneBrand(names) {
  * or shared by more than maxShare employers whose names do not agree on a brand), an employer whose
  * website is missing or only board-sourced (often a guessed <slug>.com) takes the page's website.
  * The board's own companies.logo_url is filled when empty, so search shows it now (that queues
- * the board for re-indexing; paced on the company outbox). Sources say 'board_page'.
+ * the board for re-indexing; paced on the company outbox). An employer whose name is weak (empty,
+ * an id, a slug) and still board-sourced takes the name the page states, when it matches the board
+ * (Phase 2.4). Sources say 'board_page'.
  */
 async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare = MAX_SHARE, maxCompanyOutbox = 2000,
   chunk = 500, pollMs = 20000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} } = {}) {
@@ -210,14 +218,17 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
         FROM board_page_facts f JOIN companies c ON c.id = f.company_id
        WHERE f.logo_sha1 IS NOT NULL GROUP BY 1)
     SELECT f.company_id, f.ats, c.employer_id, c.company_name, f.logo_url, f.logo_sha1, f.logo_reject, s.employers AS logo_share, f.website,
-           e.logo_url AS employer_logo, e.domain AS employer_domain, e.domain_source, c.logo_url AS board_logo
+           e.logo_url AS employer_logo, e.domain AS employer_domain, e.domain_source, c.logo_url AS board_logo,
+           f.name AS page_name, e.name AS employer_name, e.name_source
       FROM board_page_facts f
       JOIN companies c ON c.id = f.company_id
       JOIN employers e ON e.id = c.employer_id
       LEFT JOIN shared s ON s.logo_sha1 = f.logo_sha1
-     WHERE f.ats = ANY($1::text[])`, [list]);
-  const logos = [], sites = [], boardLogos = [];
-  const totals = { facts: rows.length, logos: 0, sharedRefused: 0, lightRefused: 0, websites: 0, boardLogos: 0, written: {} };
+     WHERE f.ats = ANY($1::text[])
+     ORDER BY coalesce(c.last_crawl_jobs, 0) DESC, c.id`, [list]);
+  const logos = [], sites = [], boardLogos = [], names = new Map();
+  const totals = { facts: rows.length, logos: 0, sharedRefused: 0, lightRefused: 0, websites: 0, boardLogos: 0,
+    names: 0, namesUnmatched: 0, written: {} };
   const seenEmployerLogo = new Set();
   // Images shared by more than maxShare employers: a brand logo when their names agree.
   const namesBySha = new Map();
@@ -227,18 +238,28 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
   }
   const brand = new Map([...namesBySha].map(([sha, m]) => [sha, sharedByOneBrand([...m.values()])]));
   for (const r of rows) {
-    if (r.logo_sha1 && !r.employer_logo) {
-      if (r.logo_reject) totals.lightRefused++;
-      else if (Number(r.logo_share) > maxShare && !brand.get(r.logo_sha1)) totals.sharedRefused++;
-      else {
-        if (!seenEmployerLogo.has(r.employer_id)) { logos.push({ id: r.employer_id, logo: r.logo_url }); seenEmployerLogo.add(r.employer_id); }
-        if (!r.board_logo) boardLogos.push({ id: r.company_id, logo: r.logo_url });
+    if (r.logo_sha1) {
+      const refused = r.logo_reject ? 'lightRefused'
+        : Number(r.logo_share) > maxShare && !brand.get(r.logo_sha1) ? 'sharedRefused' : null;
+      if (!r.employer_logo) {
+        if (refused) totals[refused]++;
+        else if (!seenEmployerLogo.has(r.employer_id)) { logos.push({ id: r.employer_id, logo: r.logo_url }); seenEmployerLogo.add(r.employer_id); }
       }
+      // A board's own page logo fills its empty logo whether or not the employer already has one,
+      // so a rerun (after the employer write landed, or a stopped pacing loop) still finishes the boards.
+      if (!refused && !r.board_logo) boardLogos.push({ id: r.company_id, logo: r.logo_url });
     }
     if (r.website && (!r.employer_domain || r.domain_source === 'board') && r.website !== r.employer_domain) {
       sites.push({ id: r.employer_id, site: r.website });
     }
+    // Busiest board first: its page names the employer.
+    if (r.page_name && !names.has(r.employer_id) && (r.name_source == null || r.name_source === 'board')
+        && isWeakName(r.employer_name) && displayName(r.page_name)) {
+      if (pageNameMatches(r.page_name, r.company_name)) names.set(r.employer_id, r.page_name);
+      else totals.namesUnmatched++;
+    }
   }
+  totals.names = names.size;
   totals.logos = logos.length; totals.websites = new Set(sites.map((s) => s.id)).size; totals.boardLogos = boardLogos.length;
   if (!apply) return totals;
 
@@ -252,6 +273,11 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
                        WHERE e.id = v.id AND (e.domain IS NULL OR e.domain_source = 'board')`,
     [[...bySite.keys()], [...bySite.values()]]);
   totals.written.employerWebsites = w2.rowCount;
+  const w3 = await q(`UPDATE employers e SET name = v.n, display_name = v.dn, name_source = 'board_page', updated_at = now()
+                        FROM unnest($1::int[], $2::text[], $3::text[]) AS v(id, n, dn)
+                       WHERE e.id = v.id AND (e.name_source IS NULL OR e.name_source = 'board')`,
+    [[...names.keys()], [...names.values()], [...names.values()].map(displayName)]);
+  totals.written.employerNames = w3.rowCount;
   totals.written.boardLogos = 0;
   for (let i = 0; i < boardLogos.length; i += chunk) {
     for (;;) {
