@@ -62,6 +62,14 @@ test('display names drop legal suffixes and careers words, unshout, and unslug',
   assert.equal(displayName('  '), null);
 });
 
+test('placeholder labels are not names', () => {
+  const { isPlaceholderName } = require('../src/utils/display-name');
+  for (const p of ['DO NOT USE', 'Do Not Use', 'All Jobs - DO NOT USE', 'DO NOT USE - All Job Postings', "Don't use", 'All', 'Default', 'all jobs'])
+    assert.equal(isPlaceholderName(p), true, p);
+  for (const n of ['ALLWEST Testing and Engineering', 'Old Fort Banking Co', 'Test Equipment Distributors', 'Allstate', 'Default Gear', 'Main Street Bank'])
+    assert.equal(isPlaceholderName(n), false, n);
+});
+
 test('weak names: empty, ids, slugs and careers labels', () => {
   for (const w of ['', null, '0005a0af-b8ae-4a24-9ae3-458109fffbda', 'proslide', 'career-serviceone', 'careers-es-kiwa',
     'die-tum-campus-heilbronn-ggmbh', 'exponent.run', '12345']) assert.equal(isWeakName(w), true, String(w));
