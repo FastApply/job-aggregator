@@ -95,6 +95,12 @@ async function fetchDetail(url) {
 }
 
 const LOCATION_LINE = /(?:^|\n)\s*(?:job\s+|work\s+|primary\s+)?location\s*:\s*\n?\s*([^\n]{2,80})/i;
+// The page's own place fields in another language: Action's Dutch career site writes "Plaats:" (City)
+// and "Land/regio:" (Country/Region) with the value on the next line ("Land/regio: \nNL"). Read as no
+// place, its "IT Program Manager Supply Chain" went out remote with no location and was applied to
+// for a candidate in Virginia (backend pref-match loop, 2026-11-30 18h).
+const COUNTRY_FIELD = /(?:^|\n)[ \t]*(?:land\/regio|land\/region|country\/region|pays\/r[ée]gion|pa[íi]s\/regi[óo]n)[ \t]*:\s*([A-Z]{2})[ \t]*(?=\n|$)/i;
+const TOWN_FIELD = /(?:^|\n)[ \t]*(?:plaats|ort|standort|ville|ciudad|city)[ \t]*:\s*([^\n:]{2,60}?)[ \t]*(?=\n|$)/i;
 
 const compact = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
@@ -113,6 +119,11 @@ function locationFallback(description, url, title) {
     .replace(/&nbsp;|&#160;/gi, ' ');
   const line = LOCATION_LINE.exec(text)?.[1]?.trim();
   if (line && line.split(/\s+/).length <= 8 && !/[.!?]\s/.test(line)) return decodeEntities(line);
+  const country = COUNTRY_FIELD.exec(text)?.[1]?.toUpperCase();
+  if (country) {
+    const town = TOWN_FIELD.exec(text)?.[1]?.trim();
+    return decodeEntities(town ? `${town}, ${country}` : country);
+  }
 
   const slug = /\/job\/([^/?#]+)/i.exec(String(url || ''))?.[1];
   if (!slug) return null;
