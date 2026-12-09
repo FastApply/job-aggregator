@@ -76,7 +76,7 @@ test('Postgres: the pass creates, points, follows merged boards, keeps overrides
       await q(`SET search_path = ${schema}`);
       await q(`CREATE TABLE companies (id int PRIMARY KEY, company_name text, domain text, career_url text, logo_url text,
                 last_crawl_jobs int, canonical_id int)`);
-      for (const s of load(DIR).find((m) => m.version === '0017').statements) await q(s);
+      for (const v of ['0017', '0019', '0020']) for (const s of load(DIR).find((m) => m.version === v).statements) await q(s);
       await q(`INSERT INTO companies VALUES
         (1, 'Coherent Corp.', 'hcwp.fa.us2.oraclecloud.com', null, null, 40, null),
         (2, 'Coherent India', 'hcwp.fa.us2.oraclecloud.com', null, 'https://l/c.png', 10, null),
@@ -96,12 +96,15 @@ test('Postgres: the pass creates, points, follows merged boards, keeps overrides
       assert.deepEqual([rows[0].name, rows[0].domain, rows[0].logo_url], ['Coherent Corp.', null, 'https://l/c.png']);
       assert.deepEqual([rows[2].key, rows[2].name, rows[2].domain], ['board:3', 'Stripe', 'stripe.com']);
       assert.equal(rows[3].key, 'board:3', 'a merged board takes its main board\'s employer');
+      assert.equal(t.displayNames, 2);
+      assert.deepEqual((await q('SELECT display_name FROM employers ORDER BY display_name')).rows.map((r) => r.display_name),
+        ['Coherent', 'Stripe'], "display names drop 'Corp.'");
 
       // A later phase set the name; a board rename must not overwrite it.
       await q("UPDATE employers SET name = 'Coherent', name_source = 'clean' WHERE key LIKE 'host:%'");
       await q("UPDATE companies SET company_name = 'Coherent Corporation' WHERE id = 1");
       const again = await assignEmployers(q, { apply: true });
-      assert.deepEqual([again.created, again.refreshed, again.pointed, again.merged], [0, 0, 0, 0]);
+      assert.deepEqual([again.created, again.refreshed, again.pointed, again.merged, again.displayNames], [0, 0, 0, 0, 0]);
       assert.equal((await q("SELECT name FROM employers WHERE key LIKE 'host:%'")).rows[0].name, 'Coherent');
     } finally {
       await q(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});

@@ -17,7 +17,7 @@ test('careerplug: the uploaded logo, never the og:image art; the website link th
     <a href="http://www.handymanconnection.com/mason">www.handymanconnection.com</a>
     <a href="https://www.facebook.com/careerplug">Facebook</a>`;
   assert.deepEqual(extract('careerplug', html, { url: 'https://handymanbutl-career-com.careerplug.com/account', name: 'Handyman Connection of Mason, OH' }),
-    { logo: 'https://d2zpdrfrohaf9r.cloudfront.net/system/logos/8768/original/H.png?1', website: 'handymanconnection.com', evidence: 'link names host' });
+    { logo: 'https://d2zpdrfrohaf9r.cloudfront.net/system/logos/8768/original/H.png?1', website: 'handymanconnection.com', evidence: 'link names host', name: null });
   assert.equal(extract('careerplug', '<meta property="og:image" content="https://x/cplook/a.png">', { url: 'https://a.careerplug.com/' }).logo, null);
 });
 
@@ -72,8 +72,8 @@ test('Postgres: apply fills empty logos and guessed websites, refuses shared byt
     try {
       await q(`CREATE SCHEMA ${schema}`);
       await q(`SET search_path = ${schema}`);
-      await q('CREATE TABLE companies (id int PRIMARY KEY, employer_id int, company_name text, logo_url text, index_dirty_at timestamp)');
-      for (const v of ['0017', '0019']) for (const s of load(DIR).find((m) => m.version === v).statements) await q(s);
+      await q('CREATE TABLE companies (id int PRIMARY KEY, employer_id int, company_name text, logo_url text, index_dirty_at timestamp, last_crawl_jobs int)');
+      for (const v of ['0017', '0019', '0020']) for (const s of load(DIR).find((m) => m.version === v).statements) await q(s);
       await q(`INSERT INTO employers (id, key, logo_url, logo_source, domain, domain_source) VALUES
         (1, 'board:1', NULL, NULL, 'acme.com', 'board'),          -- guessed site: replaced
         (2, 'board:2', 'https://kept/logo.png', 'board', 'beta.io', 'board_page'),
@@ -91,11 +91,32 @@ test('Postgres: apply fills empty logos and guessed websites, refuses shared byt
       assert.equal((await q("SELECT count(*)::int n FROM employers WHERE logo_source = 'board_page'")).rows[0].n, 0, 'dry run writes nothing');
       const t = await applyBoardPageFacts(q, { apply: true, sleep: async () => {} });
       // Board 2 takes its own page logo although its employer kept a logo from elsewhere.
-      assert.deepEqual(t.written, { employerLogos: 1, employerWebsites: 1, boardLogos: 2 });
+      assert.deepEqual(t.written, { employerLogos: 1, employerWebsites: 1, employerNames: 0, boardLogos: 2 });
       // A rerun after the employer write landed still fills a board logo the first run did not reach.
       await q('UPDATE companies SET logo_url = NULL WHERE id = 1');
       const again = await applyBoardPageFacts(q, { apply: true, sleep: async () => {} });
-      assert.deepEqual(again.written, { employerLogos: 0, employerWebsites: 0, boardLogos: 1 });
+      assert.deepEqual(again.written, { employerLogos: 0, employerWebsites: 0, employerNames: 0, boardLogos: 1 });
+
+      // Phase 2.4 names: a weak board-sourced name takes the page name when it matches the board;
+      // a good name, a name another source set, and a page name for some other business are kept.
+      await q(`INSERT INTO employers (id, key, name, name_source) VALUES (7, 'board:7', '0005a0af-b8ae-4a24-9ae3-458109fffbda', 'board'),
+        (8, 'board:8', 'proslide', 'board'), (9, 'board:9', 'foodlabs', 'board'), (10, 'board:10', 'Acme Corp', 'board'),
+        (11, 'board:11', 'leepforward', 'clean')`);
+      await q(`INSERT INTO companies (id, employer_id, company_name) VALUES (7,7,'0005a0af-b8ae-4a24-9ae3-458109fffbda'),
+        (8,8,'proslide'),(9,9,'foodlabs'),(10,10,'Acme Corp'),(11,11,'leepforward')`);
+      await q(`INSERT INTO board_page_facts (company_id, ats, name) VALUES (7, 'paylocity', 'Woodmans Inc'),
+        (8, 'bamboohr', 'Proslide Technology'), (9, 'teamtailor', 'Atlantic.vc'), (10, 'teamtailor', 'Acme Corporation'),
+        (11, 'bamboohr', 'LEEP Forward')`);
+      const n = await applyBoardPageFacts(q, { apply: true, sleep: async () => {} });
+      assert.equal(n.written.employerNames, 2);
+      assert.equal(n.namesUnmatched, 1);
+      assert.deepEqual((await q('SELECT id, name, display_name, name_source FROM employers WHERE id >= 7 ORDER BY id')).rows, [
+        { id: 7, name: 'Woodmans Inc', display_name: 'Woodmans', name_source: 'board_page' },
+        { id: 8, name: 'Proslide Technology', display_name: 'Proslide Technology', name_source: 'board_page' },
+        { id: 9, name: 'foodlabs', display_name: null, name_source: 'board' },
+        { id: 10, name: 'Acme Corp', display_name: null, name_source: 'board' },
+        { id: 11, name: 'leepforward', display_name: null, name_source: 'clean' },
+      ]);
       const e = (await q('SELECT id, logo_url, logo_source, domain, domain_source FROM employers WHERE id IN (1,2) ORDER BY id')).rows;
       assert.deepEqual(e[0], { id: 1, logo_url: 'https://cdn/acme.png', logo_source: 'board_page', domain: 'acmecorp.com', domain_source: 'board_page' });
       assert.deepEqual(e[1], { id: 2, logo_url: 'https://kept/logo.png', logo_source: 'board', domain: 'beta.io', domain_source: 'board_page' });

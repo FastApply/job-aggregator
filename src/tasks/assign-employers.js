@@ -12,6 +12,7 @@
  * queues no search re-index.
  */
 const { employerKeys, hostOf, isPlatformHost } = require('../utils/employer-key');
+const { displayName } = require('../utils/display-name');
 
 const BOARDS_SQL = `
   SELECT id, company_name, domain, career_url, logo_url, employer_id, coalesce(last_crawl_jobs, 0) AS jobs
@@ -50,7 +51,7 @@ async function assignEmployers(q, { apply = false, log = () => {} } = {}) {
   const byKey = new Map(existing.map((e) => [e.key, e]));
 
   const totals = { boards: boards.length, employers: groups.size, multiBoard: 0, toCreate: 0, toRefresh: 0,
-    boardsToPoint: 0, created: 0, refreshed: 0, pointed: 0, merged: 0 };
+    boardsToPoint: 0, created: 0, refreshed: 0, pointed: 0, merged: 0, displayNames: 0 };
   const create = [], refresh = [];
   for (const [key, members] of groups) {
     if (members.length > 1) totals.multiBoard++;
@@ -113,9 +114,29 @@ async function assignEmployers(q, { apply = false, log = () => {} } = {}) {
                         WHERE c.canonical_id = main.id AND c.employer_id IS DISTINCT FROM main.employer_id`);
     totals.merged = m.rowCount;
   }
+  totals.displayNames = await refreshDisplayNames(q, { apply });
   log(`employers: ${totals.employers} for ${totals.boards} boards (${totals.multiBoard} with 2+ boards); `
     + `create ${totals.toCreate}, refresh ${totals.toRefresh}, point ${totals.boardsToPoint}`);
   return totals;
 }
 
-module.exports = { assignEmployers, employerValues };
+/**
+ * Phase 2.4: employers.display_name = displayName(name) (src/utils/display-name.js) wherever it
+ * differs. Returns how many differ (dry) or were written (apply). Reads every employer once: ~415k
+ * short rows, fine for an hourly pass; the update touches only changed rows.
+ */
+async function refreshDisplayNames(q, { apply = false } = {}) {
+  const { rows } = await q('SELECT id, name, display_name FROM employers');
+  const changed = rows.map((e) => ({ id: e.id, dn: displayName(e.name) })).filter((x, i) => x.dn !== rows[i].display_name);
+  if (!apply) return changed.length;
+  let n = 0;
+  for (const part of chunks(changed)) {
+    const r = await q(`UPDATE employers e SET display_name = v.dn FROM unnest($1::int[], $2::text[]) AS v(id, dn)
+                        WHERE e.id = v.id AND e.display_name IS DISTINCT FROM v.dn`,
+      [part.map((x) => x.id), part.map((x) => x.dn)]);
+    n += r.rowCount;
+  }
+  return n;
+}
+
+module.exports = { assignEmployers, employerValues, refreshDisplayNames };
