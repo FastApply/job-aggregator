@@ -66,6 +66,14 @@ test('placeholder labels are not names', () => {
   const { isPlaceholderName } = require('../src/utils/display-name');
   for (const p of ['DO NOT USE', 'Do Not Use', 'All Jobs - DO NOT USE', 'DO NOT USE - All Job Postings', "Don't use", 'All', 'Default', 'all jobs'])
     assert.equal(isPlaceholderName(p), true, p);
+  // Shown as no name (null), counted weak so a better source can replace it; a tagged real name keeps the name.
+  for (const p of ['DO NOT USE', 'Z. Do Not Use', 'Default', 'All Current Openings', 'Confidential (Do Not Use)']) {
+    assert.equal(displayName(p), null, p);
+    assert.equal(isWeakName(p), true, p);
+  }
+  assert.equal(displayName('DO NOT USE - Keolis Canada'), 'Keolis Canada');
+  assert.equal(displayName('BDO Norge (DEMO FROM SALES PROCESS - DO NOT USE)'), 'BDO Norge');
+  assert.equal(pageNameMatches('Foster Farms', 'Default'), true, 'a placeholder board name is no evidence against the page');
   for (const n of ['ALLWEST Testing and Engineering', 'Old Fort Banking Co', 'Test Equipment Distributors', 'Allstate', 'Default Gear', 'Main Street Bank'])
     assert.equal(isPlaceholderName(n), false, n);
 });
