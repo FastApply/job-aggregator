@@ -290,8 +290,10 @@ async function applyBoardPageFacts(q, { ats = SUPPORTED, apply = false, maxShare
     }
     // Busiest board first: its page names the employer.
     if (r.page_name && !names.has(r.employer_id) && (r.name_source == null || r.name_source === 'board')
-        && isWeakName(r.employer_name) && displayName(r.page_name)) {
-      if (isPlaceholderName(r.page_name) || isPlaceholderName(displayName(r.page_name))) totals.namesPlaceholder++;
+        && isWeakName(r.employer_name)) {
+      // displayName is null for a placeholder ('DO NOT USE', 'Default') and for no name at all.
+      const dn = displayName(r.page_name);
+      if (!dn) { if (isPlaceholderName(r.page_name) || /\bdo\s*n[o']?t\s+use\b/i.test(r.page_name)) totals.namesPlaceholder++; }
       else if (pageNameMatches(r.page_name, r.company_name)) names.set(r.employer_id, r.page_name);
       else totals.namesUnmatched++;
     }

@@ -11,8 +11,9 @@
  * companies.employer_id is not a column companies_mark_index_dirty watches, so assigning it
  * queues no search re-index.
  */
-const { employerKeys, hostOf, isPlatformHost } = require('../utils/employer-key');
-const { displayName } = require('../utils/display-name');
+const { employerKeys, hostOf } = require('../utils/employer-key');
+const { displayName, isPlaceholderName } = require('../utils/display-name');
+const { isEmployerHost } = require('../enrich/board-page');
 
 const BOARDS_SQL = `
   SELECT id, company_name, domain, career_url, logo_url, employer_id, coalesce(last_crawl_jobs, 0) AS jobs
@@ -27,13 +28,16 @@ const chunks = (list) => {
 
 /**
  * Pure. Members of one employer -> the board-sourced values: the busiest board's name (else the
- * first named one), its domain when that is the employer's own website (not a job platform), and
- * the first logo in the same order.
+ * first named one; a placeholder such as 'DO NOT USE' or 'Default' only when no board has a real
+ * name), its domain when that is the employer's own website (isEmployerHost: not a job platform,
+ * social or sign-in host, which retractNonEmployerDomains clears and this pass must not put back),
+ * and the first logo in the same order.
  */
 function employerValues(members) {
   const sorted = [...members].sort((a, b) => b.jobs - a.jobs || a.id - b.id);
-  const named = sorted.find((m) => String(m.company_name || '').trim());
-  const site = sorted.map((m) => hostOf(m.domain)).find((h) => h && !isPlatformHost(h)) || null;
+  const names = sorted.filter((m) => String(m.company_name || '').trim());
+  const named = names.find((m) => !isPlaceholderName(m.company_name)) || names[0];
+  const site = sorted.map((m) => hostOf(m.domain)).find((h) => isEmployerHost(h)) || null;
   const logo = sorted.find((m) => m.logo_url)?.logo_url || null;
   return { name: named ? named.company_name.trim() : null, domain: site, logo_url: logo };
 }

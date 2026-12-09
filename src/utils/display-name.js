@@ -72,6 +72,9 @@ function unslug(s) {
 function displayName(raw) {
   let s = String(raw == null ? '' : raw).replace(/[®™©]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s || UUIDISH.test(s) || /^[\d\s_\-.#]+$/.test(s)) return null;
+  // A "do not use" tag around a real name: 'DO NOT USE - Keolis Canada', 'BDO Norge (DEMO ... - DO NOT USE)'.
+  s = s.replace(/^do\s*n[o']?t\s+use\s*[-\u2013\u2014:|]\s*/i, '').replace(/\s*\([^()]*\bdo\s*n[o']?t\s+use\b[^()]*\)\s*$/i, '')
+    .replace(/\s*[-\u2013\u2014:|]\s*do\s*n[o']?t\s+use\s*$/i, '').trim();
   // "X dba Y": the business people know is Y ('4595 Food Market Corp dba Josephs Classic Market').
   const dba = s.match(/\s(?:dba|d\/b\/a|d\.b\.a\.?|doing business as)\s+(.{2,})$/i);
   if (dba && /[A-Za-z]{2}/.test(dba[1])) s = dba[1].trim();
@@ -95,6 +98,7 @@ function displayName(raw) {
     if (s === before) break;
   }
   s = slug ? unslug(s.replace(/\s+/g, '-')) : unshout(s);
+  if (isPlaceholderName(s)) return null;                             // 'DO NOT USE', 'Default'
   if ((slug || careersCut) && /^[a-z][a-z0-9]{2,}$/.test(s)) s = s.charAt(0).toUpperCase() + s.slice(1);   // careers-rockwood
   return s.length >= 2 ? s : null;
 }
@@ -103,7 +107,7 @@ function displayName(raw) {
 function isWeakName(name) {
   const s = String(name == null ? '' : name).trim();
   if (!s) return true;
-  if (UUIDISH.test(s) || /^[\d\s_\-.#]+$/.test(s)) return true;
+  if (UUIDISH.test(s) || /^[\d\s_\-.#]+$/.test(s) || isPlaceholderName(s) || displayName(s) == null) return true;
   if (/^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/.test(s)) return true;      // proslide, career-serviceone
   return CAREERS_HEAD.test(s) && displayName(s) !== s;
 }
@@ -115,7 +119,7 @@ function isWeakName(name) {
 function isPlaceholderName(name) {
   const s = String(name == null ? '' : name).trim();
   return /\bdo\s*n[o']?t\s+use\b/i.test(s)
-    || /^(?:all|default|main|general|none|n\/?a|tbd|all (?:jobs|positions|openings|job postings)|test(?: company| account)?)$/i.test(s);
+    || /^(?:all|default|main|general|none|n\/?a|tbd|confidential|all (?:jobs|positions|openings|job postings)|test(?: company| account)?)$/i.test(s);
 }
 
 const compact = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -130,7 +134,7 @@ function pageNameMatches(pageName, current) {
   const p = compact(displayName(pageName));
   if (p.length < 2) return false;
   const cur = String(current == null ? '' : current).trim();
-  if (!cur || UUIDISH.test(cur) || /^[\d\s_\-.#]+$/.test(cur)) return true;
+  if (!cur || UUIDISH.test(cur) || /^[\d\s_\-.#]+$/.test(cur) || isPlaceholderName(cur)) return true;
   // Teamtailor slugs can end in a creation stamp: iki-1732802603.
   const c = compact(cur.replace(/[-_]\d{8,}$/, '')).replace(/^(?:external)?(?:careers?|jobs?|karriere)/, '');
   if (c.length < 4 || p.length < 4) return c === p;
