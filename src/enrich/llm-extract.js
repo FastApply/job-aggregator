@@ -2,7 +2,7 @@
 /**
  * One LLM call per job that reads the posting and returns every enrichment field at once:
  * salary, seniority, years of experience, visa, workplace and remote scope, employment type,
- * job function, occupation (ISCO-08) and key skills.
+ * job function, occupation, minimum education, credentials and key skills.
  *
  * One call, not one per field: the description is most of the cost, and paying for it once is
  * what makes a 6M-job backfill affordable. Adding a field later means paying for the backfill
@@ -19,7 +19,12 @@
 const { htmlToText } = require('../utils/html');
 const { annualiseSalary } = require('../utils/salary');
 
-const PROMPT_VERSION = 'extract-v1';
+// extract-v2 (2026-12-10): skills as two name lists instead of one object each (skills were ~75%
+// of output tokens), no ISCO code (no model, not even qwen4-max, coded occupations consistently;
+// titles are mapped to ESCO instead), credentials and minimum education split out of skills
+// (degrees, licences and clearances are filters, not skills), and explicit rules for supervisory
+// titles, where v1 disagreed most.
+const PROMPT_VERSION = 'extract-v2';
 
 // The posting text is capped so one giant page cannot blow the budget. Pay and benefits usually
 // sit near the end, so the cap keeps the head and the tail and drops the middle.
@@ -30,6 +35,7 @@ const EXPERIENCE = ['internship', 'entry', 'mid', 'senior', 'lead', 'executive']
 const WORKPLACE = ['remote', 'hybrid', 'onsite'];
 const EMPLOYMENT = ['full_time', 'part_time', 'contract', 'temporary', 'internship', 'volunteer'];
 const INTERVALS = ['hourly', 'daily', 'weekly', 'monthly', 'yearly'];
+const EDUCATION = ['none', 'high_school', 'vocational', 'associate', 'bachelor', 'master', 'doctorate'];
 const JOB_FUNCTIONS = [
   'Software Engineering', 'Data & AI', 'Product Management', 'Design', 'IT & Infrastructure', 'Security',
   'Sales', 'Marketing', 'Customer Service', 'Operations & Logistics', 'Finance & Accounting', 'HR & Recruiting',
@@ -38,31 +44,36 @@ const JOB_FUNCTIONS = [
   'Media & Communications', 'Consulting & Strategy', 'Executive Management', 'Other',
 ];
 
-const SYSTEM = `You extract structured facts from one job posting. Reply with ONE JSON object and nothing else.
+const SYSTEM = `You extract structured facts from one job posting. Reply with ONE compact JSON object (no indentation, no line breaks) and nothing else.
 Use null whenever the posting does not say. Never guess salary or visa facts.
 
-{
- "salary": null | {"min": number|null, "max": number|null, "currency": "ISO 4217 code", "interval": ${INTERVALS.map((v) => `"${v}"`).join('|')}, "quote": "exact text from the posting that states the pay"},
- "experience_level": ${EXPERIENCE.map((v) => `"${v}"`).join('|')}|null,
- "years_experience_min": integer|null,
- "visa_sponsorship": "yes"|"no"|null,
- "visa_quote": "exact text from the posting about visas or work authorization"|null,
- "workplace": ${WORKPLACE.map((v) => `"${v}"`).join('|')}|null,
- "remote_scope": "worldwide"|"restricted"|null,
- "remote_countries": ["ISO 3166-1 alpha-2 codes where remote work is allowed"],
- "employment_type": ${EMPLOYMENT.map((v) => `"${v}"`).join('|')}|null,
- "job_function": one of ${JSON.stringify(JOB_FUNCTIONS)},
- "occupation": {"title": "standard occupation name in English", "isco08": "4-digit ISCO-08 unit group code"},
- "key_skills": [{"name": "skill in English, short canonical form", "required": true|false, "years": integer|null}]
-}
+{"salary":null|{"min":number|null,"max":number|null,"currency":"ISO 4217","interval":${INTERVALS.map((v) => `"${v}"`).join('|')},"quote":"exact pay text from the posting"},
+"experience_level":${EXPERIENCE.map((v) => `"${v}"`).join('|')}|null,
+"years_experience_min":integer|null,
+"education_min":${EDUCATION.map((v) => `"${v}"`).join('|')}|null,
+"credentials":["licences, certifications, clearances, degrees in a named field"],
+"visa_sponsorship":"yes"|"no"|null,
+"visa_quote":"exact text about visas or work authorization"|null,
+"workplace":${WORKPLACE.map((v) => `"${v}"`).join('|')}|null,
+"remote_scope":"worldwide"|"restricted"|null,
+"remote_countries":["ISO 3166-1 alpha-2"],
+"employment_type":${EMPLOYMENT.map((v) => `"${v}"`).join('|')}|null,
+"job_function":one of ${JSON.stringify(JOB_FUNCTIONS)},
+"occupation":"standard occupation name in English",
+"skills_required":["skill"],
+"skills_preferred":["skill"]}
 
 Rules:
-- salary: only pay for THIS job stated in the posting. Numbers as plain numbers (85000, not "85k"). Ignore equity, bonus-only and benefits figures. The quote must be copied exactly, in the posting's language.
-- experience_level: from the title and stated requirements. Senior/Staff = senior; Lead/Principal/Head/Manager of a team = lead; Director/VP/C-level = executive; Junior/Graduate/I = entry.
-- visa_sponsorship: "yes" only if the posting says it sponsors or supports visas or work permits; "no" only if it says it does not, or requires existing authorization with no sponsorship. Otherwise null.
-- workplace/remote_scope: "worldwide" only if remote from anywhere with no country or region limit.
-- key_skills: 5 to 15 concrete skills, tools, technologies, certifications or domain knowledge the job needs. No soft traits like "team player". required=false for "nice to have"/"preferred".
-- Write skills and occupation in English even when the posting is in another language.`;
+- salary: only pay for THIS job stated in the posting. Plain numbers (85000, not "85k"). Ignore equity, bonus-only and benefit figures. Copy the quote exactly, in the posting's language.
+- experience_level: internship; entry (junior, graduate, trainee, level I, no experience needed); mid; senior (senior, staff, level III+, 5+ years as an individual contributor); lead (supervises people: team lead, shift lead, supervisor, foreman, assistant manager, store/restaurant manager, manager of a team, principal, head of a small function); executive (director, VP, C-level, head of a large function).
+- education_min: the lowest education the posting REQUIRES ("or equivalent experience" still counts); "none" only if it says no degree or diploma is needed.
+- credentials: required licences, certifications, security clearances and degrees in a specific field, short names ("CDL Class A", "RN license", "Top Secret clearance", "BSc Computer Science"). Not skills.
+- visa_sponsorship: "yes" only if the posting says it sponsors or supports visas or work permits; "no" only if it says it does not, or requires existing authorization with no sponsorship.
+- workplace: "remote"/"hybrid"/"onsite" when the posting or title says so; otherwise "onsite" when the work is physical or in person by nature (store, restaurant, hospital, clinic, warehouse, plant, site, school, vehicle, care home); null only when it could be done remotely and the posting does not say.
+- employment_type: from the posting or the title ("Full Time", "FT", "Part-Time", "PRN"/"per diem" = part_time, "Seasonal" = temporary).
+- remote_scope: "worldwide" only if remote from anywhere with no country or region limit.
+- skills: 5 to 15 in total. Concrete skills, tools, technologies, methods and domain knowledge, short canonical English names ("Python", "Forklift operation", "Inventory management"). No soft traits ("team player", "communication"), no credentials. skills_preferred for "nice to have"/"preferred".
+- Write occupation and skills in English even when the posting is in another language.`;
 
 const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
@@ -167,27 +178,39 @@ function parseExtraction(content, text) {
   f.job_function = oneOf(o.job_function, JOB_FUNCTIONS);
   if (o.job_function && !f.job_function) issues.push('job_function:unknown');
 
-  const occ = o.occupation && typeof o.occupation === 'object' ? o.occupation : {};
-  const isco = String(occ.isco08 || '').trim();
-  f.occupation = {
-    title: squash(occ.title).slice(0, 120) || null,
-    isco08: /^\d{4}$/.test(isco) ? isco : null,
-  };
-  if (occ.isco08 && !f.occupation.isco08) issues.push('occupation:isco');
+  // occupation: a title string (v2) or { title, isco08 } (v1; the code is no longer trusted or kept).
+  const occTitle = typeof o.occupation === 'string' ? o.occupation : o.occupation?.title;
+  f.occupation = { title: squash(occTitle).slice(0, 120) || null };
 
+  f.education_min = oneOf(o.education_min, EDUCATION);
+  const cleanList = (arr, max) => {
+    const seen = new Set();
+    return (Array.isArray(arr) ? arr : [])
+      .map((x) => squash(typeof x === 'string' ? x : x?.name).slice(0, 80))
+      .filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()))
+      .slice(0, max);
+  };
+  f.credentials = cleanList(o.credentials, 10);
+
+  // Skills: two name lists (v2) or [{ name, required, years }] (v1). Same shape out either way.
+  let skills;
+  if (Array.isArray(o.skills_required) || Array.isArray(o.skills_preferred)) {
+    skills = [...cleanList(o.skills_required, 20).map((name) => ({ name, required: true })),
+      ...cleanList(o.skills_preferred, 20).map((name) => ({ name, required: false }))];
+  } else {
+    skills = (Array.isArray(o.key_skills) ? o.key_skills : [])
+      .map((k) => (typeof k === 'string' ? { name: k } : k || {}))
+      .map((k) => ({ name: squash(k.name).slice(0, 80), required: k.required !== false }));
+  }
   const seen = new Set();
-  f.key_skills = (Array.isArray(o.key_skills) ? o.key_skills : [])
-    .map((k) => (typeof k === 'string' ? { name: k } : k || {}))
-    .map((k) => ({ name: squash(k.name).slice(0, 80), required: k.required !== false, years: Number.isInteger(num(k.years)) && num(k.years) <= 40 ? num(k.years) : null }))
-    .filter((k) => k.name && !seen.has(k.name.toLowerCase()) && seen.add(k.name.toLowerCase()))
-    .slice(0, 20);
+  f.key_skills = skills.filter((k) => k.name && !seen.has(k.name.toLowerCase()) && seen.add(k.name.toLowerCase())).slice(0, 20);
   if (!f.key_skills.length) issues.push('skills:none');
 
   return { fields: f, issues };
 }
 
 /** Extract one job. Returns { fields, issues, usage, costUsd, model, promptVersion, raw }; raw is the model's text, for audit. */
-async function extractJob(llm, job, { model, maxTokens = 900 } = {}) {
+async function extractJob(llm, job, { model, maxTokens = 700 } = {}) {
   const text = postingText(job);
   const { content, usage, costUsd } = await llm.chat({ model, messages: buildMessages(job, text), json: true, maxTokens });
   const { fields, issues } = parseExtraction(content, `${job.title || ''} ${job.location || ''} ${text}`);
@@ -196,5 +219,5 @@ async function extractJob(llm, job, { model, maxTokens = 900 } = {}) {
 
 module.exports = {
   extractJob, buildMessages, parseExtraction, postingText, capText, quoteFound, amountInQuote,
-  PROMPT_VERSION, JOB_FUNCTIONS, EXPERIENCE, MAX_CHARS,
+  PROMPT_VERSION, JOB_FUNCTIONS, EXPERIENCE, EDUCATION, MAX_CHARS,
 };
