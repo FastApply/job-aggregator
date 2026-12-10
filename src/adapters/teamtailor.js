@@ -15,6 +15,7 @@
 const CAP_HINT = 100;
 const { countriesFromLocation } = require('../utils/location-countries');
 const { remoteRegionCountries } = require('../utils/remote-regions');
+const { unescapeHtmlOnce } = require('../utils/html');
 
 const stripCdata = (s) => String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
 const tag = (block, name) => {
@@ -89,7 +90,8 @@ async function fetchJobs(clientname) {
       salary_max: null,
       salary_currency: null,
       salary_interval: null,
-      description: tag(block, 'description') || null, // full — no backfill needed
+      // full — no backfill needed. Outside CDATA the feed XML-escapes the HTML; undo that layer.
+      description: unescapeHtmlOnce(tag(block, 'description')) || null,
       url: tag(block, 'link'),
       posted_at: tag(block, 'pubDate') || null,
       raw_data: { guid },
