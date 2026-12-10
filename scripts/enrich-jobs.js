@@ -34,19 +34,15 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const zlib = require('zlib');
-const readline = require('readline');
+const { readJsonl, toJsonLine } = require('../src/utils/jsonl');
 const { buildMessages, parseExtraction, capText, PROMPT_VERSION } = require('../src/enrich/llm-extract');
 const { modelInfo } = require('../src/llm/prices');
 
 const arg = (name, dflt) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : dflt; };
 const DAY = 86400000;
 
-async function* readExport(file) {
-  const input = fs.createReadStream(file).pipe(zlib.createGunzip());
-  const rl = readline.createInterface({ input, crlfDelay: Infinity });
-  for await (const line of rl) if (line) yield JSON.parse(line);
-}
+// Split on "\n" only: readline also breaks on U+2028/U+2029 inside job text (src/utils/jsonl.js).
+const readExport = (file) => readJsonl(file);
 
 /** Pass 1: which descriptions to enrich, newest first. Returns [{ sha1, jobId, firstSeen }]. */
 async function selectDescriptions(rows, { confirmedDays = 3, minChars = 300, known = new Set(), limit = Infinity } = {}) {
@@ -74,7 +70,7 @@ async function selectDescriptions(rows, { confirmedDays = 3, minChars = 300, kno
 
 /** One batch request line (Alibaba Model Studio, OpenAI-compatible batch format). */
 function batchLine(job, { model = 'qwen-flash', maxTokens = 900 } = {}) {
-  return JSON.stringify({
+  return toJsonLine({
     custom_id: job.description_sha1,
     method: 'POST',
     url: '/v1/chat/completions',
@@ -194,7 +190,7 @@ async function main() {
         const job = jobs.get(chosen[i++].sha1);
         try {
           const { content, usage } = await llm.chat({ model, messages: buildMessages(job, capText(job.description)), json: true, maxTokens: 900 });
-          fs.appendFileSync(outFile, JSON.stringify({ custom_id: job.description_sha1, response: { status_code: 200, body: { model, choices: [{ message: { content } }], usage } }, error: null }) + '\n');
+          fs.appendFileSync(outFile, toJsonLine({ custom_id: job.description_sha1, response: { status_code: 200, body: { model, choices: [{ message: { content } }], usage } }, error: null }) + '\n');
         } catch (err) {
           if (err instanceof LlmBudgetError) { stop = err; return; }
           fs.appendFileSync(outFile, JSON.stringify({ custom_id: job.description_sha1, response: null, error: { message: err.message } }) + '\n');

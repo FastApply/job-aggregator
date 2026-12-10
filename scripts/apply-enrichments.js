@@ -10,16 +10,15 @@
  * texts that have an enrichment. Dry run by default: prints what would be written.
  */
 const fs = require('fs');
-const zlib = require('zlib');
-const readline = require('readline');
+const { readJsonl } = require('../src/utils/jsonl');
 const { Pool } = require('pg');
 const { applyEnrichments, seedHashes } = require('../src/tasks/apply-enrichments');
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 
+// Split on "\n" only (src/utils/jsonl.js); keep just what seeding reads.
 async function* readExport(file) {
-  const rl = readline.createInterface({ input: fs.createReadStream(file).pipe(zlib.createGunzip()), crlfDelay: Infinity });
-  for await (const line of rl) if (line) { const r = JSON.parse(line); yield { id: r.id, description_sha1: r.description_sha1 }; }
+  for await (const r of readJsonl(file)) yield { id: r.id, description_sha1: r.description_sha1 };
 }
 
 async function main() {
