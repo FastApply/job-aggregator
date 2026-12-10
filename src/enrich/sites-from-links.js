@@ -20,7 +20,7 @@ const RECRUITING_LABEL = /jobs|careers?|hiring|recruit|talent|workingat|workat|j
 const GENERIC_TLD = /\.(?:com|org|net|edu|gov|int|io|co|ai)$/;
 
 // Words a company domain adds to its name without naming another organisation.
-const FILLER = ['inc', 'llc', 'ltd', 'corp', 'co', 'group', 'holdings', 'global', 'usa', 'us', 'uk', 'hq', 'online',
+const FILLER = ['inc', 'llc', 'ltd', 'corp', 'co', 'at', 'of', 'group', 'holdings', 'global', 'usa', 'us', 'uk', 'hq', 'online',
   'company', 'companies', 'intl', 'international', 'the', 'and', 'na', 'america', 'americas', 'worldwide', 'plc', 'ag', 'gmbh', 'sa',
   // What the business is, which a domain often spells out ("pacificsmilesdental", "latticesemi",
   // "vanderbilthealth", "dallascityhall"); never enough alone, the name must still be there.
@@ -29,12 +29,17 @@ const FILLER = ['inc', 'llc', 'ltd', 'corp', 'co', 'group', 'holdings', 'global'
   'university', 'college', 'schools', 'church', 'law', 'insurance', 'consulting', 'pharma', 'bio', 'therapeutics', 'homes',
   'construction', 'hotels', 'resorts', 'restaurants', 'motors', 'auto', 'logistics', 'transport', 'industries', 'ind'];
 
+// Two letters a domain may add at its start or end: US state codes, common country codes, my/go.
+const EDGE_CODES = new Set(['al', 'ak', 'az', 'ar', 'ca', 'co', 'ct', 'de', 'dc', 'fl', 'ga', 'hi', 'id', 'il', 'in', 'ia', 'ks',
+  'ky', 'la', 'me', 'md', 'ma', 'mi', 'mn', 'ms', 'mo', 'mt', 'ne', 'nv', 'nh', 'nj', 'nm', 'ny', 'nc', 'nd', 'oh', 'ok', 'or', 'pa',
+  'ri', 'sc', 'sd', 'tn', 'tx', 'ut', 'vt', 'va', 'wa', 'wv', 'wi', 'wy', 'pr', 'uk', 'us', 'au', 'nz', 'ie', 'fr', 'es', 'it', 'nl',
+  'my', 'go']);
 const INITIALS_SKIP = new Set(['the', 'and', 'of', 'at', 'a', 'for', 'inc', 'llc', 'ltd', 'corp', 'co', 'plc', 'ag', 'gmbh', 'sa', 'lp']);
 
 /**
  * Is a domain label made only of the employer's name? Name words (and their prefixes, as
  * "health" in "healthcare"), the name's initials and filler words are removed from the label;
- * at most 2 unexplained characters may remain.
+ * at most 1 unexplained character may remain.
  */
 function labelFitsName(label, name) {
   const words = String(name || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -42,20 +47,29 @@ function labelFitsName(label, name) {
   if (!words.length) return false;
   // Initials skip legal suffixes and small words only ("Oregon Health & Science University" -> ohsu).
   const initials = words.filter((w) => !INITIALS_SKIP.has(w)).map((w) => w[0]).join('');
-  let rest = String(label).toLowerCase().replace(/[^a-z0-9]/g, '');
-  const pieces = [...new Set([...words, ...FILLER, initials.length >= 2 ? initials : null].filter(Boolean))].sort((a, b) => b.length - a.length);
-  for (let changed = true; changed && rest;) {
-    changed = false;
-    for (const p of pieces) if (rest.includes(p)) { rest = rest.replace(p, ''); changed = true; }
-    // A leading piece of a name word ("health" of "healthcare", "intl" style cuts) also counts.
-    for (const w of words) {
-      for (let k = w.length - 1; k >= (w.length >= 6 ? 3 : 4); k--) {
-        const pre = w.slice(0, k);
-        if (rest.includes(pre)) { rest = rest.replace(pre, ''); changed = true; break; }
-      }
-    }
+  const lab = String(label).toLowerCase().replace(/[^a-z0-9]/g, '');
+  // Everything a label may be made of, removed longest first: name words of 3+ letters and their
+  // leading parts ("health" of "healthcare", "coop" of "cooperative"), filler and business words,
+  // the initials. Short words never match inside a word: "A" and "M" of "Texas A&M" explained
+  // away letters of "museums" (texasmuseums.org passed for Texas A&M AgriLife).
+  const parts = new Set([...words.filter((w) => w.length >= 3), ...FILLER, ...(initials.length >= 2 ? [initials] : [])]);
+  for (const w of words) for (let k = w.length - 1; k >= (w.length >= 6 ? 3 : 4); k--) parts.add(w.slice(0, k));
+  const list = [...parts].sort((a, b) => b.length - a.length);
+  let rest = lab;
+  for (let hit = true; hit && rest;) {
+    hit = false;
+    for (const p of list) if (rest.includes(p)) { rest = rest.replace(p, ''); hit = true; break; }
   }
-  return rest.length <= 2;
+  const twoLetter = new Set(words.filter((w) => w.length === 2));
+  // One stray letter at most (ebaptisthealthcare). Two only as a place code or "my"/"go" at the very
+  // start or end (monarchnc, thurstoncountywa, mymarinhealth): two letters anywhere else already
+  // make another word (blackboxed.org for Black Box, thefeanimalhospital.com for an animal clinic).
+  if (rest.length <= 1) return true;
+  if (twoLetter.has(rest)) return true; // the name's own short word: bitsinglass, smarterhrsolutions
+  // ...or the initials of two consecutive name words: globalcu (Global Credit Union), horizonfc.
+  const sig = words.filter((w) => !INITIALS_SKIP.has(w));
+  const pairs = new Set(sig.slice(1).map((w, i) => sig[i][0] + w[0]));
+  return rest.length === 2 && (EDGE_CODES.has(rest) || pairs.has(rest)) && (lab.startsWith(rest) || lab.endsWith(rest));
 }
 
 /** registrable domain -> number of distinct target boards it links to. */
