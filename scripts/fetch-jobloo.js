@@ -392,10 +392,15 @@ async function writeJobs(rows) {
   const tuples = rows.map((r) => {
     const base = params.length;
     COLS.forEach((c) => params.push(r[c]));
-    return `(${COLS.map((_, i) => `$${base + i + 1}`).join(', ')}, NOW(), NOW())`;
+    // The stored row's id, or a new one only when there is none (see src/tasks/demand-crawl.js):
+    // the upsert would otherwise burn a 32-bit jobs.id for every row that already exists.
+    const ext = `$${base + COLS.indexOf('external_id') + 1}`;
+    const co = `$${base + COLS.indexOf('company_id') + 1}`;
+    const id = `COALESCE((SELECT id FROM jobs WHERE external_id = ${ext} AND company_id = ${co}), nextval('jobs_id_seq'))`;
+    return `(${id}, ${COLS.map((_, i) => `$${base + i + 1}`).join(', ')}, NOW(), NOW())`;
   });
   const { rowCount } = await withRetry('write', () => query(
-    `INSERT INTO jobs (${COLS.join(', ')}, first_seen_at, last_seen_at)
+    `INSERT INTO jobs (id, ${COLS.join(', ')}, first_seen_at, last_seen_at)
      VALUES ${tuples.join(', ')}
      ON CONFLICT (external_id, company_id) DO UPDATE SET
        -- GAP-FILL ONLY — the COALESCE order is reversed from src/db/repositories/jobs.js and

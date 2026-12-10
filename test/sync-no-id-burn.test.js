@@ -61,6 +61,15 @@ test('Postgres: re-syncing stored jobs leaves the id sequence where it was', { s
     for (let i = 0; i < 5; i++) await upsertJob({ ...mkt, title: `Analyst ${i}` }, c.id);
     assert.equal(await seq(), afterNew, 'marketplace re-sends draw no ids');
     assert.equal((await query("SELECT title FROM jobs WHERE external_id = 'workable_mkt_ABC1'")).rows[0].title, 'Analyst 4');
+
+    // Demand-crawl stores postings found through job feeds: a re-found posting draws no id either.
+    const { upsertNormalized } = require('../src/tasks/demand-crawl');
+    const posting = { externalId: 'lm-77', company: 'Acme', title: 'Engineer', location: 'Remote', source: 'liftmycv',
+      applyUrl: 'https://boards.greenhouse.io/acme/jobs/777', jobUrl: 'https://boards.greenhouse.io/acme/jobs/777', atsHint: 'greenhouse' };
+    assert.equal(await upsertNormalized(posting), 1, 'first sighting inserts');
+    const afterDemand = await seq();
+    for (let i = 0; i < 4; i++) assert.equal(await upsertNormalized({ ...posting, location: `Remote ${i}` }), 0);
+    assert.equal(await seq(), afterDemand, 'demand re-finds draw no ids');
   } finally {
     await db.closeDb().catch(() => {});
     if (savedUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = savedUrl;

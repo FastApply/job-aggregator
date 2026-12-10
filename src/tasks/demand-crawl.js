@@ -248,15 +248,20 @@ async function upsertNormalized(n) {
   const workplaceType = n.workplaceType === 'remote' ? feedRemoteTags(n).workplace_type : n.workplaceType;
   const tags = classifyJob({ title: n.title, location: n.location, description: n.description || '', workplace_type: workplaceType }) || {};
   const raw = JSON.stringify({ source: `demand_${n.source}`, applyUrl: n.jobUrl });
+  // The stored row's id, or nextval() only when there is none: INSERT ... ON CONFLICT draws the id
+  // default before it sees the conflict, so every re-found posting burned a jobs.id (32-bit; see
+  // syncForCompany in src/db/repositories/jobs.js). COALESCE evaluates nextval() lazily.
   const jRes = await query(
-    `INSERT INTO jobs (external_id, company_id, ats, title, location, workplace_type, description, url,
+    `INSERT INTO jobs (id, external_id, company_id, ats, title, location, workplace_type, description, url,
         posted_at, is_remote, remote_worldwide, experience_level, raw_data, first_seen_at, last_seen_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
+       VALUES (COALESCE((SELECT id FROM jobs WHERE external_id = ? AND company_id = ?), nextval('jobs_id_seq')),
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
      ON CONFLICT (external_id, company_id) DO UPDATE SET
        location = EXCLUDED.location, description = COALESCE(EXCLUDED.description, jobs.description),
        url = EXCLUDED.url, last_seen_at = NOW(), removed_at = NULL
      RETURNING (xmax = 0) AS inserted`,
-    [String(n.externalId), companyId, c.ats, n.title, n.location, workplaceType, n.description, n.jobUrl,
+    [String(n.externalId), companyId,
+      String(n.externalId), companyId, c.ats, n.title, n.location, workplaceType, n.description, n.jobUrl,
       n.postedAt, workplaceType === 'remote' || !!tags.is_remote, !!tags.remote_worldwide, tags.experience_level || null, raw]);
   return jRes.rows[0]?.inserted ? 1 : 0;
 }
