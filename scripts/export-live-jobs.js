@@ -24,6 +24,7 @@ const { Pool, types } = require('pg');
 types.setTypeParser(1114, (v) => `${v.replace(' ', 'T')}Z`);
 const { htmlToText } = require('../src/utils/html');
 const { descriptionSha1 } = require('../src/enrich/description-hash');
+const { toJsonLine } = require('../src/utils/jsonl');
 
 const arg = (name, dflt) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : dflt; };
 const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -71,7 +72,7 @@ async function main() {
     const lines = rows.map((r) => {
       const description = htmlToText(r.description);
       if (description) state.withDescription++;
-      return JSON.stringify({
+      return toJsonLine({
         ...r,
         description,
         description_sha1: descriptionSha1(r.description), // same hash the crawl upsert records
