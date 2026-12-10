@@ -420,6 +420,46 @@ async function runAssignEmployers() {
 }
 if (process.env.EMPLOYERS_ASSIGN === '1') setTimeout(runAssignEmployers, 9 * 60 * 1000);
 
+// Phase 3 daily lane (src/tasks/enrich-new-jobs.js): new job descriptions are enriched by the LLM
+// as they arrive, results stored, vocabulary grown and written to jobs. SPENDS MONEY, so it is off
+// unless ENRICH_NEW_JOBS=1, and stops at ENRICH_DAILY_BUDGET_USD (default 20) counted from the
+// database. Provider/model: LLM_PROVIDER (+ its key), ENRICH_MODEL (default qwen4-35b-a3b).
+async function runEnrichNewJobs() {
+  if (shuttingDown) return;
+  const { Client } = require('pg');
+  const client = new Client({ connectionString: process.env.DATABASE_URL,
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false, application_name: 'enrich-new-jobs' });
+  try {
+    await client.connect();
+    await client.query('SET statement_timeout = 0');
+    const q = (sql, params) => client.query(sql, params);
+    const { rows: [t] } = await q(`SELECT to_regclass('description_enrichments') IS NOT NULL AS e,
+      to_regclass('embedding_cache') IS NOT NULL AS c`);
+    if (!t.e || !t.c) logger.warn('enrich-new-jobs: apply migrations 0022-0026 first');
+    else {
+      const { createLlmClient } = require('../src/llm/client');
+      const { cachedEmbed } = require('../src/llm/embed-cache');
+      const budget = Number(process.env.ENRICH_DAILY_BUDGET_USD || 20);
+      const llm = createLlmClient({ budgetUsd: budget });
+      // Embeddings for skill-name placement; OpenRouter serves them today (Alibaba: text-embedding-v4).
+      let embed = null;
+      try {
+        const embedLlm = createLlmClient({ provider: process.env.EMBED_PROVIDER || 'openrouter', budgetUsd: 1 });
+        embed = cachedEmbed(q, embedLlm, { model: process.env.EMBED_MODEL || 'qwen3-embedding-8b' });
+      } catch (err) { logger.warn({ err: err.message }, 'enrich-new-jobs: no embedding provider, names resolve by label only'); }
+      const r = await require('../src/tasks/enrich-new-jobs').enrichNewJobs(q, {
+        llm, embed, model: process.env.ENRICH_MODEL || 'qwen4-35b-a3b', dailyBudgetUsd: budget,
+        maxTexts: parseInt(process.env.ENRICH_MAX_TEXTS_PER_RUN || '2000', 10),
+        log: (m) => logger.info(m),
+      });
+      logger.info(r, 'enrich-new-jobs pass done');
+    }
+  } catch (e) { logger.error({ err: e.message }, 'enrich-new-jobs error'); }
+  finally { await client.end().catch(() => {}); }
+  setTimeout(runEnrichNewJobs, 60 * 60 * 1000);
+}
+if (process.env.ENRICH_NEW_JOBS === '1') setTimeout(runEnrichNewJobs, 11 * 60 * 1000);
+
 // One live row per posting, kept that way (Phase 2.1b): a crawl that finds a job a feed already
 // holds, or a feed row for a job the crawler holds, makes a new pair every day (319 between two
 // passes on 2026-12-08). Once a day: retire feed twins (src/tasks/retire-feed-twins.js), then

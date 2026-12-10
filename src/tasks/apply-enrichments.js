@@ -75,14 +75,16 @@ async function loadNameMaps(q) {
   return { skills, occupations };
 }
 
-async function applyEnrichments(q, { apply = false, batch = 1000, maxOutbox = 40000, pollMs = 20000, maxJobs = Infinity,
+async function applyEnrichments(q, { apply = false, batch = 1000, maxOutbox = 40000, pollMs = 20000, maxJobs = Infinity, shas = null,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, names } = {}) {
   const maps = names || await loadNameMaps(q);
   const totals = { texts: 0, jobs: 0, written: 0, reindexed: 0, changed: Object.fromEntries([...WATCHED, 'job_function', 'skills', 'occupation'].map((k) => [k, 0])) };
   let last = '';
   for (;;) {
+    // shas: only these texts (the hourly run's new results); otherwise every stored result.
     const { rows: texts } = await q(`SELECT description_sha1, fields, enriched_at FROM description_enrichments
-      WHERE description_sha1 > $1 ORDER BY description_sha1 LIMIT $2`, [last, batch]);
+      WHERE description_sha1 > $1 ${shas ? 'AND description_sha1 = ANY($3::text[])' : ''}
+      ORDER BY description_sha1 LIMIT $2`, shas ? [last, batch, shas] : [last, batch]);
     if (!texts.length || totals.jobs >= maxJobs) break;
     last = texts[texts.length - 1].description_sha1;
     totals.texts += texts.length;
