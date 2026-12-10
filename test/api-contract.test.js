@@ -9,8 +9,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { formatJob } = require('../src/api/routes/jobs');
 
+// job_function .. credentials added in Phase 3 (additive: empty until a job is enriched).
 const EXPECTED_KEYS = ['id', 'external_id', 'title', 'department', 'location', 'workplace_type',
-  'employment_type', 'is_remote', 'remote_worldwide', 'visa_sponsorship', 'experience_level', 'url',
+  'employment_type', 'is_remote', 'remote_worldwide', 'visa_sponsorship', 'experience_level',
+  'job_function', 'occupation', 'skills', 'years_experience_min', 'education_min', 'credentials', 'url',
   'posted_at', 'ats', 'salary', 'company'];
 const EXPECTED_SALARY_KEYS = ['min', 'max', 'currency', 'interval', 'min_annual', 'max_annual'];
 // employer_id added in Phase 2.5 (additive: the employer behind the board; id stays the board).
@@ -80,4 +82,18 @@ test('the description is only included on request, and as plain text', () => {
   assert.ok(!/[<>]/.test(withDesc.description), 'HTML is stripped');
   assert.match(withDesc.description, /Build\s+pipelines/);
   assert.strictEqual(formatJob({ ...row, description: null }, true).description, null);
+});
+
+test('Phase 3 enrichment fields: empty values before enrichment, typed values after', () => {
+  const empty = formatJob(row);
+  assert.deepEqual([empty.job_function, empty.occupation, empty.skills, empty.years_experience_min, empty.education_min, empty.credentials],
+    [null, null, [], null, null, []]);
+  const job = formatJob({ ...row, job_function: 'Data & AI', occupation_id: 9, occupation_label: 'data engineer', occupation_isco08: '2511',
+    skill_names: ['Python', 'SQL'], years_experience_min: 5, education_min: 'bachelor', credentials: ['AWS Certified'] });
+  assert.equal(job.job_function, 'Data & AI');
+  assert.deepEqual(job.occupation, { id: 9, label: 'data engineer', isco08: '2511' });
+  assert.deepEqual(job.skills, ['Python', 'SQL']);
+  assert.strictEqual(job.years_experience_min, 5);
+  assert.equal(job.education_min, 'bachelor');
+  assert.deepEqual(job.credentials, ['AWS Certified']);
 });

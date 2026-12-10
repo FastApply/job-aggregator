@@ -68,6 +68,14 @@ async function health() {
  * Descriptions are deliberately NOT indexed: title/company/location metadata is ~573MB raw,
  * descriptions are an order of magnitude more, and they would change the plan we need.
  */
+// Phase 3 enrichment filters. Adding filterable attributes makes Meilisearch re-index every
+// document (~6.5M) and new document updates queue behind that task, so search freshness lags
+// until it finishes. ensureIndex() runs on every worker boot, so the change is behind a flag the
+// owner sets at a chosen time, not a side effect of a deploy. The fields ride in the documents
+// either way (toDocument); only filtering on them waits for the flag.
+const enrichmentFilters = process.env.MEILI_ENRICHMENT_FILTERS === '1';
+const ENRICHMENT_FILTERABLE = ['job_function', 'skills', 'education_min', 'occupation', 'years_experience_min'];
+
 async function ensureIndex() {
   if (!enabled) return null;
   await call('POST', '/indexes', { uid: INDEX, primaryKey: 'id' }).catch((err) => {
@@ -83,6 +91,7 @@ async function ensureIndex() {
       // salary_currency is filterable alongside it because no FX conversion happens, so an
       // amount without a currency would mix USD with INR.
       'salary_min_annual', 'salary_currency',
+      ...(enrichmentFilters ? ENRICHMENT_FILTERABLE : []),
     ],
     sortableAttributes: ['posted_ts', 'first_seen_ts'],
     // Match the board's ordering: freshness first. Meilisearch still applies its relevance
@@ -227,6 +236,13 @@ function toDocument(row) {
     company_domain: row.domain || null,
     company_ats_slug: row.ats_slug || null,
     company_logo_url: row.logo_url || null,
+    // Phase 3 enrichment (INDEX_ENRICH_SELECT). Empty until a job is enriched.
+    job_function: row.job_function || null,
+    occupation: row.occupation_label || null,
+    skills: row.skill_names || [],
+    years_experience_min: row.years_experience_min ?? null,
+    education_min: row.education_min || null,
+    credentials: row.credentials || [],
   };
 }
 
@@ -240,8 +256,15 @@ function toDocument(row) {
 const INDEX_COMPANY_SELECT = "coalesce(nullif(e.display_name, ''), c.company_name) AS company_name, c.domain, c.ats_slug, c.logo_url";
 const INDEX_COMPANY_JOIN = 'LEFT JOIN employers e ON e.id = c.employer_id';
 
+/** The enrichment columns every index writer selects, with INDEX_ENRICH_JOIN after the jobs table. */
+const INDEX_ENRICH_SELECT = `j.job_function, j.years_experience_min, j.education_min, j.credentials,
+  eo.label AS occupation_label,
+  (SELECT array_agg(s.name ORDER BY s.name) FROM skills s WHERE s.id = ANY(j.skill_ids)) AS skill_names`;
+const INDEX_ENRICH_JOIN = 'LEFT JOIN esco_occupations eo ON eo.id = j.occupation_id';
+
 module.exports = {
-  enabled, INDEX, HOST, INDEX_COMPANY_SELECT, INDEX_COMPANY_JOIN,
+  enabled, INDEX, HOST, INDEX_COMPANY_SELECT, INDEX_COMPANY_JOIN, INDEX_ENRICH_SELECT, INDEX_ENRICH_JOIN,
+  enrichmentFilters, ENRICHMENT_FILTERABLE,
   health, ensureIndex, addDocuments, deleteDocuments, search, multiSearch, stats, toDocument, call,
   indexEmploymentType, INTERNSHIP_TITLE,
 };

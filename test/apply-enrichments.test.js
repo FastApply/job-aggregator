@@ -7,6 +7,7 @@ const { planJobUpdate, applyEnrichments, seedHashes } = require('../src/tasks/ap
 const F = {
   experience_level: 'lead', visa_sponsorship: null, workplace: 'onsite', employment_type: 'full_time',
   salary: { min: 18, max: 21, currency: 'USD', interval: 'hourly', quote: 'x' }, years_experience_min: 2,
+  education_min: 'high_school', credentials: ['Food handler card', 'Says "hi"'],
   job_function: 'Retail & Hospitality', occupation: { title: 'Shift supervisor' },
   key_skills: [{ name: 'Cash handling', required: true }, { name: 'Inventory Management', required: true }, { name: 'Unknown thing', required: false }],
 };
@@ -48,7 +49,7 @@ test('Postgres: applies once per text, paces on the outbox, skips replaced texts
         experience_level text, visa_sponsorship text, workplace_type text, employment_type text, salary_min text, salary_max text,
         salary_currency text, salary_interval text, salary_min_annual bigint, salary_max_annual bigint)`);
       const { load, DIR } = require('../src/db/migrations');
-      for (const s of load(DIR).find((m) => m.version === '0022').statements) await q(s);
+      for (const v of ['0022', '0024']) for (const s of load(DIR).find((m) => m.version === v).statements) await q(s);
       await q(`INSERT INTO jobs (id, description_sha1, experience_level, visa_sponsorship) VALUES
         (1, 'aaa', 'entry', ''), (2, 'aaa', 'mid', ''), (3, 'bbb', '', ''), (4, NULL, '', ''), (5, 'aaa', '', '')`);
       await q("UPDATE jobs SET removed_at = now() WHERE id = 5");
@@ -68,6 +69,9 @@ test('Postgres: applies once per text, paces on the outbox, skips replaced texts
       const r = (await q('SELECT id, experience_level, workplace_type, salary_min, job_function, skill_ids, occupation_id FROM jobs WHERE id IN (1, 2) ORDER BY id')).rows;
       assert.deepEqual(r.map((x) => [x.id, x.experience_level, x.workplace_type, x.salary_min, x.skill_ids, x.occupation_id]),
         [[1, 'lead', 'Onsite', '18', [11, 12], 7], [2, 'lead', 'Onsite', '18', [11, 12], 7]]);
+      const extra = (await q('SELECT education_min, credentials, index_dirty_at IS NOT NULL AS queued FROM jobs WHERE id = 1')).rows[0];
+      assert.deepEqual([extra.education_min, extra.credentials, extra.queued], ['high_school', ['Food handler card', 'Says "hi"'], true],
+        'education and credentials written; the job is queued for re-index');
       assert.equal((await applyEnrichments(q, { apply: true, names })).jobs, 0, 'a second run finds nothing to do');
 
       // A newer enrichment for the text is applied again; a job whose text changed meanwhile is not.

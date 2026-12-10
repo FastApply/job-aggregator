@@ -91,3 +91,37 @@ test('Postgres: Phase 2 employer metrics read what the API shows, and compare ag
       await c.end();
     }
   });
+
+test('Postgres: Phase 3 enrichment metrics over visible jobs; empty before the migrations',
+  { skip: !process.env.TEST_PG_URL }, async () => {
+    const { Client } = require('pg');
+    const { load, DIR } = require('../src/db/migrations');
+    const { computeEnrichmentMetrics } = require('../src/tasks/quality-report');
+    const c = new Client({ connectionString: process.env.TEST_PG_URL });
+    await c.connect();
+    const schema = `quality_phase3_test_${process.pid}`;
+    const q = (sql, p) => c.query(sql, p);
+    try {
+      await q(`CREATE SCHEMA ${schema}`);
+      await q(`SET search_path = ${schema}`);
+      await q(`CREATE TABLE jobs (id int PRIMARY KEY, removed_at timestamp, unverified_at timestamp, experience_level text,
+                workplace_type text, salary_min_annual bigint, salary_max_annual bigint)`);
+      assert.deepEqual(await computeEnrichmentMetrics(q), {}, 'nothing before 0022');
+      for (const v of ['0022', '0024']) for (const s of load(DIR).find((m) => m.version === v).statements) await q(s);
+      await q(`INSERT INTO jobs (id, experience_level, workplace_type, salary_min_annual, enriched_at, skill_ids, job_function, education_min) VALUES
+        (1, 'senior', 'Remote', 100000, now(), '{1,2}', 'Data & AI', 'bachelor'),
+        (2, '', NULL, NULL, NULL, NULL, NULL, NULL),
+        (3, 'mid', 'Onsite', NULL, now(), '{}', 'Design', NULL),
+        (4, 'lead', 'Onsite', 50000, now(), '{3}', NULL, NULL)`);
+      await q("UPDATE jobs SET removed_at = now() WHERE id = 4");
+      await q("INSERT INTO skills (name, name_key) VALUES ('Python', 'python')");
+      const m = await computeEnrichmentMetrics(q);
+      assert.deepEqual(
+        [m.salary_jobs_pct, m.seniority_jobs_pct, m.workplace_jobs_pct, m.enriched_jobs_pct, m.skills_jobs_pct, m.job_function_jobs_pct, m.education_jobs_pct],
+        [33.3, 66.7, 66.7, 66.7, 33.3, 66.7, 33.3], 'over the 3 visible jobs; an empty skill list does not count');
+      assert.deepEqual([m.skill_vocabulary_size, m.enriched_texts], [1, 0]);
+    } finally {
+      await q(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
+      await c.end();
+    }
+  });

@@ -81,10 +81,12 @@ async function syncMeili() {
               j.salary_min_annual, j.salary_max_annual,
               j.posted_at, j.first_seen_at, j.removed_at, j.unverified_at, j.company_id,
               j.index_dirty_at::text AS dirty_txt,
-              ${meili.INDEX_COMPANY_SELECT}
+              ${meili.INDEX_COMPANY_SELECT},
+              ${meili.INDEX_ENRICH_SELECT}
          FROM jobs j
          LEFT JOIN companies c ON c.id = j.company_id
          ${meili.INDEX_COMPANY_JOIN}
+         ${meili.INDEX_ENRICH_JOIN}
         WHERE j.index_dirty_at IS NOT NULL
         ORDER BY j.index_dirty_at
         LIMIT ${BATCH}`
@@ -164,9 +166,11 @@ async function syncDirtyCompanies() {
                 j.salary_min, j.salary_max, j.salary_currency, j.salary_interval,
                 j.salary_min_annual, j.salary_max_annual,
                 j.posted_at, j.first_seen_at, j.company_id,
-                ${meili.INDEX_COMPANY_SELECT}
+                ${meili.INDEX_COMPANY_SELECT},
+              ${meili.INDEX_ENRICH_SELECT}
            FROM jobs j JOIN companies c ON c.id = j.company_id
            ${meili.INDEX_COMPANY_JOIN}
+         ${meili.INDEX_ENRICH_JOIN}
           WHERE j.company_id = $1 AND j.removed_at IS NULL AND j.unverified_at IS NULL AND j.id > $2
           ORDER BY j.id LIMIT 1000`,
         [co.id, after]
