@@ -57,3 +57,20 @@ test('photos declared as logos are refused; wide wordmarks are kept', () => {
   assert.equal(usableImage('image/png', png(1509, 398)), true, 'a wide PNG wordmark');
   assert.equal(usableImage('image/png', png(1000, 1000)), false, 'a huge square picture');
 });
+
+test('vendor-hosted and white-named logos are skipped', async () => {
+  const pages = {
+    'https://spesia.fi/': { type: 'text/html', body: '<script type="application/ld+json">{"@type":"Organization","logo":"https://ats.talentadore.com/static/images/TalentAdore-logo.svg"}</script>'
+      + '<link rel="apple-touch-icon" href="/img/apple-touch-icon-white.png"><img class="site-logo" src="/touch.png">' },
+    'https://spesia.fi/touch.png': { type: 'image/png', body: png(180, 180) },
+  };
+  const fetchImpl = async (u) => {
+    const p = pages[u];
+    if (!p) return new Response('', { status: 404 });
+    const r = new Response(p.body, { headers: { 'content-type': p.type } });
+    Object.defineProperty(r, 'url', { value: u });
+    return r;
+  };
+  assert.deepEqual(await siteLogo('spesia.fi', { fetchImpl }), { url: 'https://spesia.fi/touch.png', source: 'img', homepage: 'https://spesia.fi/' },
+    'the vendor logo (JSON-LD) and the white touch icon are passed over');
+});
