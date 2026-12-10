@@ -84,6 +84,13 @@ const ukgConfig = (html, key) => {
 const LOGO_RULES = {
   careerplug: srcMatching(/\/system\/logos\/\d+\/original\//i),
   ukg: (html) => ukgConfig(html, 'largeLogoSrc') || ukgConfig(html, 'smallLogoSrc'),
+  // Paycom's portal is a script app, but the shell preloads the client's uploaded logo at a stable
+  // per-client URL (portal-customization/logo?clientkey=), also its og:image. A client with no
+  // upload gets Paycom's default, which the apply step refuses as an image many boards share.
+  paycom(html) {
+    const m = html.match(/href=['"](\/v4\/ats\/web\.php\/portal-customization\/logo\?clientkey=[0-9a-f]+)['"]/i);
+    return m ? m[1] : meta(html, 'og:image');
+  },
   smartrecruiters: srcMatching(/\/\/c\.smartrecruiters\.com\/sr-company-logo-prod\//i),
   teamtailor: srcMatching(/teamtailor-production\/logotype-v3\/image_uploads\//i),
   manatal: srcMatching(/manatal-backend-public-assets[^"']*\/career_portal_logo_direct_upload\//i),

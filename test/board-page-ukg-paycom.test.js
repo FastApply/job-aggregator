@@ -24,3 +24,13 @@ test('UKG: only the logo link counts as the website; careers-only domains are no
   assert.equal(extract('ukg', page('https://www.trooncareers.com/careers/'), { url: URL_, name: 'Troon' }).website, null);
   assert.equal(extract('ukg', page('https://recruiting.ultipro.com/x'), { url: URL_, name: 'X' }).website, null, 'a platform host is not a website');
 });
+
+test('Paycom: the client logo the portal shell preloads', () => {
+  const html = `<html><head><title>Wilson Lumber Company</title>
+    <link rel='preload' fetchpriority='high' href='/v4/ats/web.php/portal-customization/logo?clientkey=2f2cdfa5ecea6b650c91863b72a76d1b' as='image'>
+    <link rel='preload' href='/v4/ats/web.php/portal-customization/logo?type=2&clientkey=2f2cdfa5ecea6b650c91863b72a76d1b' as='image'></head></html>`;
+  const r = extract('paycom', html, { url: 'https://www.paycomonline.net/v4/ats/web.php/portal/2f2cdfa5ecea6b650c91863b72a76d1b/career' });
+  assert.equal(r.logo, 'https://www.paycomonline.net/v4/ats/web.php/portal-customization/logo?clientkey=2f2cdfa5ecea6b650c91863b72a76d1b');
+  assert.equal(r.name, 'Wilson Lumber Company');
+  assert.ok(SUPPORTED.includes('paycom'));
+});
