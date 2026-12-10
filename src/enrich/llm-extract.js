@@ -66,16 +66,21 @@ Rules:
 
 const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
+// Already-clean text (e.g. from scripts/export-live-jobs.js) capped the same way.
+function capText(text) {
+  const t = String(text || '');
+  if (t.length <= MAX_CHARS) return t;
+  return `${t.slice(0, HEAD_CHARS)} […] ${t.slice(t.length - (MAX_CHARS - HEAD_CHARS))}`;
+}
+
 function postingText(job) {
-  const text = htmlToText(job.description);
-  if (text.length <= MAX_CHARS) return text;
-  return `${text.slice(0, HEAD_CHARS)} […] ${text.slice(text.length - (MAX_CHARS - HEAD_CHARS))}`;
+  return capText(htmlToText(job.description));
 }
 
 function buildMessages(job, text = postingText(job)) {
   const head = [
     `Title: ${job.title || ''}`,
-    job.company_name ? `Company: ${job.company_name}` : null,
+    (job.company_name || job.company) ? `Company: ${job.company_name || job.company}` : null, // eval rows | export rows
     job.location ? `Location: ${job.location}` : null,
   ].filter(Boolean).join('\n');
   return [
@@ -190,6 +195,6 @@ async function extractJob(llm, job, { model, maxTokens = 900 } = {}) {
 }
 
 module.exports = {
-  extractJob, buildMessages, parseExtraction, postingText, quoteFound, amountInQuote,
+  extractJob, buildMessages, parseExtraction, postingText, capText, quoteFound, amountInQuote,
   PROMPT_VERSION, JOB_FUNCTIONS, EXPERIENCE, MAX_CHARS,
 };

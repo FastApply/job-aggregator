@@ -32,6 +32,7 @@ const PROVIDERS = {
       'qwen3.5-flash': { id: 'qwen/qwen3.5-flash-02-23', input: 0.065, output: 0.26 },
       'qwen3.5-9b': { id: 'qwen/qwen3.5-9b', input: 0.084, output: 0.124 },
       'qwen4-max': { id: 'qwen/qwen4-max', input: 1.425, output: 4.275 },
+      'qwen3-embedding-8b': { id: 'qwen/qwen3-embedding-8b', input: 0.01, output: 0 },
     },
   },
 };
