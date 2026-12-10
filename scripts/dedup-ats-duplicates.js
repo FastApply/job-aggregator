@@ -68,7 +68,7 @@ const G="^(company|companies|jobs|job|job-openings|career|careers|careersection|
 
   let jobs=0;
   for(let i=0;i<ids.length;i+=5000)
-    jobs+=(await query('UPDATE jobs SET removed_at=NOW() WHERE id=ANY($1::int[]) AND removed_at IS NULL',[ids.slice(i,i+5000)])).rowCount;
+    jobs+=(await query('UPDATE jobs SET removed_at=NOW() WHERE id=ANY($1::bigint[]) AND removed_at IS NULL',[ids.slice(i,i+5000)])).rowCount;
   console.log('postings marked removed:',jobs);
   let comp=0;
   for(let i=0;i<losers.length;i+=200){

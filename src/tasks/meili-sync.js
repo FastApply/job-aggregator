@@ -114,7 +114,7 @@ async function syncMeili() {
     const maxStamp = rows.reduce((m, r) => (r.dirty_txt > m ? r.dirty_txt : m), rows[0].dirty_txt);
     const cleared = await query(
       `UPDATE jobs SET index_dirty_at = NULL
-        WHERE id = ANY($1::int[])
+        WHERE id = ANY($1::bigint[]) -- job ids: bigint-safe (docs/design/jobs-id-bigint.md)
           AND index_dirty_at::text <= $2`,
       [ids, maxStamp]
     );
