@@ -17,13 +17,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
-const crypto = require('crypto');
 const { Pool, types } = require('pg');
 
 // Timestamps are stored without a zone, in UTC. node-pg would read them as local time and shift
 // them; keep the stored value and mark it UTC.
 types.setTypeParser(1114, (v) => `${v.replace(' ', 'T')}Z`);
 const { htmlToText } = require('../src/utils/html');
+const { descriptionSha1 } = require('../src/enrich/description-hash');
 
 const arg = (name, dflt) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : dflt; };
 const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -74,7 +74,7 @@ async function main() {
       return JSON.stringify({
         ...r,
         description,
-        description_sha1: description ? crypto.createHash('sha1').update(description).digest('hex') : null,
+        description_sha1: descriptionSha1(r.description), // same hash the crawl upsert records
       });
     });
     const gz = zlib.gzipSync(lines.join('\n') + '\n', { level: 6 });

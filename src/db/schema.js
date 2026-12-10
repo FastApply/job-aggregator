@@ -96,6 +96,10 @@ async function migrate() {
       -- not comparable between postings. Written by syncForCompany via annualiseSalary().
       salary_min_annual  BIGINT,
       salary_max_annual  BIGINT,
+      -- Enrichment (migrations/0022): the upsert records the description's hash and keeps
+      -- enriched values while it is unchanged, so both must exist on SQLite too.
+      description_sha1   TEXT,
+      enriched_at        TIMESTAMP,
       -- Ordering tiebreaker, read by findWithFilters on BOTH engines
       -- (ORDER BY j.first_seen_at DESC, j.random_rank), so it cannot be Postgres-only
       -- either: without it /api/jobs is a 500 on SQLite. The parenthesised default parses
@@ -118,6 +122,8 @@ async function migrate() {
       ['role_category', 'TEXT'],
       ['absent_syncs', 'INTEGER NOT NULL DEFAULT 0'],
       ['random_rank', 'DOUBLE PRECISION'],
+      ['description_sha1', 'TEXT'],
+      ['enriched_at', 'TIMESTAMP'],
     ]) {
       try {
         await exec(`ALTER TABLE jobs ADD COLUMN ${col} ${decl}`);
