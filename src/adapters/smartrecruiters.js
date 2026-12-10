@@ -1,3 +1,5 @@
+const { smartRecruitersSalary } = require('../utils/structured-salary');
+
 async function fetchJobDetail(companySlug, postingId) {
   try {
     const res = await fetch(
@@ -78,7 +80,11 @@ async function fetchJobs(clientname) {
         const detail = details[j];
 
         const desc = extractDescription(detail?.jobAd) || null;
-        const salary = extractSalary(desc);
+        // The posting's own compensation (min/max/currency/period) when the employer set one;
+        // otherwise a "$X - $Y" range read from the text. Seen on up to ~35% of a board's
+        // postings (2026-12-10), never read before.
+        const structured = smartRecruitersSalary(detail?.compensation);
+        const salary = structured || extractSalary(desc);
 
         allJobs.push({
           external_id: `smartrecruiters_${job.id}`,
@@ -90,7 +96,7 @@ async function fetchJobs(clientname) {
           salary_min: salary.salary_min || null,
           salary_max: salary.salary_max || null,
           salary_currency: salary.salary_currency || null,
-          salary_interval: null,
+          salary_interval: salary.salary_interval || null,
           description: desc,
           url: detail?.postingUrl || `https://jobs.smartrecruiters.com/${encodeURIComponent(clientname)}/${job.id}`,
           posted_at: job.releasedDate || null,

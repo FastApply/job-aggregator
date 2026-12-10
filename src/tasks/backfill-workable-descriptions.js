@@ -4,6 +4,7 @@
  * Runs independently from the sync queue to avoid blocking.
  */
 const { query } = require('../db/connection');
+const { workableSalary, storeSalaryIfMissing } = require('../utils/structured-salary');
 const logger = require('../logger');
 
 // Defaults match the original (safe for the Heroku worker). A proxied standalone
@@ -51,6 +52,8 @@ async function backfillDescriptions() {
       const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
       if (res.ok) {
         const detail = await res.json();
+        // Pay is data on the same response (salary_from/to/currency/frequency): store it too.
+        try { await storeSalaryIfMissing(job.id, workableSalary(detail)); } catch { /* best-effort */ }
         const parts = [detail.description, detail.requirements, detail.benefits].filter(Boolean);
         const description = parts.join('\n') || null;
         if (description) {
