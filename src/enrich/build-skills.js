@@ -20,8 +20,8 @@
  * Occupation titles resolve to ESCO occupations by exact label, else by embedding >= occSim. The
  * minSeen rule does not apply: they map onto a fixed list, so a rare title adds no noise.
  *
- * embed(texts) -> Promise<number[][]> (unit vectors not required). Without it, only steps 1-2 run
- * and other names stay unresolved.
+ * embed(texts) -> Promise<number[][]> (unit vectors not required). Without it, steps 1-2 run and
+ * every other name seen at least minSeen times becomes a skill of its own (no merging by meaning).
  */
 const { normalize, buildIndex } = require('./skill-map');
 
@@ -34,7 +34,7 @@ function nearest(vec, vecs) {
 }
 
 /** Count names per normalised key over stored enrichments: { skills: Map, occupations: Map } of key -> { example, seen }. */
-async function collectNames(q, { batch = 5000 } = {}) {
+async function collectNames(q, { batch = 5000, shas = null } = {}) {
   const skills = new Map(), occupations = new Map();
   const bump = (map, name) => {
     const key = normalize(name);
@@ -46,8 +46,10 @@ async function collectNames(q, { batch = 5000 } = {}) {
   };
   let last = '';
   for (;;) {
+    // shas: only these texts (the hourly run's new results); otherwise every stored result.
     const { rows } = await q(`SELECT description_sha1, fields->'key_skills' AS ks, fields->'occupation'->>'title' AS occ
-      FROM description_enrichments WHERE description_sha1 > $1 ORDER BY description_sha1 LIMIT $2`, [last, batch]);
+      FROM description_enrichments WHERE description_sha1 > $1 ${shas ? 'AND description_sha1 = ANY($3::text[])' : ''}
+      ORDER BY description_sha1 LIMIT $2`, shas ? [last, batch, shas] : [last, batch]);
     if (!rows.length) break;
     last = rows[rows.length - 1].description_sha1;
     for (const r of rows) {
@@ -64,8 +66,16 @@ async function collectNames(q, { batch = 5000 } = {}) {
 }
 
 async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, mergeSim = 0.92, escoSim = 0.88, occSim = 0.85,
-  log = () => {} } = {}) {
-  const names = await collectNames(q);
+  shas = null, log = () => {} } = {}) {
+  // shas = an incremental pass over new results only: their counts ADD to the stored ones.
+  const incremental = !!shas;
+  const names = await collectNames(q, { shas });
+  // The rare-name rule reads the running total: stored count + this pass's (writes add only the new).
+  if (incremental && names.skills.size) {
+    const { rows } = await q('SELECT name_key, seen FROM skill_names WHERE name_key = ANY($1::text[])', [[...names.skills.keys()]]);
+    const stored = new Map(rows.map((r) => [r.name_key, r.seen]));
+    for (const [k, v] of names.skills) v.total = v.seen + (stored.get(k) || 0);
+  }
   const esco = (await q('SELECT id, uri, label, labels, alt_labels FROM esco_skills')).rows;
   const escoOcc = (await q('SELECT id, uri, label, labels, alt_labels FROM esco_occupations')).rows;
   const escoIdByUri = new Map(esco.map((e) => [e.uri, e.id]));
@@ -124,7 +134,7 @@ async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, me
       }
       const e = nearest(nameVecs[i], escoVecs);
       const linked = e.sim >= escoSim ? esco[e.at] : null;
-      if (v.seen < minSeen && !(linked && byEsco.get(linked.id))) {
+      if ((v.total ?? v.seen) < minSeen && !(linked && byEsco.get(linked.id))) {
         totals.rare++;
         nameRows.set(key, { ...v, skill: null, method: null });
         return;
@@ -137,9 +147,13 @@ async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, me
       nameRows.set(key, { ...v, skill: s, method: 'embedding', similarity: linked ? e.sim : null });
     });
   } else {
+    // No embeddings: variants cannot be merged by meaning, but a name seen often enough is still
+    // a skill of its own (merges can follow when embeddings are available).
     for (const [key, v] of forEmbedding) {
-      if (v.seen < minSeen) totals.rare++;
-      nameRows.set(key, { ...v, skill: null, method: null });
+      if ((v.total ?? v.seen) < minSeen) { totals.rare++; nameRows.set(key, { ...v, skill: null, method: null }); continue; }
+      const s = byKey.get(key) || createSkill(v.example, key, null, null, v.seen);
+      if (s.isNew && s.name_key === key) totals.created++;
+      nameRows.set(key, { ...v, skill: s, method: 'exact', similarity: null });
     }
   }
 
@@ -171,7 +185,7 @@ async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, me
     const part = newSkills.slice(i, i + 1000);
     const { rows } = await q(`INSERT INTO skills (name, name_key, esco_skill_id, esco_similarity, jobs_seen)
       SELECT * FROM unnest($1::text[], $2::text[], $3::int[], $4::real[], $5::int[])
-      ON CONFLICT (name_key) DO UPDATE SET jobs_seen = EXCLUDED.jobs_seen RETURNING id, name_key`,
+      ON CONFLICT (name_key) DO UPDATE SET jobs_seen = ${incremental ? 'skills.jobs_seen + ' : ''}EXCLUDED.jobs_seen RETURNING id, name_key`,
     [part.map((s) => s.name), part.map((s) => s.name_key), part.map((s) => s.esco_skill_id), part.map((s) => s.esco_similarity), part.map((s) => s.jobs_seen)]);
     const idOf = new Map(rows.map((r) => [r.name_key, r.id]));
     for (const s of part) s.id = idOf.get(s.name_key);
@@ -181,7 +195,7 @@ async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, me
     const part = rows.slice(i, i + 2000);
     await q(`INSERT INTO skill_names (name_key, example, skill_id, method, similarity, seen)
       SELECT * FROM unnest($1::text[], $2::text[], $3::int[], $4::text[], $5::real[], $6::int[])
-      ON CONFLICT (name_key) DO UPDATE SET seen = EXCLUDED.seen, example = EXCLUDED.example, updated_at = now(),
+      ON CONFLICT (name_key) DO UPDATE SET seen = ${incremental ? 'skill_names.seen + ' : ''}EXCLUDED.seen, example = EXCLUDED.example, updated_at = now(),
         skill_id = COALESCE(skill_names.skill_id, EXCLUDED.skill_id), method = COALESCE(skill_names.method, EXCLUDED.method),
         similarity = COALESCE(skill_names.similarity, EXCLUDED.similarity)`,
     [part.map(([k]) => k), part.map(([, v]) => v.example), part.map(([, v]) => v.skillId ?? v.skill?.id ?? null),
@@ -192,7 +206,7 @@ async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, me
     const part = occ.slice(i, i + 2000);
     await q(`INSERT INTO occupation_names (name_key, example, occupation_id, method, seen)
       SELECT * FROM unnest($1::text[], $2::text[], $3::int[], $4::text[], $5::int[])
-      ON CONFLICT (name_key) DO UPDATE SET seen = EXCLUDED.seen, example = EXCLUDED.example, updated_at = now(),
+      ON CONFLICT (name_key) DO UPDATE SET seen = ${incremental ? 'occupation_names.seen + ' : ''}EXCLUDED.seen, example = EXCLUDED.example, updated_at = now(),
         occupation_id = COALESCE(occupation_names.occupation_id, EXCLUDED.occupation_id),
         method = COALESCE(occupation_names.method, EXCLUDED.method)`,
     [part.map(([k]) => k), part.map(([, v]) => v.example), part.map(([, v]) => v.occupationId ?? null), part.map(([, v]) => v.method ?? null), part.map(([, v]) => v.seen)]);

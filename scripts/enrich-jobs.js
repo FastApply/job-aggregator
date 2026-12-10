@@ -37,6 +37,7 @@ const path = require('path');
 const { readJsonl, toJsonLine } = require('../src/utils/jsonl');
 const { buildMessages, parseExtraction, capText, PROMPT_VERSION } = require('../src/enrich/llm-extract');
 const { modelInfo } = require('../src/llm/prices');
+const { storeEnrichments } = require('../src/enrich/enrichment-store');
 
 const arg = (name, dflt) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : dflt; };
 const DAY = 86400000;
@@ -127,21 +128,6 @@ function ingestResults(resultLines, jobsBySha, { model, promptVersion = PROMPT_V
     rows.push({ sha1: r.custom_id, model: body.model || model, promptVersion, fields, issues, usage: body.usage || null });
   }
   return { rows, stats };
-}
-
-async function storeEnrichments(q, rows, { costOf = () => null } = {}) {
-  for (let i = 0; i < rows.length; i += 1000) {
-    const part = rows.slice(i, i + 1000);
-    await q(`
-      INSERT INTO description_enrichments (description_sha1, model, prompt_version, fields, issues, cost_usd)
-      SELECT sha, model, pv, fields, ARRAY(SELECT jsonb_array_elements_text(issues)), cost
-        FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[], $5::jsonb[], $6::numeric[])
-             AS t(sha, model, pv, fields, issues, cost)
-      ON CONFLICT (description_sha1) DO UPDATE SET model = EXCLUDED.model, prompt_version = EXCLUDED.prompt_version,
-        fields = EXCLUDED.fields, issues = EXCLUDED.issues, cost_usd = EXCLUDED.cost_usd, enriched_at = now()`,
-    [part.map((r) => r.sha1), part.map((r) => r.model), part.map((r) => r.promptVersion), part.map((r) => JSON.stringify(r.fields)),
-      part.map((r) => JSON.stringify(r.issues || [])), part.map((r) => costOf(r))]);
-  }
 }
 
 async function jobsForShas(file, shas) {
