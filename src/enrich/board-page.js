@@ -71,8 +71,26 @@ const firstImg = (html, test) => imgTags(html).find(test) || null;
 const srcMatching = (re) => (html) => { const t = firstImg(html, (x) => re.test(srcOf(x) || '')); return t && srcOf(t); };
 
 // ats -> (html, base) -> logo src (relative or absolute) | null
+// UKG Pro Recruiting boards (recruiting*.ultipro.com, *.rec.pro.ukg.net) are server-rendered and
+// carry the employer's branding in an inline config: largeLogoSrc (the uploaded header logo, served
+// by UKG) and logoHref (where the employer's logo links: its own website). Read 2026-12-10 on
+// GameStop, Buckle, Snipes, Troon.
+const ukgConfig = (html, key) => {
+  const m = html.match(new RegExp(`${key}\\s*:\\s*(?:"([^"]*)"|'([^']*)')`));
+  const v = m ? (m[1] ?? m[2]) : null;
+  return v ? v.replace(/\\u0026/g, '&').replace(/\\\//g, '/') : null;
+};
+
 const LOGO_RULES = {
   careerplug: srcMatching(/\/system\/logos\/\d+\/original\//i),
+  ukg: (html) => ukgConfig(html, 'largeLogoSrc') || ukgConfig(html, 'smallLogoSrc'),
+  // Paycom's portal is a script app, but the shell preloads the client's uploaded logo at a stable
+  // per-client URL (portal-customization/logo?clientkey=), also its og:image. A client with no
+  // upload gets Paycom's default, which the apply step refuses as an image many boards share.
+  paycom(html) {
+    const m = html.match(/href=['"](\/v4\/ats\/web\.php\/portal-customization\/logo\?clientkey=[0-9a-f]+)['"]/i);
+    return m ? m[1] : meta(html, 'og:image');
+  },
   smartrecruiters: srcMatching(/\/\/c\.smartrecruiters\.com\/sr-company-logo-prod\//i),
   teamtailor: srcMatching(/teamtailor-production\/logotype-v3\/image_uploads\//i),
   manatal: srcMatching(/manatal-backend-public-assets[^"']*\/career_portal_logo_direct_upload\//i),
@@ -184,12 +202,22 @@ function nameOf(html) {
 /** Everything the page says: { logo, website, evidence, name } (any may be null). */
 function extract(ats, html, { url, name } = {}) {
   const pageHost = hostOf(url);
-  const site = websiteOf(html, { name, pageHost });
+  let site = websiteOf(html, { name, pageHost });
+  // UKG: only the employer's own logo link counts as its website. Other links on a UKG board can
+  // name unrelated businesses (Rebounderz Adventure Parks' board linked craigscruisers.com).
+  if (ats === 'ukg') {
+    const h = hostOf(ukgConfig(html, 'logoHref'));
+    const reg = h && isEmployerHost(h) ? registrable(h) : null;
+    site = reg && reg !== registrable(pageHost) && !RECRUITING_SITE.test(reg.split('.')[0]) ? { website: reg, evidence: 'logo links to site' } : null;
+  }
   const rule = LOGO_RULES[ats];
   let src = rule ? rule(html, url) : null;
   if (ats === 'icims') src = icimsLogo(html, site && site.website, url);
   return { logo: absolute(src, url), website: site ? site.website : null, evidence: site ? site.evidence : null, name: nameOf(html) };
 }
+
+// A careers-only domain (trooncareers.com) is not the company website.
+const RECRUITING_SITE = /jobs|careers?|hiring|recruit|talent|workingat|joinus/;
 
 const SUPPORTED = [...Object.keys(LOGO_RULES), ...NAME_ONLY, ...API_ROUTED];
 
