@@ -1,3 +1,5 @@
+const { unescapeHtmlOnce } = require('../utils/html');
+
 async function fetchJobs(clientname) {
   const res = await fetch(`https://api.greenhouse.io/v1/boards/${encodeURIComponent(clientname)}/jobs?content=true`);
   if (!res.ok) throw new Error(`Greenhouse HTTP ${res.status}`);
@@ -13,7 +15,7 @@ async function fetchJobs(clientname) {
     salary_max: null,
     salary_currency: null,
     salary_interval: null,
-    description: job.content || null,
+    description: unescapeHtmlOnce(job.content) || null, // the board API returns content HTML-escaped
     url: job.absolute_url,
     posted_at: job.first_published || job.updated_at || null, // first_published = true post date; updated_at is last-edit
     raw_data: job,

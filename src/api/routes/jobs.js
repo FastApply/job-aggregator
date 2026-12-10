@@ -2,7 +2,7 @@ const { Router } = require('express');
 const { jobsRepo } = require('../../db');
 const jobsSearch = require('../../db/repositories/jobs-search');
 const { query, queryWithTimeout } = require('../../db/connection');
-const { stripHtml } = require('../../utils/html');
+const { stripHtml, unescapeHtmlOnce } = require('../../utils/html');
 const { recordSearchDemand, getTopDemand } = require('../searchDemand');
 const { parsePostedWindow } = require('../../utils/posted-window');
 const logger = require('../../logger');
@@ -60,7 +60,8 @@ function formatJob(row, includeDescription = false) {
     },
   };
   if (includeDescription) {
-    job.description = row.description ? stripHtml(row.description) : null;
+    // Rows stored before the adapters unescaped (until their board's next crawl rewrites them).
+    job.description = row.description ? stripHtml(unescapeHtmlOnce(row.description)) : null;
   }
   return job;
 }
@@ -444,7 +445,7 @@ router.get('/api/jobs/:id', async (req, res) => {
   if (!job) return res.status(404).json({ error: 'Job not found' });
 
   const formatted = formatJob((await withEmployers([job]))[0], true);
-  formatted.description_html = job.description;
+  formatted.description_html = unescapeHtmlOnce(job.description);
   res.json({ data: formatted });
 });
 
