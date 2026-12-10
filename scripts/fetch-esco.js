@@ -37,24 +37,29 @@ async function getJson(url) {
   }
 }
 
+// The search API's `offset` is a PAGE number, not an item offset (offset=2&limit=100 returns
+// items 200-299); treating it as an item offset silently returns empty pages past the second.
 async function fetchAll(type) {
-  const dir = path.join(OUT, 'pages', type);
+  const dir = path.join(OUT, `pages-${VERSION}`, type);
   fs.mkdirSync(dir, { recursive: true });
   const results = [];
-  for (let offset = 0, total = Infinity; offset < total; offset += PAGE) {
-    const file = path.join(dir, `${String(offset).padStart(6, '0')}.json`);
-    let page;
-    if (fs.existsSync(file)) page = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (let page = 0, pages = Infinity; page < pages; page++) {
+    const file = path.join(dir, `page-${String(page).padStart(4, '0')}.json`);
+    let body;
+    if (fs.existsSync(file)) body = JSON.parse(fs.readFileSync(file, 'utf8'));
     else {
-      const url = `https://ec.europa.eu/esco/api/search?type=${type}&language=en&limit=${PAGE}&offset=${offset}&full=true&selectedVersion=${VERSION}`;
-      page = await getJson(url);
-      fs.writeFileSync(file, JSON.stringify(page));
+      const url = `https://ec.europa.eu/esco/api/search?type=${type}&language=en&limit=${PAGE}&offset=${page}&full=true&selectedVersion=${VERSION}`;
+      body = await getJson(url);
+      fs.writeFileSync(file, JSON.stringify(body));
       await sleep(1000);
     }
-    total = page.total;
-    results.push(...(page._embedded?.results || []));
-    if (offset % 2000 === 0) console.log(`${type}: ${results.length}/${total}`);
+    pages = Math.ceil(body.total / PAGE);
+    const got = body._embedded?.results || [];
+    if (!got.length && page < pages) throw new Error(`${type} page ${page} of ${pages} came back empty`);
+    results.push(...got);
+    if (page % 20 === 0) console.log(`${type}: ${results.length}/${body.total}`);
   }
+  if (new Set(results.map((r) => r.uri)).size !== results.length) throw new Error(`${type}: duplicate uris across pages`);
   return results;
 }
 

@@ -1,7 +1,15 @@
--- Phase 3 enrichment groundwork: the skills/occupation vocabulary (ESCO), the mapping from the
--- names an LLM writes to that vocabulary, one stored LLM result per distinct description, and the
--- per-job columns the results are applied to. Nothing writes to any of this until the ESCO loader
--- and the enrichment scripts run; the new jobs columns stay NULL.
+-- Phase 3 enrichment groundwork: the ESCO vocabulary, our own skill vocabulary, the mapping from
+-- the names an LLM writes to both, one stored LLM result per distinct description, and the per-job
+-- columns the results are applied to. Nothing writes to any of this until the ESCO loader and the
+-- enrichment scripts run; the new jobs columns stay NULL.
+--
+-- Why our own skills table rather than ESCO skills directly (measured 2026-12-10 on 2,915 skill
+-- names the LLM wrote for 300 live jobs): only 14% match an ESCO label exactly, and embedding
+-- similarity places the rest well only above ~0.80. ESCO phrases skills as activities ("manage
+-- inventory") and lacks most tools (AWS, Kubernetes, Power BI); credentials (degrees, licences,
+-- clearances) are not skills at all. ESCO stays the occupation vocabulary (45% exact match) and a
+-- reference that a skill links to when the match is strong, for its translations and its
+-- occupation-skill relations.
 
 -- ESCO v1.2.x (scripts/fetch-esco.js, loaded by scripts/load-esco.js). Integer ids keep the
 -- per-job skill arrays compact; the ESCO uri is the stable identity across releases.
@@ -29,14 +37,33 @@ CREATE TABLE IF NOT EXISTS esco_occupations (
   esco_version        text NOT NULL
 );
 
--- Every distinct name the LLM has written, normalised (src/enrich/skill-map.js normalize()), and
--- what it maps to. method: 'label' (ESCO preferred/alternative label), 'embedding', 'manual';
--- NULL skill_id = not mapped yet. `seen` counts jobs, so review starts with the most common gaps.
+-- Our skill vocabulary: one row per distinct skill, grown from the names the LLM writes (variants
+-- such as "MS Office" / "Microsoft Office" merged into one). jobs.skill_ids and candidate profiles
+-- point here, so matching works on ids. A skill links to its closest ESCO skill only when the match
+-- is strong (esco_similarity: 1 for an exact label match, else the embedding cosine).
+-- kind: 'skill' | 'tool' | 'language' — credentials (degrees, licences, clearances) are extracted
+-- as a separate field, not as skills.
+CREATE TABLE IF NOT EXISTS skills (
+  id               serial PRIMARY KEY,
+  name             text NOT NULL,                -- display name, e.g. "Microsoft Excel"
+  name_key         text NOT NULL UNIQUE,         -- src/enrich/skill-map.js normalize(name)
+  kind             text,
+  esco_skill_id    integer REFERENCES esco_skills (id),
+  esco_similarity  real,
+  jobs_seen        integer NOT NULL DEFAULT 0,   -- distinct descriptions naming it, for review order
+  created_at       timestamptz NOT NULL DEFAULT now()
+);
+
+-- Every distinct normalised name the LLM has written and the skill it resolves to. method:
+-- 'exact' (same key as a skill), 'esco_label' (an ESCO preferred/alternative label of the linked
+-- skill), 'embedding' (merged into an existing skill by similarity), 'manual'. A name with no
+-- skill yet is waiting for the next vocabulary pass. `seen` orders review by frequency.
 CREATE TABLE IF NOT EXISTS skill_names (
   name_key    text PRIMARY KEY,
   example     text NOT NULL,
-  skill_id    integer REFERENCES esco_skills (id),
+  skill_id    integer REFERENCES skills (id),
   method      text,
+  similarity  real,
   seen        integer NOT NULL DEFAULT 0,
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
@@ -69,7 +96,7 @@ CREATE TABLE IF NOT EXISTS description_enrichments (
 -- Adding nullable columns without defaults is a catalog-only change (no table rewrite).
 ALTER TABLE jobs
   ADD COLUMN IF NOT EXISTS description_sha1      text,
-  ADD COLUMN IF NOT EXISTS skill_ids             integer[],
+  ADD COLUMN IF NOT EXISTS skill_ids             integer[],     -- skills.id (ours, not esco_skills.id)
   ADD COLUMN IF NOT EXISTS occupation_id         integer,
   ADD COLUMN IF NOT EXISTS job_function          text,
   ADD COLUMN IF NOT EXISTS years_experience_min  smallint,

@@ -58,7 +58,6 @@ test('Postgres: migrations create the tables and columns; ESCO loads idempotentl
       }
       const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'jobs'`, [schema])).rows.map((r) => r.column_name);
       for (const col of ['description_sha1', 'skill_ids', 'occupation_id', 'job_function', 'years_experience_min', 'enriched_at']) assert.ok(cols.includes(col), col);
-
       const dry = await loadEsco(q, ESCO);
       assert.equal(dry.applied, false);
       assert.equal((await q('SELECT count(*)::int n FROM esco_skills')).rows[0].n, 0, 'dry run writes nothing');
@@ -74,6 +73,12 @@ test('Postgres: migrations create the tables and columns; ESCO loads idempotentl
       assert.equal(occ.isco08, '2512');
       assert.deepEqual(occ.essential_skill_ids, [idOf['esco:s/python']], 'unknown skill uris are dropped');
       assert.deepEqual(occ.optional_skill_ids, [idOf['esco:s/sql']]);
+
+      // Our skills link to ESCO optionally; LLM names resolve to our skills.
+      const sk = (await q(`INSERT INTO skills (name, name_key, kind, esco_skill_id, esco_similarity) VALUES
+        ('Python', 'python', 'tool', $1, 1), ('AWS', 'aws', 'tool', NULL, NULL) RETURNING id`, [idOf['esco:s/python']])).rows;
+      await q("INSERT INTO skill_names (name_key, example, skill_id, method, similarity) VALUES ('amazon web service', 'Amazon Web Services', $1, 'embedding', 0.91)", [sk[1].id]);
+      await assert.rejects(q("INSERT INTO skills (name, name_key) VALUES ('python', 'python')"), /duplicate key/);
     } finally {
       await q(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
       await c.end();
