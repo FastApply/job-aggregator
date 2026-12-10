@@ -40,8 +40,10 @@ test('the domain label must be made of the employer name, not merely contain par
   const keep = [['accenture', 'Accenture Services S.R.L Company'], ['williamssonomainc', 'Williams-Sonoma'], ['tenethealth', 'Tenet Healthcare Corporation'],
     ['sallybeautyholdings', 'Sally Beauty'], ['hitachi', 'Hitachi Energy'], ['walmart', 'Wal-Mart Stores East, LP'], ['mayoclinic', 'Mayo Clinic'],
     ['abbott', 'Abbott Labs (Malaysia) Sdn. Bhd.'], ['macys', "Macy's"], ['ohsu', 'Oregon Health & Science University'], ['jancoind', 'Janco Industries'],
-    ['tmobile', 'Tmobile'], ['fmolhs', 'FMOLHS']];
-  const reject = [['oregonstate', 'Oregon Health & Science University'], ['xylemanalytics', 'Xylem'], ['krogerfamilycareers', 'Kroger'], ['omegahms', 'Omega US']];
+    ['tmobile', 'Tmobile'], ['fmolhs', 'FMOLHS'], ['ebaptisthealthcare', 'Baptist Health Care'], ['texasagrilife', 'Texas A&M Agrilife Extension Service'], ['clarendaleatindianlake', 'Clarendale at Indian Lakes'],
+    ['dcwater', 'DC Water'], ['uchealth', 'UC Health'], ['mygeorgiaplumber', 'My Georgia Plumber'], ['jmfamily', 'JM Family'], ['monarchnc', 'Monarch'], ['thurstoncountywa', 'Thurston County'], ['mymarinhealth', 'MarinHealth Medical Network'], ['globalcu', 'Global Credit Union'], ['horizonfc', 'Horizon Farm Credit']];
+  const reject = [['oregonstate', 'Oregon Health & Science University'], ['xylemanalytics', 'Xylem'], ['krogerfamilycareers', 'Kroger'], ['omegahms', 'Omega US'],
+    ['texasmuseums', 'Texas A&M Agrilife Extension Service'], ['blackboxed', 'Black Box'], ['thefeanimalhospital', '163087 Animal Medical Center San Rafael LP'], ['blackboxdigitallab', 'Black Box']];
   for (const [l, n] of keep) assert.equal(f(l, n), true, `${l} <- ${n}`);
   for (const [l, n] of reject) assert.equal(f(l, n), false, `${l} <- ${n}`);
 });

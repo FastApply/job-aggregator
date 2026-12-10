@@ -100,7 +100,7 @@ async function main() {
     console.log(JSON.stringify({ links: links.length, boardsLinked: linkersOf.size, employersConsidered: byEmployer.size,
       websitesFound: picks.length, visibleJobsCovered: jobs, careersOnlyNotApplied: careersOnly.length }));
     console.log('top by jobs:', picks.slice(0, 25).map((p) => `${p.name} -> ${p.website} (${p.jobs})`).join(' | '));
-    console.log('random sample:', picks.filter((_, i) => i % Math.max(1, Math.floor(picks.length / 25)) === 7).slice(0, 25).map((p) => `${p.name} -> ${p.website}`).join(' | '));
+    console.log('random sample:', picks.filter((_, i) => i % Math.max(1, Math.floor(picks.length / 25)) === 0).slice(0, 25).map((p) => `${p.name} -> ${p.website}`).join(' | '));
     console.log('careers-subdomain only (not applied):', careersOnly.slice(0, 12).map((p) => `${p.name} ~ ${p.reg}`).join(' | '));
     if (!apply) { console.log('dry run; pass --apply to write'); return; }
     for (let i = 0; i < picks.length; i += 2000) {
