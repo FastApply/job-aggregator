@@ -3,13 +3,22 @@ const logger = require('../logger');
 
 const isPostgres = !!process.env.DATABASE_URL;
 
+function parseInt8(v) {
+  const n = Number(v);
+  return Number.isSafeInteger(n) ? n : v;
+}
+
 let db; // SQLite instance
 let pool; // PG pool
 
 function getDb() {
   if (isPostgres) {
     if (!pool) {
-      const { Pool } = require('pg');
+      const { Pool, types } = require('pg');
+      // int8 (bigint, count(*)) as a number when it fits, instead of node-pg's default string.
+      // Needed before jobs.id becomes bigint (docs/design/jobs-id-bigint.md), or every job id
+      // would reach the API as a string. Values past 2^53 stay strings rather than lose digits.
+      types.setTypeParser(20, parseInt8);
       pool = new Pool({
         connectionString: process.env.DATABASE_URL,
         ssl: config.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
@@ -303,4 +312,4 @@ async function transaction(fn) {
   }
 }
 
-module.exports = { getDb, closeDb, query, queryWithTimeout, exec, transaction, isPostgres };
+module.exports = { getDb, closeDb, query, queryWithTimeout, exec, transaction, isPostgres, parseInt8 };

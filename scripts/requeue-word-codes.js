@@ -79,7 +79,7 @@ async function main() {
     if (APPLY && ids.length) {
       while (await outboxDepth() >= MAX_OUTBOX) await sleep(POLL_MS);
       const r = await run(
-        'UPDATE jobs SET index_dirty_at = COALESCE(index_dirty_at, NOW()) WHERE id = ANY($1::int[])', [ids]);
+        'UPDATE jobs SET index_dirty_at = COALESCE(index_dirty_at, NOW()) WHERE id = ANY($1::bigint[])', [ids]);
       marked += r.rowCount || 0;
     } else {
       marked += ids.length;
