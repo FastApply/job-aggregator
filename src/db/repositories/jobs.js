@@ -717,12 +717,14 @@ const jobsRepo = {
     for (const j of fullJobs) seenOnlyIds.delete(j.external_id);
 
     await transaction(async (tx) => {
-      const { rows: existingJobs } = await tx.query(
-        'SELECT id, external_id FROM jobs WHERE company_id = ? AND removed_at IS NULL',
+      // Every stored row of this board, removed ones included: their ids are passed to the
+      // upsert below so it never draws a new id for a row that already exists.
+      const { rows: storedJobs } = await tx.query(
+        'SELECT id, external_id, removed_at FROM jobs WHERE company_id = ?',
         [owner]
       );
-
-      const existingMap = new Map(existingJobs.map(j => [j.external_id, j.id]));
+      const existingMap = new Map(storedJobs.filter(j => j.removed_at == null).map(j => [j.external_id, j.id]));
+      const storedIds = new Map(storedJobs.map(j => [j.external_id, j.id]));
 
       // Deduplicate by external_id before batching. A multi-row INSERT ... ON CONFLICT
       // errors outright ("cannot affect row a second time") if one statement carries the
@@ -746,9 +748,21 @@ const jobsRepo = {
       const CHUNK = 200;
       for (let i = 0; i < deduped.length; i += CHUNK) {
         const slice = deduped.slice(i, i + CHUNK);
-        const rowSql = `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`;
+        // The row's stored id when it has one. INSERT ... ON CONFLICT evaluates the id default
+        // (nextval) BEFORE it finds the conflict, so an upsert of an existing row used to burn
+        // one sequence value per row per sync: ~20-29M ids a day against ~107k new jobs, and
+        // jobs.id is a 32-bit integer (2,097,533,124 of 2,147,483,647 used on 2026-12-10).
+        // Naming the id skips the default; the conflict on (external_id, company_id) still
+        // routes the row to the UPDATE, so nothing else changes. New rows still take DEFAULT
+        // (Postgres) or NULL (SQLite's INTEGER PRIMARY KEY assigns one).
+        const rowTail = `?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`;
+        const rowSqls = [];
         const params = [];
         for (const job of slice) {
+          const knownId = storedIds.get(job.external_id);
+          if (knownId != null) { rowSqls.push(`(?, ${rowTail}`); params.push(knownId); }
+          else if (isPostgres) rowSqls.push(`(DEFAULT, ${rowTail}`);
+          else { rowSqls.push(`(?, ${rowTail}`); params.push(null); }
           params.push(
             job.external_id, owner, ats,
             job.title, job.department || null, job.location,
@@ -776,7 +790,7 @@ const jobsRepo = {
 
         await tx.query(
           `INSERT INTO jobs (
-            external_id, company_id, ats, title, department, location,
+            id, external_id, company_id, ats, title, department, location,
             workplace_type, employment_type,
             salary_min, salary_max, salary_currency, salary_interval,
             description, url, posted_at, raw_data,
@@ -784,7 +798,7 @@ const jobsRepo = {
             role_category, salary_min_annual, salary_max_annual,
             first_seen_at, last_seen_at
           )
-          VALUES ${slice.map(() => rowSql).join(', ')}
+          VALUES ${rowSqls.join(', ')}
           ON CONFLICT(external_id, company_id) DO UPDATE SET
             title = EXCLUDED.title,
             department = EXCLUDED.department,

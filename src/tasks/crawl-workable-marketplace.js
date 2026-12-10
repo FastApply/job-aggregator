@@ -4,7 +4,7 @@
  * public job board with 170K+ jobs, full descriptions, and structured data.
  * No proxy needed — clean JSON API.
  */
-const { query } = require('../db/connection');
+const { query, isPostgres } = require('../db/connection');
 const { classifyJob } = require('../utils/classify');
 const logger = require('../logger');
 const sandboxGuard = require('../utils/sandbox-guard');
@@ -94,16 +94,24 @@ async function upsertJob(job, companyId) {
     workplace_type: job.workplace || null,
   });
 
+  // The stored row's id, or a new one only when there is none: INSERT ... ON CONFLICT draws the
+  // id default before it sees the conflict, so re-sending ~170k existing jobs several times a day
+  // burned that many jobs.id values (a 32-bit column; see syncForCompany in jobs.js). COALESCE
+  // evaluates nextval() only when the lookup finds nothing.
+  const ID_SQL = isPostgres
+    ? "COALESCE((SELECT id FROM jobs WHERE external_id = ? AND company_id = ?), nextval('jobs_id_seq'))"
+    : '(SELECT id FROM jobs WHERE external_id = ? AND company_id = ?)'; // NULL -> SQLite assigns one
+  const extId = `workable_mkt_${job.id}`;
   await query(
     `INSERT INTO jobs (
-      external_id, company_id, ats, title, department, location,
+      id, external_id, company_id, ats, title, department, location,
       workplace_type, employment_type,
       salary_min, salary_max, salary_currency, salary_interval,
       description, url, posted_at, raw_data,
       visa_sponsorship, experience_level, is_remote, remote_worldwide,
       first_seen_at, last_seen_at
     )
-    VALUES (?, ?, 'workable', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+    VALUES (${ID_SQL}, ?, ?, 'workable', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
     ON CONFLICT(external_id, company_id) DO UPDATE SET
       title = EXCLUDED.title,
       department = EXCLUDED.department,
@@ -123,7 +131,8 @@ async function upsertJob(job, companyId) {
       last_seen_at = datetime('now'),
       removed_at = NULL`,
     [
-      `workable_mkt_${job.id}`,
+      extId, companyId,
+      extId,
       companyId,
       job.title,
       job.department || null,
@@ -299,7 +308,7 @@ async function verifyMarketplaceJobs({ limit = VERIFY_BATCH, delayMs = MKT_DELAY
   return tally;
 }
 
-module.exports = { crawlWorkableMarketplace, verifyMarketplaceJobs, livenessAction };
+module.exports = { crawlWorkableMarketplace, verifyMarketplaceJobs, livenessAction, upsertJob };
 
 // Standalone deep run: MARKETPLACE_MAX_PAGES=8500 walks the full ~170k marketplace.
 if (require.main === module) {

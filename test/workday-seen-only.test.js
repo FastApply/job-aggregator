@@ -160,7 +160,7 @@ function loadJobsRepo({ isPostgres, table }) {
   const calls = [];
   const exec = async (sql, params = []) => {
     calls.push({ sql, params });
-    if (/^\s*SELECT id, external_id FROM jobs/.test(sql)) {
+    if (/^\s*SELECT id, external_id(, removed_at)? FROM jobs/.test(sql)) {
       return { rows: [...table.entries()].map(([external_id, id]) => ({ id, external_id })) };
     }
     if (/UPDATE jobs SET last_seen_at/.test(sql)) {
