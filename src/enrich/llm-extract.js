@@ -77,6 +77,11 @@ Rules:
 
 const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
+// Personal traits, not skills: the prompt asks the model to leave them out, and this enforces it for
+// every source (a per-job backfill file of 2026-12-10 listed "Communication" and "Attention to
+// detail" on most jobs). Matching on them would pair everyone with everything.
+const SOFT_SKILL = /^(?:(?:excellent|strong|good|effective|verbal|written|oral|interpersonal|organi[sz]ational|communication|people|soft|analytical)\s+)*(?:communication|communication skills|interpersonal skills|attention to detail|detail[- ]oriented|teamwork|team ?player|team work|collaboration|problem[- ]solving|organi[sz]ation(?:al)?(?: skills)?|time management|multi-?tasking|adaptability|flexibility|work ethic|reliability|dependability|punctuality|self[- ]motivat(?:ed|ion)|positive attitude|critical thinking|creativity|initiative|professionalism|customer focus|skills)$/i;
+
 // Already-clean text (e.g. from scripts/export-live-jobs.js) capped the same way.
 function capText(text) {
   const t = String(text || '');
@@ -203,7 +208,7 @@ function parseExtraction(content, text) {
       .map((k) => ({ name: squash(k.name).slice(0, 80), required: k.required !== false }));
   }
   const seen = new Set();
-  f.key_skills = skills.filter((k) => k.name && !seen.has(k.name.toLowerCase()) && seen.add(k.name.toLowerCase())).slice(0, 20);
+  f.key_skills = skills.filter((k) => k.name && !SOFT_SKILL.test(k.name.trim()) && !seen.has(k.name.toLowerCase()) && seen.add(k.name.toLowerCase())).slice(0, 20);
   if (!f.key_skills.length) issues.push('skills:none');
 
   return { fields: f, issues };
