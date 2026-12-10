@@ -19,7 +19,7 @@ const path = require('path');
 const os = require('os');
 const { Pool } = require('pg');
 const { createLlmClient, LlmBudgetError } = require('../src/llm/client');
-const { extractJob, postingText, amountInQuote, parseExtraction } = require('../src/enrich/llm-extract');
+const { extractJob, postingText, amountInQuote, parseExtraction, PROMPT_VERSION } = require('../src/enrich/llm-extract');
 
 const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -31,6 +31,11 @@ const N = Number(arg('n', 300));
 const PROVIDER = process.env.LLM_PROVIDER || 'alibaba';
 const MODELS = arg('models', PROVIDER === 'openrouter' ? 'qwen4-35b-a3b,qwen3.5-flash,qwen3.5-9b' : 'qwen4-35b-a3b,qwen3.5-flash,qwen-flash').split(',');
 const REFERENCE = arg('reference', 'qwen4-max');
+// Results are cached per model AND prompt version. extract-v1 files keep their original name.
+// --ref-version lets a new prompt be scored against cached reference answers from an older one,
+// so the expensive reference model is not rerun for every prompt change.
+const REF_VERSION = arg('ref-version', PROMPT_VERSION);
+const resultsFile = (model, version) => path.join(OUT, version === 'extract-v1' ? `results-${model}.jsonl` : `results-${model}@${version}.jsonl`);
 const CONCURRENCY = Number(arg('concurrency', 8));
 // New OpenRouter accounts get 20 requests/minute on qwen4-max; two at a time stays under it.
 const REF_CONCURRENCY = Number(arg('ref-concurrency', 2));
@@ -69,8 +74,8 @@ async function loadSample() {
   } finally { await pool.end(); }
 }
 
-async function runModel(llm, model, jobs, concurrency = CONCURRENCY) {
-  const file = path.join(OUT, `results-${model}.jsonl`);
+async function runModel(llm, model, jobs, concurrency = CONCURRENCY, version = PROMPT_VERSION) {
+  const file = resultsFile(model, version);
   // Only successful answers count as done: failed calls are retried on the next run.
   const done = new Set(latest(readJsonl(file)).filter((r) => !r.error).map((r) => r.id));
   const todo = jobs.filter((j) => !done.has(j.id));
@@ -131,7 +136,8 @@ function score(model, results, jobs, ref) {
     if (!f) { s.unparsed++; continue; }
     const filled = { salary: !!f.salary, experience_level: !!f.experience_level, years: f.years_experience_min !== null,
       visa: !!f.visa_sponsorship, workplace: !!f.workplace, employment_type: !!f.employment_type,
-      job_function: !!f.job_function, isco08: !!f.occupation?.isco08, skills: f.key_skills.length > 0 };
+      job_function: !!f.job_function, occupation: !!f.occupation?.title, education: !!f.education_min,
+      credentials: (f.credentials || []).length > 0, skills: f.key_skills.length > 0 };
     for (const [k, v] of Object.entries(filled)) s.fill[k] = (s.fill[k] || 0) + (v ? 1 : 0);
 
     if (job.group === 'salary') {
@@ -183,7 +189,7 @@ function scoreStored(jobs, ref) {
 function report(jobs, scores, stored, totals) {
   const median = (a) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : 0; };
   const L = [];
-  L.push(`# Qwen extraction comparison`, '', `${jobs.length} live jobs (${jobs.filter((j) => j.group === 'salary').length} with a structured salary), ${new Date().toISOString().slice(0, 10)}. Provider: ${PROVIDER}. Reference model: ${REFERENCE}. Spent in this run (cached results not counted): $${totals.costUsd.toFixed(4)}.`, '');
+  L.push(`# Qwen extraction comparison`, '', `${jobs.length} live jobs (${jobs.filter((j) => j.group === 'salary').length} with a structured salary), ${new Date().toISOString().slice(0, 10)}. Provider: ${PROVIDER}. Prompt ${PROMPT_VERSION}. Reference model: ${REFERENCE} (${REF_VERSION}). Spent in this run (cached results not counted): $${totals.costUsd.toFixed(4)}.`, '');
   L.push('## Cost and speed', '', '| model | jobs | errors | unparsed | $ per 1k jobs | $ for 6.2M jobs | avg in tok | avg out tok | median s |', '|---|---|---|---|---|---|---|---|---|');
   for (const s of scores) {
     const ok = s.n - s.errors;
@@ -198,7 +204,7 @@ function report(jobs, scores, stored, totals) {
     L.push(`| ${s.model} | ${keys.map((k) => pct(s.agree[k] || 0, s.agreeN[k] || 0)).join(' | ')} | ${s.skillsJ.length ? (s.skillsJ.reduce((a, b) => a + b, 0) / s.skillsJ.length).toFixed(2) : 'n/a'} |`);
   }
   L.push(`| stored values today | ${pct(...stored.experience_level)} | ${pct(...stored.workplace)} | | | | | | |`);
-  const fk = ['salary', 'experience_level', 'years', 'visa', 'workplace', 'employment_type', 'job_function', 'isco08', 'skills'];
+  const fk = ['salary', 'experience_level', 'years', 'visa', 'workplace', 'employment_type', 'job_function', 'occupation', 'education', 'credentials', 'skills'];
   L.push('', '## Field fill', '', `| model | ${fk.join(' | ')} |`, `|---|${fk.map(() => '---').join('|')}|`);
   for (const s of scores) L.push(`| ${s.model} | ${fk.map((k) => pct(s.fill[k] || 0, s.n - s.errors - s.unparsed)).join(' | ')} |`);
   L.push('', '## Dropped by validation', '');
@@ -230,7 +236,7 @@ async function main() {
   const all = {};
   const byId = new Map(jobs.map((j) => [j.id, j]));
   for (const m of [...MODELS, REFERENCE]) {
-    const rows = await runModel(llm, m, jobs, m === REFERENCE ? REF_CONCURRENCY : CONCURRENCY);
+    const rows = m === REFERENCE ? await runModel(llm, m, jobs, REF_CONCURRENCY, REF_VERSION) : await runModel(llm, m, jobs, CONCURRENCY);
     // Re-validate saved answers with the current parser, so parser fixes need no new API calls.
     all[m] = rows.map((r) => {
       const job = byId.get(r.id);
@@ -238,8 +244,8 @@ async function main() {
     });
   }
   const scores = [...MODELS, REFERENCE].map((m) => score(m, all[m], jobs, all[REFERENCE]));
-  fs.writeFileSync(path.join(OUT, 'report.md'), report(jobs, scores, scoreStored(jobs, all[REFERENCE]), llm.totals));
-  fs.writeFileSync(path.join(OUT, 'samples.md'), samples(jobs, all));
+  fs.writeFileSync(path.join(OUT, `report-${PROMPT_VERSION}.md`), report(jobs, scores, scoreStored(jobs, all[REFERENCE]), llm.totals));
+  fs.writeFileSync(path.join(OUT, `samples-${PROMPT_VERSION}.md`), samples(jobs, all));
   console.log(`spent this run: $${llm.totals.costUsd.toFixed(4)}; wrote report.md and samples.md`);
 }
 

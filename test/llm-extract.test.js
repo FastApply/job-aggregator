@@ -24,7 +24,7 @@ test('a good answer passes every field', () => {
   assert.equal(f.years_experience_min, 5);
   assert.equal(f.visa_sponsorship, 'no');
   assert.deepEqual(f.remote_countries, ['US']);
-  assert.equal(f.occupation.isco08, '2512');
+  assert.deepEqual(f.occupation, { title: 'Software developer' }, 'v1 answers still read; the ISCO code is not kept');
   assert.deepEqual(f.key_skills.map((k) => [k.name, k.required]), [['Python', true], ['PostgreSQL', true], ['Kubernetes', false]], 'case-insensitive duplicate dropped');
 });
 
@@ -61,8 +61,7 @@ test('enums outside the allowed lists become null; remote fields only for remote
   assert.equal(f.job_function, null);
   assert.equal(f.remote_scope, null);
   assert.deepEqual(f.remote_countries, []);
-  assert.equal(f.occupation.isco08, null);
-  assert.ok(issues.includes('job_function:unknown') && issues.includes('occupation:isco'));
+  assert.ok(issues.includes('job_function:unknown'));
 });
 
 test('fenced or chatty JSON is still read; garbage is reported', () => {
@@ -97,7 +96,7 @@ test('extractJob wires the client to the parser', async () => {
   const r = await extractJob(llm, { title: 'Senior Backend Engineer', description: TEXT }, { model: 'qwen-flash' });
   assert.equal(r.fields.salary.max, 180000);
   assert.equal(r.model, 'qwen-flash');
-  assert.equal(r.promptVersion, 'extract-v1');
+  assert.equal(r.promptVersion, 'extract-v2');
 });
 
 test('escaped and double-escaped HTML becomes plain text, so real quotes are found', () => {
@@ -114,4 +113,22 @@ test('a one-element list answer is unwrapped; a no-figure salary is simply null'
   const r = parseExtraction(answer({ salary: { min: null, max: null, currency: 'USD', interval: 'hourly', quote: 'Competitive hourly rate' } }), TEXT);
   assert.equal(r.fields.salary, null);
   assert.deepEqual(r.issues, []);
+});
+
+test('v2 answers: two skill lists, credentials, education, occupation as a title', () => {
+  const v2 = JSON.stringify({
+    salary: null, experience_level: 'lead', years_experience_min: 2, education_min: 'high_school',
+    credentials: ['CDL Class A', 'cdl class a', 'Forklift certification'], visa_sponsorship: null, visa_quote: null,
+    workplace: 'onsite', remote_scope: null, remote_countries: [], employment_type: 'full_time',
+    job_function: 'Transportation & Driving', occupation: 'Heavy truck driver',
+    skills_required: ['Route planning', 'Vehicle inspection', 'route planning'], skills_preferred: ['Hazmat handling'],
+  });
+  const { fields: f, issues } = parseExtraction(v2, TEXT);
+  assert.deepEqual(issues, []);
+  assert.equal(f.education_min, 'high_school');
+  assert.deepEqual(f.credentials, ['CDL Class A', 'Forklift certification'], 'duplicates dropped case-insensitively');
+  assert.deepEqual(f.occupation, { title: 'Heavy truck driver' });
+  assert.deepEqual(f.key_skills, [
+    { name: 'Route planning', required: true }, { name: 'Vehicle inspection', required: true }, { name: 'Hazmat handling', required: false }]);
+  assert.equal(parseExtraction(JSON.stringify({ ...JSON.parse(v2), education_min: 'phd' }), TEXT).fields.education_min, null);
 });
