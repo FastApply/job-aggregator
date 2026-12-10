@@ -16,6 +16,15 @@
  * domain, a parent company) is not this employer's logo.
  */
 const { registrable } = require('./board-page');
+const { isPlatformHost } = require('../utils/employer-key');
+
+// A logo hosted by a job platform or recruiting vendor is the vendor's, not the employer's: sites
+// embed their ATS widget (TalentAdore, Jobilla, Recman, Teamtailor; 2026-12-10 dry run). Website
+// builders and CDNs (Webflow, Wix, Squarespace, CloudFront...) are fine: the employer's own upload.
+const VENDOR_HOST = /(?:^|\.)(?:talentadore\.com|jobilla\.\w+|recman\.(?:io|no)|teamtailor(?:-cdn)?\.com|recruitee(?:cdn)?\.com|successfactors\.\w+|workable\.com|personio\.\w+|smartrecruiters\.com|greenhouse\.io|lever\.co|icims\.com|bamboohr\.com|jobvite\.com|breezy\.hr|applytojob\.com|myworkdayjobs\.com|paylocity\.com|ultipro\.com|ukg\.net|indeed\.com|glassdoor\.\w+|linkedin\.com)$/i;
+// A logo made for dark backgrounds, by its file name; invisible on a white tile (MinterEllison's
+// minterellison-whitelogo.svg passed the colour check because its colours sit in a stylesheet).
+const LIGHT_NAME = /white|negative|reverse[ds]?\b|inverse|knockout|[-_]wht[-_.]/i;
 
 const MIN_SIDE = 48;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -126,6 +135,9 @@ async function siteLogo(domain, { fetchImpl = globalThis.fetch, isLight = null }
     let finalHost; try { finalHost = new URL(page.url).hostname; } catch { continue; }
     if (registrable(finalHost) !== registrable(domain)) return null; // left the employer's domain
     for (const c of logoCandidates(page.buf.toString('utf8').slice(0, 1500000), page.url)) {
+      let host; try { host = new URL(c.url).hostname.toLowerCase(); } catch { continue; }
+      if (VENDOR_HOST.test(host) || isPlatformHost(host)) continue;
+      if (LIGHT_NAME.test(new URL(c.url).pathname)) continue;
       let img;
       try { img = await fetchBuf(c.url, fetchImpl); } catch { continue; }
       if (!img || !usableImage(img.type, img.buf)) continue;
