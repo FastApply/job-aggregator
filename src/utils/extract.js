@@ -556,20 +556,107 @@ function extractWorkplaceTypeFromDescription(title, location, description) {
 const CONTRACT_IN_TITLE =
   /[([]\s*(?:fixed[\s-]term\s+|temporary\s+|short[\s-]term\s+)?contract(?:or)?(?:[\s-]to[\s-]hire)?(?:\s*[-–,]\s*[^)\]]{0,30})?\s*[)\]]|[-–|,]\s*(?:fixed[\s-]term\s+)?contract(?:or)?\s*$|^\s*(?:contract|contractor)\s*[-–:|]|\bcontract[\s-]to[\s-](?:hire|perm(?:anent)?)\b|\bfreelance\b|\b1099\b/;
 const CONTRACT_WORK =
-  /\bcontract(?:or)?[\s-]+(?:role|position|job|basis|assignment|opportunit(?:y|ies)|engagement|employment|hire|term|length|duration|period|placement)\b|\b(?:on\s+an?|as\s+an?|this\s+is\s+an?|is\s+an?|fixed[\s-]term|short[\s-]term|long[\s-]term|temporary|freelance|independent|w-?2|1099|c2c|corp[\s-]to[\s-]corp|\d+\s*[-–]?\s*(?:month|week|year)s?|(?:three|six|nine|twelve)[\s-](?:month|week)s?)\s+contract(?:or)?\b|\bcontract[\s-]to[\s-](?:hire|perm(?:anent)?)\b|\b(?:employment|job|position|contract|engagement)\s+type\s*:?\s*contract(?:or)?\b|\bfreelance\b|\b1099\b/;
+  /\bcontract(?:or)?[\s-]+(?:role|position|job|basis|assignment|engagement|employment|hire|placement)\b|\b(?:a|an|this|exciting|great|new)\s+contract(?:or)?[\s-]+opportunit(?:y|ies)\b|\bcontract[\s-]+(?:term|length|duration|period)\s*[:\-–]?\s*(?:of\s+)?(?:\d|one|two|three|six|nine|twelve)\b|\b(?:on\s+an?|as\s+an?|this\s+is\s+an?|is\s+an?|fixed[\s-]term|short[\s-]term|long[\s-]term|temporary|freelance|independent|w-?2|1099|c2c|corp[\s-]to[\s-]corp|\d+\s*[-–]?\s*(?:month|week|year)s?|(?:three|six|nine|twelve)[\s-](?:month|week)s?)\s+contract(?:or)?\b|\bcontract[\s-]to[\s-](?:hire|perm(?:anent)?)\b|\b(?:employment|job|position|contract|engagement)\s+type\s*:?\s*contract(?:or)?\b|\bfreelance\b|\b1099\b/;
 
 /**
- * Detect employment type from job fields.
+ * The words for each type, as a title or a statement about the job writes them.
+ *
+ * 2026-12-10 (FastApply owner, from a feed card): the description was read for the WORD, not for
+ * a statement about the job. ExxonMobil's benefits paragraph ("longer-term programs such as
+ * leaves of absence and part-time work") made 65 of its 294 live postings Part-time; "previous
+ * internship or professional experience" made a Payroll Advisor an Internship; "temporary
+ * repairs" made a Mechanical Integrity Engineer Temporary; "freight contract opportunities" made
+ * a Freight Trading Analyst Contract. A full-time job tagged Part-time leaves the searches of
+ * everyone who wants full-time work. The title is read for the word; the description only for a
+ * statement of how this job is held, and no type beats a wrong one.
+ */
+const TYPE_WORD = {
+  'Full-time': String.raw`full[\s-]?time`,
+  'Part-time': String.raw`part[\s-]?time`,
+  Internship: String.raw`(?:internship|intern|co[\s-]?op)`,
+  Temporary: String.raw`(?:temporary|temp|fixed[\s-]term|seasonal)`,
+};
+
+const TITLE_TYPE = {
+  // Not "co-op" in a title: "Team Member - Co-op Food" is the UK retailer.
+  Internship: /\b(?:internship|intern|stagiaire|praktikum)\b/i,
+  'Part-time': /\bpart[\s-]?time\b/i,
+  // Not "Temporary Works": a construction discipline, held like any other job.
+  Temporary: /\b(?:temporary(?!\s+works\b)|temp|fixed[\s-]term|seasonal)\b/i,
+  'Full-time': /\bfull[\s-]?time\b/i,
+};
+
+/** Words that may sit between the type and the job: "a full-time office-based position". */
+const HELD_AS = String.raw`(?:permanent|regular|salaried|hourly|paid|office[\s-]based|in[\s-]office|on[\s-]?site|remote|hybrid)`;
+
+/** How a page states the type of THIS job: a field, a sentence about the role, a line alone. */
+function typeStatement(word) {
+  return new RegExp(
+    [
+      // A field: "Employment type: Part-time", "Job Type Full-time", "Schedule - Full time".
+      String.raw`\b(?:employment|job|position|work|contract|role|engagement|worker)\s*(?:type|status|schedule|category|basis)\s*[:\-–|]?\s*(?:${word})\b`,
+      String.raw`\b(?:schedule|hours|shift)\s*[:\-–]\s*(?:${word})\b`,
+      // A sentence about the job: "This is a part-time position", "The role is full-time".
+      String.raw`\b(?:this|the)\s+(?:\w+\s+){0,2}?(?:position|role|job|opportunity|vacancy|post)\s+(?:is|will\s+be)\s+(?:an?\s+)?(?:${word})\b`,
+      String.raw`\b(?:this|it)\s+is\s+an?\s+(?:\d+[\s-]?(?:month|week|year)s?\s+|paid\s+|summer\s+)?(?:${word})\b`,
+      // "… and is a full-time office-based position" (ExxonMobil Bangalore).
+      String.raw`\bis\s+an?\s+(?:${word})\s+(?:${HELD_AS}\s+)?(?:position|role|job|opportunity)\b`,
+      // A condition of this job: "Ability to work full time (40 hours/week)".
+      String.raw`\b(?:ability|able|willing(?:ness)?|available|availability|required|expected|must)\s+(?:to\s+)?(?:work\s+)?(?:a\s+)?(?:${word})\b`,
+      // The type before the job: "a part-time role", "full-time position", "temporary assignment".
+      String.raw`\b(?:${word})\s*,?\s*(?:${HELD_AS}\s+)?(?:role|position|job|opportunit(?:y|ies)|basis|employment|contract|assignment|vacancy|post|appointment|placement|hire|program(?:me)?)\b`,
+      String.raw`\bon\s+an?\s+(?:regular\s+|permanent\s+)?(?:${word})\s+basis\b`,
+      // A line that is only the type, as a job page prints it under the title ("Full-time",
+      // "Full time · Remote").
+      String.raw`(?:^|\n)[ \t•·*-]*(?:${word})(?:[ \t]*[,·|/–-][ \t]*[\w ]{1,20}){0,3}[ \t]*(?=\n|$)`,
+    ].join('|'),
+    'gi'
+  );
+}
+const TYPE_STATEMENT = Object.fromEntries(Object.entries(TYPE_WORD).map(([type, word]) => [type, typeStatement(word)]));
+
+/** A sentence that offers the type as a benefit or speaks of other employees, not this job. */
+const OTHER_PEOPLES_TYPE_BEFORE = /\b(?:such as|including|includes|options?|arrangements?|programs?|benefits?|offers|offering|we\s+offer|flexib\w*|transition\w*|convert\w*|move\w* to)\b[^.\n]{0,60}$/i;
+const OTHER_PEOPLES_TYPE_AFTER = /^[^.\n]{0,20}\b(?:employees?|staff|team members|associates)\b[^.\n]{0,40}\b(?:are|is|receive|get|enjoy|eligible|qualify)\b/i;
+
+function statesType(type, text) {
+  const re = TYPE_STATEMENT[type];
+  re.lastIndex = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const before = text.slice(Math.max(0, m.index - 80), m.index);
+    const after = text.slice(m.index, m.index + m[0].length + 60);
+    if (OTHER_PEOPLES_TYPE_BEFORE.test(before)) continue;
+    if (OTHER_PEOPLES_TYPE_AFTER.test(after)) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detect employment type from job fields: the title's word first, then a statement in the
+ * description of how this job is held, then a bare mention of full-time. Null otherwise.
  */
 function extractEmploymentType(title, description) {
-  const text = [title, description].filter(Boolean).join(' ').toLowerCase();
+  const head = String(title || '');
+  for (const [type, re] of Object.entries(TITLE_TYPE)) {
+    if (type === 'Full-time') continue; // after contract: "Contract (Full-time)" is contract
+    if (re.test(head)) return type;
+  }
+  // "(12-Month Contract)", "(Contract Role)": contract work in the title's own words.
+  if (CONTRACT_IN_TITLE.test(head.toLowerCase()) || CONTRACT_WORK.test(head.toLowerCase())) return 'Contract';
+  if (TITLE_TYPE['Full-time'].test(head)) return 'Full-time';
 
-  if (/\bfull[\s-]?time\b/.test(text)) return 'Full-time';
-  if (/\bpart[\s-]?time\b/.test(text)) return 'Part-time';
-  if (CONTRACT_IN_TITLE.test(String(title || '').toLowerCase()) || CONTRACT_WORK.test(text)) return 'Contract';
-  if (/\binternship\b|\bintern\b/.test(text)) return 'Internship';
-  if (/\btemporary\b|\btemp\b/.test(text)) return 'Temporary';
-
+  const text = String(description || '');
+  if (statesType('Full-time', text)) return 'Full-time';
+  if (statesType('Part-time', text)) return 'Part-time';
+  if (CONTRACT_WORK.test(text.toLowerCase())) return 'Contract';
+  if (statesType('Internship', text)) return 'Internship';
+  if (statesType('Temporary', text)) return 'Temporary';
+  // Last, and for full-time only: a page that names full-time anywhere ("How GitLab Supports
+  // Full-Time Employees") and states nothing else is almost always a full-time job, as the board
+  // read it before. Part-time, internship and temporary need a statement: those tags take a job
+  // out of the searches of people who want full-time work.
+  if (/\bfull[\s-]?time\b/i.test(text)) return 'Full-time';
   return null;
 }
 
