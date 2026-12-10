@@ -6,6 +6,7 @@ const { cityRegion } = require('../../utils/location-city-region');
 const { normalizeEmploymentType, normalizeWorkplaceType } = require('../../utils/extract');
 const { classifyRoleCategory } = require('../../utils/classify');
 const { annualiseSalary } = require('../../utils/salary');
+const { descriptionSha1 } = require('../../enrich/description-hash');
 const { parsePostedWindow } = require('../../utils/posted-window');
 const sandboxGuard = require('../../utils/sandbox-guard');
 const { NORDIC_INTERN_SQL } = require('../../utils/nordic-intern');
@@ -743,8 +744,8 @@ const jobsRepo = {
       // the essential-2 40-connection cap was permanently near exhaustion. Batching cuts
       // round-trips ~200x and the hold time from minutes to seconds.
       //
-      // CHUNK is bounded by Postgres's 65535 bind-parameter ceiling: 20 params/row, so
-      // 200 rows = 4000 params, comfortably clear.
+      // CHUNK is bounded by Postgres's 65535 bind-parameter ceiling: 24 params/row, so
+      // 200 rows = 4800 params, comfortably clear.
       const CHUNK = 200;
       for (let i = 0; i < deduped.length; i += CHUNK) {
         const slice = deduped.slice(i, i + CHUNK);
@@ -755,7 +756,7 @@ const jobsRepo = {
         // Naming the id skips the default; the conflict on (external_id, company_id) still
         // routes the row to the UPDATE, so nothing else changes. New rows still take DEFAULT
         // (Postgres) or NULL (SQLite's INTEGER PRIMARY KEY assigns one).
-        const rowTail = `?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`;
+        const rowTail = `?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`;
         const rowSqls = [];
         const params = [];
         for (const job of slice) {
@@ -784,7 +785,10 @@ const jobsRepo = {
             // Derived here, not at query time: salary_min/max are TEXT and their interval
             // varies per posting, so this is the only comparable number a filter can use.
             annualiseSalary(job.salary_min, job.salary_interval),
-            annualiseSalary(job.salary_max, job.salary_interval)
+            annualiseSalary(job.salary_max, job.salary_interval),
+            // The text's identity (src/enrich/description-hash.js). NULL when the crawl carried
+            // no description, which keeps the stored hash below.
+            job.description ? descriptionSha1(job.description) : null
           );
         }
 
@@ -795,7 +799,7 @@ const jobsRepo = {
             salary_min, salary_max, salary_currency, salary_interval,
             description, url, posted_at, raw_data,
             visa_sponsorship, experience_level, is_remote, remote_worldwide,
-            role_category, salary_min_annual, salary_max_annual,
+            role_category, salary_min_annual, salary_max_annual, description_sha1,
             first_seen_at, last_seen_at
           )
           VALUES ${rowSqls.join(', ')}
@@ -806,7 +810,14 @@ const jobsRepo = {
             -- COALESCE for the same reason as salary below: Workday, Personio and SmartRecruiters
             -- list responses carry no description, so their crawl sends NULL here every sync and
             -- would erase the tag backfill-descriptions read from the description afterwards.
-            workplace_type = COALESCE(EXCLUDED.workplace_type, jobs.workplace_type),
+            -- ENRICHED: the row carries LLM-enriched values (tasks/apply-enrichments.js) and this
+            -- crawl's text is the one they were read from. The crawl's own values come from the
+            -- regex classifiers, which agreed with the reference model on seniority 33% of the time
+            -- against the LLM's 85% (2026-12-10), so they must not overwrite enriched values on
+            -- every sync. A changed text voids the enrichment (enriched_at below) and the crawl's
+            -- values apply again until it is re-enriched.
+            workplace_type = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND jobs.workplace_type IS NOT NULL THEN jobs.workplace_type
+                                  ELSE COALESCE(EXCLUDED.workplace_type, jobs.workplace_type) END,
             -- A feed row whose type and date were read from its ATS (ats_facts_at) keeps them:
             -- the feed re-sends its own values every sync (tasks/feed-ats-facts.js). Rows the
             -- board crawls itself never carry the mark, so this changes nothing for them.
@@ -818,6 +829,7 @@ const jobsRepo = {
             -- candidate who takes contract work only, and a 237-day posting passed the 180-day
             -- rule (FastApply pref-match 2026-11-18).
             employment_type = CASE WHEN jobs.ats_facts_at IS NOT NULL THEN jobs.employment_type
+                                   WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND jobs.employment_type IS NOT NULL THEN jobs.employment_type
                                    ELSE COALESCE(EXCLUDED.employment_type, jobs.employment_type) END,
             -- Derived from title, so it must follow the title on re-sync; a repost with a
             -- changed title would otherwise keep the old category forever.
@@ -830,15 +842,15 @@ const jobsRepo = {
             -- the last 3h still held salary at 9.8% vs 2.0% for those that were.
             -- Trade-off is the same one description already makes: a salary an employer
             -- genuinely removes stays until the row is replaced.
-            salary_min = COALESCE(EXCLUDED.salary_min, jobs.salary_min),
-            salary_max = COALESCE(EXCLUDED.salary_max, jobs.salary_max),
-            salary_currency = COALESCE(EXCLUDED.salary_currency, jobs.salary_currency),
-            salary_interval = COALESCE(EXCLUDED.salary_interval, jobs.salary_interval),
+            salary_min = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND (jobs.salary_min IS NOT NULL OR jobs.salary_max IS NOT NULL) THEN jobs.salary_min ELSE COALESCE(EXCLUDED.salary_min, jobs.salary_min) END,
+            salary_max = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND (jobs.salary_min IS NOT NULL OR jobs.salary_max IS NOT NULL) THEN jobs.salary_max ELSE COALESCE(EXCLUDED.salary_max, jobs.salary_max) END,
+            salary_currency = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND (jobs.salary_min IS NOT NULL OR jobs.salary_max IS NOT NULL) THEN jobs.salary_currency ELSE COALESCE(EXCLUDED.salary_currency, jobs.salary_currency) END,
+            salary_interval = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND (jobs.salary_min IS NOT NULL OR jobs.salary_max IS NOT NULL) THEN jobs.salary_interval ELSE COALESCE(EXCLUDED.salary_interval, jobs.salary_interval) END,
             -- Must follow the same COALESCE as the columns they are derived from, or a sync
             -- that carries no salary would blank the annualised copy while the raw values
             -- survive, and the two would disagree.
-            salary_min_annual = COALESCE(EXCLUDED.salary_min_annual, jobs.salary_min_annual),
-            salary_max_annual = COALESCE(EXCLUDED.salary_max_annual, jobs.salary_max_annual),
+            salary_min_annual = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND (jobs.salary_min IS NOT NULL OR jobs.salary_max IS NOT NULL) THEN jobs.salary_min_annual ELSE COALESCE(EXCLUDED.salary_min_annual, jobs.salary_min_annual) END,
+            salary_max_annual = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND (jobs.salary_min IS NOT NULL OR jobs.salary_max IS NOT NULL) THEN jobs.salary_max_annual ELSE COALESCE(EXCLUDED.salary_max_annual, jobs.salary_max_annual) END,
             -- description and raw_data are the two large (TOASTed) columns, and nearly every
             -- sync re-sends them unchanged. Assigning EXCLUDED.* writes a fresh TOAST copy even
             -- when it is byte-identical; handing back jobs.* keeps the stored pointer, so nothing
@@ -854,8 +866,16 @@ const jobsRepo = {
                              ELSE COALESCE(EXCLUDED.posted_at, jobs.posted_at) END,
             raw_data = CASE WHEN EXCLUDED.raw_data IS DISTINCT FROM jobs.raw_data
                             THEN EXCLUDED.raw_data ELSE jobs.raw_data END,
-            visa_sponsorship = CASE WHEN EXCLUDED.visa_sponsorship != '' THEN EXCLUDED.visa_sponsorship ELSE jobs.visa_sponsorship END,
-            experience_level = CASE WHEN EXCLUDED.experience_level != '' THEN EXCLUDED.experience_level ELSE jobs.experience_level END,
+            visa_sponsorship = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND jobs.visa_sponsorship != '' THEN jobs.visa_sponsorship
+                                    WHEN EXCLUDED.visa_sponsorship != '' THEN EXCLUDED.visa_sponsorship ELSE jobs.visa_sponsorship END,
+            experience_level = CASE WHEN (jobs.enriched_at IS NOT NULL AND (EXCLUDED.description_sha1 IS NULL OR EXCLUDED.description_sha1 = jobs.description_sha1)) AND jobs.experience_level != '' THEN jobs.experience_level
+                                    WHEN EXCLUDED.experience_level != '' THEN EXCLUDED.experience_level ELSE jobs.experience_level END,
+            -- The hash follows the text; a crawl without text keeps it. A different text voids the
+            -- enrichment, so the row is picked up for re-enrichment (enriched_at IS NULL).
+            description_sha1 = COALESCE(EXCLUDED.description_sha1, jobs.description_sha1),
+            enriched_at = CASE WHEN EXCLUDED.description_sha1 IS NOT NULL AND jobs.description_sha1 IS NOT NULL
+                                AND EXCLUDED.description_sha1 != jobs.description_sha1 THEN NULL
+                               ELSE jobs.enriched_at END,
             -- Derived from workplace_type, so they are kept together with it: a crawl that could
             -- not tag the job must not reset the flags read from its description.
             is_remote = CASE WHEN EXCLUDED.workplace_type IS NULL AND jobs.workplace_type IS NOT NULL

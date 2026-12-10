@@ -201,7 +201,7 @@ test('syncForCompany: seen-only ids get the touch UPDATE, only full rows are ups
     const inserts = calls.filter((c) => /INSERT INTO jobs/.test(c.sql));
     assert.equal(inserts.length, 1);
     assert.equal(inserts[0].params[0], 'workday_NEW');
-    assert.equal(inserts[0].params.length, 23, 'one row in the upsert: the full one');
+    assert.equal(inserts[0].params.length, 24, 'one row in the upsert: the full one');
     for (const id of ['workday_R1', 'workday_R2', 'workday_GONE']) {
       assert.ok(!inserts[0].params.includes(id), `${id} is not upserted`);
     }
@@ -261,7 +261,7 @@ test('syncForCompany: with no seen-only record the statements are as before', as
   try {
     await jobsRepo.syncForCompany(7, 'workday', [full('workday_A'), full('workday_B')], { company: COMPANY });
     assert.ok(!calls.some((c) => /UPDATE jobs SET last_seen_at/.test(c.sql)));
-    assert.equal(calls.find((c) => /INSERT INTO jobs/.test(c.sql)).params.length, 46);
+    assert.equal(calls.find((c) => /INSERT INTO jobs/.test(c.sql)).params.length, 48); // 2 rows x 24 params
   } finally { restore(); }
 });
 
