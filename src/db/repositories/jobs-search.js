@@ -361,6 +361,17 @@ function buildFilter(filters = {}) {
   const levels = toList(filters.experienceLevel);
   if (levels.length) parts.push(`(${levels.map((l) => `experience_level = ${q(l)}`).join(' OR ')})`);
 
+  // Phase 3 enrichment filters (only reachable with MEILI_ENRICHMENT_FILTERS=1, see the route).
+  // skills arrive resolved to canonical names; asked-for skills that resolve to none match nothing.
+  if (filters.skills) {
+    const names = filters.skillNames || [];
+    parts.push(names.length ? `(${names.map((n) => `skills = ${q(n)}`).join(' OR ')})` : 'skills = "__no_such_skill__"');
+  }
+  const fns = toList(filters.jobFunction);
+  if (fns.length) parts.push(`(${fns.map((f) => `job_function = ${q(f)}`).join(' OR ')})`);
+  const edu = toList(filters.education);
+  if (edu.length) parts.push(`(${edu.map((e) => `education_min = ${q(e)}`).join(' OR ')})`);
+
   const ats = toList(filters.ats);
   if (ats.length) parts.push(`(${ats.map((a) => `ats = ${q(a)}`).join(' OR ')})`);
 

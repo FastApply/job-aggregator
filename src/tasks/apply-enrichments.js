@@ -12,7 +12,9 @@
  *   from their ATS (ats_facts_at).
  * - salary: filled only when the job has none. Structured pay (ATS fields, Greenhouse pay ranges)
  *   always beats a value read from text.
- * - job_function, years_experience_min, occupation_id, skill_ids: set from the enrichment.
+ * - job_function, years_experience_min, education_min, credentials, occupation_id, skill_ids: set
+ *   from the enrichment. None is watched by the index trigger, so every written job is queued for
+ *   re-index explicitly (index_dirty_at), within the same outbox pacing.
  *   occupation_id / skill_ids resolve through occupation_names / skill_names
  *   (scripts/build-skills.js); names not yet resolved are left out until the next run.
  * - is_remote / remote_worldwide are not touched: the remote classifiers own them.
@@ -29,6 +31,9 @@ const { annualiseSalary } = require('../utils/salary');
 const { normalize } = require('../enrich/skill-map');
 
 const blank = (v) => v === null || v === undefined || v === '';
+// A text[] literal for one row of an unnest() (arrays of arrays must be rectangular, so each row's
+// array travels as its literal text and is cast back per row).
+const toPgArray = (arr) => `{${(arr || []).map((x) => `"${String(x).replace(/["\\]/g, '\\$&')}"`).join(',')}}`;
 
 /** New column values for one job, given its stored values and its text's enrichment fields. */
 function planJobUpdate(job, f, { skills = new Map(), occupations = new Map() } = {}) {
@@ -42,6 +47,8 @@ function planJobUpdate(job, f, { skills = new Map(), occupations = new Map() } =
     salary_interval: job.salary_interval, salary_min_annual: job.salary_min_annual, salary_max_annual: job.salary_max_annual,
     job_function: f.job_function || null,
     years_experience_min: Number.isInteger(f.years_experience_min) ? f.years_experience_min : null,
+    education_min: f.education_min || null,
+    credentials: Array.isArray(f.credentials) ? f.credentials : [],
     occupation_id: f.occupation?.title ? occupations.get(normalize(f.occupation.title)) ?? null : null,
     skill_ids: [...new Set((f.key_skills || []).map((k) => skills.get(normalize(k.name))).filter((x) => x != null))],
   };
@@ -110,14 +117,16 @@ async function applyEnrichments(q, { apply = false, batch = 1000, maxOutbox = 40
     const r = await q(`UPDATE jobs j SET experience_level = v.exp, visa_sponsorship = v.visa, workplace_type = v.wp,
         employment_type = v.emp, salary_min = v.smin, salary_max = v.smax, salary_currency = v.scur, salary_interval = v.sint,
         salary_min_annual = v.samin, salary_max_annual = v.samax, job_function = v.fn, years_experience_min = v.yrs,
-        occupation_id = v.occ, skill_ids = v.skills::int[], enriched_at = now()
-      FROM unnest($1::int[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
-                  $11::bigint[], $12::bigint[], $13::text[], $14::smallint[], $15::int[], $16::text[])
-        AS v(id, sha, exp, visa, wp, emp, smin, smax, scur, sint, samin, samax, fn, yrs, occ, skills)
+        occupation_id = v.occ, skill_ids = v.skills::int[], education_min = v.edu, credentials = v.creds::text[],
+        enriched_at = now(), index_dirty_at = COALESCE(j.index_dirty_at, now())
+      FROM unnest($1::bigint[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
+                  $11::bigint[], $12::bigint[], $13::text[], $14::smallint[], $15::int[], $16::text[], $17::text[], $18::text[])
+        AS v(id, sha, exp, visa, wp, emp, smin, smax, scur, sint, samin, samax, fn, yrs, occ, skills, edu, creds)
       WHERE j.id = v.id AND j.description_sha1 = v.sha`,
     [col('id'), col('sha'), col('experience_level'), col('visa_sponsorship'), col('workplace_type'), col('employment_type'),
       col('salary_min'), col('salary_max'), col('salary_currency'), col('salary_interval'), col('salary_min_annual'), col('salary_max_annual'),
-      col('job_function'), col('years_experience_min'), col('occupation_id'), plans.map((p) => `{${p.skill_ids.join(',')}}`)]);
+      col('job_function'), col('years_experience_min'), col('occupation_id'), plans.map((p) => `{${p.skill_ids.join(',')}}`),
+      col('education_min'), plans.map((p) => toPgArray(p.credentials))]);
     totals.written += r.rowCount;
     log(`${totals.texts} texts, ${totals.written} jobs written`);
   }
@@ -137,7 +146,7 @@ async function seedHashes(q, rows, { known, apply = false, batch = 10000, log = 
     if (!ids.length) return;
     totals.candidates += ids.length;
     if (apply) {
-      const r = await q(`UPDATE jobs j SET description_sha1 = v.sha FROM unnest($1::int[], $2::text[]) AS v(id, sha)
+      const r = await q(`UPDATE jobs j SET description_sha1 = v.sha FROM unnest($1::bigint[], $2::text[]) AS v(id, sha)
         WHERE j.id = v.id AND j.description_sha1 IS NULL`, [ids, shas]);
       totals.written += r.rowCount;
       log(`${totals.rows} export rows, ${totals.written} hashes written`);

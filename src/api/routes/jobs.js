@@ -8,6 +8,8 @@ const { parsePostedWindow } = require('../../utils/posted-window');
 const logger = require('../../logger');
 const retire = require('../../db/repositories/jobs-retire');
 const { withEmployers } = require('../../db/repositories/employers');
+const { withEnrichment, resolveSkills } = require('../../db/repositories/job-enrichment');
+const meili = require('../../utils/meili');
 // Live and confirmed by a crawl within the window (migration 0013); SEARCHABLE_BARE for unaliased jobs.
 const { SEARCHABLE } = require('../../db/repositories/jobs');
 const SEARCHABLE_BARE = SEARCHABLE.replace(/j\./g, '');
@@ -27,6 +29,14 @@ function formatJob(row, includeDescription = false) {
     remote_worldwide: row.remote_worldwide || false,
     visa_sponsorship: row.visa_sponsorship || null,
     experience_level: row.experience_level || null,
+    // Phase 3 enrichment (src/tasks/apply-enrichments.js, attached by withEnrichment). Additive:
+    // empty until a job is enriched.
+    job_function: row.job_function || null,
+    occupation: row.occupation_label ? { id: row.occupation_id, label: row.occupation_label, isco08: row.occupation_isco08 || null } : null,
+    skills: row.skill_names || [],
+    years_experience_min: row.years_experience_min ?? null,
+    education_min: row.education_min || null,
+    credentials: row.credentials || [],
     url: row.url,
     posted_at: row.posted_at,
     ats: row.ats,
@@ -84,6 +94,13 @@ function formatJob(row, includeDescription = false) {
  *   remote           - true (only fully remote jobs, indexed)
  *   remote_worldwide - true (remote jobs open to any location globally)
  *   visa             - yes | no (H1B/visa sponsorship filter)
+ *   skills ★         - skill names (e.g. "Python,SQL"); a job matches if it lists any of them
+ *   job_function ★   - e.g. "Software Engineering,Data & AI" (src/enrich/llm-extract.js JOB_FUNCTIONS)
+ *   education ★      - none | high_school | vocational | associate | bachelor | master | doctorate:
+ *                      jobs whose minimum required education is one of these
+ *                      The three above need the enrichment filters switched on
+ *                      (MEILI_ENRICHMENT_FILTERS=1, see src/utils/meili.js); before that they
+ *                      return 400 rather than being silently ignored.
  *   home             - City|Country: the searcher's own city. A location element equal to City
  *                      keeps postings in Country or with no known country (London|Canada drops
  *                      London, UK). Ignored on the Postgres fallback.
@@ -131,6 +148,20 @@ router.get('/api/jobs', async (req, res) => {
   if (req.query.remote_worldwide) filters.remoteWorldwide = req.query.remote_worldwide;
   if (req.query.visa) filters.visa = req.query.visa;
   if (req.query.experience_level) filters.experienceLevel = req.query.experience_level;
+  const enrichParams = { skills: 'skills', job_function: 'jobFunction', education: 'education' };
+  for (const [param, key] of Object.entries(enrichParams)) {
+    if (!req.query[param]) continue;
+    if (!meili.enrichmentFilters) {
+      return res.status(400).json({ error: `The ${param} filter is not available yet (enrichment filters are off)` });
+    }
+    filters[key] = req.query[param];
+  }
+  if (filters.skills) {
+    const asked = (Array.isArray(filters.skills) ? filters.skills : String(filters.skills).split(',')).map((s) => s.trim()).filter(Boolean);
+    const r = await resolveSkills(asked);
+    filters.skillNames = r.names;
+    filters.skillIds = r.ids;
+  }
   // Salary. `salary_currency` defaults to USD (89% of priced rows) because the amount alone is
   // meaningless across the 56 currencies in the corpus and we do no FX conversion — without a
   // default, "over 100000" would quietly match ₹100,000 alongside $100,000.
@@ -195,7 +226,7 @@ router.get('/api/jobs', async (req, res) => {
       // of them. The Postgres path never widens, so it is always false there.
       widened,
     },
-    data: (await withEmployers(jobs)).map(j => formatJob(j, includeDesc)),
+    data: (await withEnrichment(await withEmployers(jobs))).map(j => formatJob(j, includeDesc)),
   });
 
   // Fire-and-forget demand capture — NEVER awaited, self-contained try/catch, so it cannot
@@ -444,7 +475,7 @@ router.get('/api/jobs/:id', async (req, res) => {
   const job = await jobsRepo.findById(req.params.id);
   if (!job) return res.status(404).json({ error: 'Job not found' });
 
-  const formatted = formatJob((await withEmployers([job]))[0], true);
+  const formatted = formatJob((await withEnrichment(await withEmployers([job])))[0], true);
   formatted.description_html = unescapeHtmlOnce(job.description);
   res.json({ data: formatted });
 });

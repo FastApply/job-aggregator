@@ -104,6 +104,7 @@ async function computeMetrics(q) {
   m.new_jobs_24h = Number(flow.added);
   m.removed_jobs_24h = Number(flow.removed);
   Object.assign(m, await computeEmployerMetrics(q));
+  Object.assign(m, await computeEnrichmentMetrics(q));
   return m;
 }
 
@@ -153,6 +154,46 @@ async function computeEmployerMetrics(q) {
 }
 
 /**
+ * Phase 3 scoreboard: how much of what searchers see is enriched, and how complete the matching
+ * fields are, over visible jobs (live and verified). Empty before migration 0022/0024. One pass.
+ * salary/seniority/workplace fill count any source (ATS, regex or LLM), so the backfill's lift
+ * shows as these rising; enriched_jobs_pct is the LLM's own coverage.
+ */
+async function computeEnrichmentMetrics(q) {
+  const { rows: [t] } = await q(`SELECT
+    EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'jobs' AND column_name = 'enriched_at') AS e22,
+    EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'jobs' AND column_name = 'education_min') AS e24`);
+  if (!t || !t.e22) return {};
+  const { rows: [r] } = await q(`
+    SELECT count(*) AS n,
+           count(*) FILTER (WHERE salary_min_annual IS NOT NULL OR salary_max_annual IS NOT NULL) AS salary,
+           count(*) FILTER (WHERE coalesce(experience_level, '') <> '') AS seniority,
+           count(*) FILTER (WHERE workplace_type IS NOT NULL) AS workplace,
+           count(*) FILTER (WHERE enriched_at IS NOT NULL) AS enriched,
+           count(*) FILTER (WHERE cardinality(skill_ids) > 0) AS skills,
+           count(*) FILTER (WHERE occupation_id IS NOT NULL) AS occupation,
+           count(*) FILTER (WHERE job_function IS NOT NULL) AS job_function
+           ${t.e24 ? ', count(*) FILTER (WHERE education_min IS NOT NULL) AS education' : ''}
+      FROM jobs WHERE removed_at IS NULL AND unverified_at IS NULL`);
+  const n = Number(r.n);
+  const m = {
+    salary_jobs_pct: pct(Number(r.salary), n),
+    seniority_jobs_pct: pct(Number(r.seniority), n),
+    workplace_jobs_pct: pct(Number(r.workplace), n),
+    enriched_jobs_pct: pct(Number(r.enriched), n),
+    skills_jobs_pct: pct(Number(r.skills), n),
+    occupation_jobs_pct: pct(Number(r.occupation), n),
+    job_function_jobs_pct: pct(Number(r.job_function), n),
+  };
+  if (t.e24) m.education_jobs_pct = pct(Number(r.education), n);
+  const { rows: [v] } = await q(`SELECT (SELECT count(*) FROM skills) AS skills,
+    (SELECT count(*) FROM description_enrichments) AS texts`);
+  m.skill_vocabulary_size = Number(v.skills);
+  m.enriched_texts = Number(v.texts);
+  return m;
+}
+
+/**
  * Each metric today against the first day it was stored and against 7 days earlier:
  * [{ metric, first_day, first, week_ago, today }].
  */
@@ -181,4 +222,4 @@ async function hasRunToday(q) {
   return rows.length > 0;
 }
 
-module.exports = { computeMetrics, computeEmployerMetrics, compareMetrics, storeMetrics, hasRunToday };
+module.exports = { computeMetrics, computeEmployerMetrics, computeEnrichmentMetrics, compareMetrics, storeMetrics, hasRunToday };

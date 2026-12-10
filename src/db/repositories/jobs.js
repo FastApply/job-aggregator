@@ -492,6 +492,17 @@ function buildFilters(filters = {}) {
     }
   }
 
+  // Phase 3 enrichment filters, the same semantics as the search path (jobs-search buildFilter).
+  if (filters.skills) {
+    const ids = filters.skillIds || [];
+    if (ids.length && isPostgres) { clauses.push('j.skill_ids && ?::int[]'); params.push(ids); }
+    else clauses.push('1 = 0');
+  }
+  for (const [key, col] of [['jobFunction', 'job_function'], ['education', 'education_min']]) {
+    const vals = toList(filters[key]);
+    if (vals.length) { clauses.push(`j.${col} IN (${vals.map(() => '?').join(', ')})`); params.push(...vals); }
+  }
+
   // Exact filters
   if (filters.companyId) {
     clauses.push('j.company_id = ?');
@@ -539,7 +550,8 @@ const jobsRepo = {
     // A bare keyword matches plenty of recent jobs, so the date walk fills the LIMIT almost
     // immediately and materialising every match instead is 28x worse.
     const narrowed = !!(filters.location || filters.ats || filters.companyId
-      || filters.employmentType || filters.experienceLevel);
+      || filters.employmentType || filters.experienceLevel
+      || filters.skills || filters.jobFunction || filters.education);
 
     let sql;
     if (isPostgres && filters.q && narrowed) {
