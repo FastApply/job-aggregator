@@ -19,6 +19,45 @@ const CAREERS_SUB = /^(?:careers?|jobs?|work|join|talent|recruiting|employment|a
 const RECRUITING_LABEL = /jobs|careers?|hiring|recruit|talent|workingat|workat|joinus|employment/;
 const GENERIC_TLD = /\.(?:com|org|net|edu|gov|int|io|co|ai)$/;
 
+// Words a company domain adds to its name without naming another organisation.
+const FILLER = ['inc', 'llc', 'ltd', 'corp', 'co', 'group', 'holdings', 'global', 'usa', 'us', 'uk', 'hq', 'online',
+  'company', 'companies', 'intl', 'international', 'the', 'and', 'na', 'america', 'americas', 'worldwide', 'plc', 'ag', 'gmbh', 'sa',
+  // What the business is, which a domain often spells out ("pacificsmilesdental", "latticesemi",
+  // "vanderbilthealth", "dallascityhall"); never enough alone, the name must still be there.
+  'health', 'healthcare', 'care', 'dental', 'clinic', 'clinics', 'medical', 'hospital', 'hospitals', 'app', 'semi', 'foods', 'food',
+  'services', 'service', 'systems', 'tech', 'technology', 'technologies', 'solutions', 'bank', 'energy', 'cityhall', 'city',
+  'university', 'college', 'schools', 'church', 'law', 'insurance', 'consulting', 'pharma', 'bio', 'therapeutics', 'homes',
+  'construction', 'hotels', 'resorts', 'restaurants', 'motors', 'auto', 'logistics', 'transport', 'industries', 'ind'];
+
+const INITIALS_SKIP = new Set(['the', 'and', 'of', 'at', 'a', 'for', 'inc', 'llc', 'ltd', 'corp', 'co', 'plc', 'ag', 'gmbh', 'sa', 'lp']);
+
+/**
+ * Is a domain label made only of the employer's name? Name words (and their prefixes, as
+ * "health" in "healthcare"), the name's initials and filler words are removed from the label;
+ * at most 2 unexplained characters may remain.
+ */
+function labelFitsName(label, name) {
+  const words = String(name || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/['’`]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return false;
+  // Initials skip legal suffixes and small words only ("Oregon Health & Science University" -> ohsu).
+  const initials = words.filter((w) => !INITIALS_SKIP.has(w)).map((w) => w[0]).join('');
+  let rest = String(label).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const pieces = [...new Set([...words, ...FILLER, initials.length >= 2 ? initials : null].filter(Boolean))].sort((a, b) => b.length - a.length);
+  for (let changed = true; changed && rest;) {
+    changed = false;
+    for (const p of pieces) if (rest.includes(p)) { rest = rest.replace(p, ''); changed = true; }
+    // A leading piece of a name word ("health" of "healthcare", "intl" style cuts) also counts.
+    for (const w of words) {
+      for (let k = w.length - 1; k >= (w.length >= 6 ? 3 : 4); k--) {
+        const pre = w.slice(0, k);
+        if (rest.includes(pre)) { rest = rest.replace(pre, ''); changed = true; break; }
+      }
+    }
+  }
+  return rest.length <= 2;
+}
+
 /** registrable domain -> number of distinct target boards it links to. */
 function fanout(links) {
   const by = new Map();
@@ -61,6 +100,9 @@ function pickSite(fromHosts, name, fan, { maxFanout = 3 } = {}) {
     const label = e.reg.split('.')[0].replace(/-/g, '');
     const named = cores.some((c) => label.includes(c) || (label.length >= 4 && c.includes(label)));
     if (!named) { if (e.careers && !careersOnly) careersOnly = e.reg; continue; }
+    // The label must be made of the name, not merely contain part of it: "oregonstate" holds
+    // "oregon" but "state" is not in "Oregon Health & Science University" (another employer).
+    if (!labelFitsName(label, name)) continue;
     const exact = cores.some((c) => label === c);
     const prefix = cores.some((c) => label.startsWith(c));
     // A recruiting site (krogerfamilycareers.com, chilisjobs.com) is never the company website.
@@ -73,4 +115,4 @@ function pickSite(fromHosts, name, fan, { maxFanout = 3 } = {}) {
   return careersOnly ? { website: null, careersOnly } : null;
 }
 
-module.exports = { pickSite, fanout, unreverse };
+module.exports = { pickSite, fanout, unreverse, labelFitsName };

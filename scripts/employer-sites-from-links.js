@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
-const { pickSite, fanout, unreverse } = require('../src/enrich/sites-from-links');
+const { pickSite, fanout, unreverse, labelFitsName } = require('../src/enrich/sites-from-links');
 const { isEmployerHost } = require('../src/enrich/board-page');
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -32,6 +32,21 @@ async function main() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1, keepAlive: true, statement_timeout: 900000 });
   const q = (s, p) => pool.query(s, p);
   try {
+    // --recheck: websites this step wrote earlier that the current name rule no longer accepts
+    // (e.g. oregonstate.edu for Oregon Health & Science University). --apply clears them, so the
+    // normal pass below can pick again under the current rule.
+    if (process.argv.includes('--recheck')) {
+      const { rows: cc } = await q(`SELECT id, coalesce(nullif(display_name, ''), name) AS name, domain FROM employers WHERE domain_source = 'cc_link'`);
+      const bad = cc.filter((r) => !labelFitsName(String(r.domain).split('.')[0], r.name));
+      console.log(JSON.stringify({ ccLink: cc.length, failNameRule: bad.length }));
+      console.log('fail:', bad.slice(0, 40).map((r) => `${r.name} -> ${r.domain}`).join(' | '));
+      if (apply && bad.length) {
+        const r = await q(`UPDATE employers SET domain = NULL, domain_source = NULL, updated_at = now()
+                            WHERE id = ANY($1::int[]) AND domain_source = 'cc_link'`, [bad.map((b) => b.id)]);
+        console.log(`cleared ${r.rowCount}`);
+      }
+      return;
+    }
     // Boards on those hosts with visible jobs, and their employer as the API shows it.
     const { rows } = await q(`
       SELECT c.id, c.career_url, c.employer_id, coalesce(nullif(e.display_name, ''), e.name, c.company_name) AS name,

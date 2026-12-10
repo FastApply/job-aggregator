@@ -34,3 +34,14 @@ test('recruiting sites are not the company website; careers subdomains alone are
   const ok = ['careers.nokia.com', 'www.nokia.com'];
   assert.deepEqual(pickSite(ok, 'Nokia', fanout(links(ok))), { website: 'nokia.com', evidence: 'name in domain + careers subdomain links', linkingHosts: 2 });
 });
+
+test('the domain label must be made of the employer name, not merely contain part of it', () => {
+  const { labelFitsName: f } = require('../src/enrich/sites-from-links');
+  const keep = [['accenture', 'Accenture Services S.R.L Company'], ['williamssonomainc', 'Williams-Sonoma'], ['tenethealth', 'Tenet Healthcare Corporation'],
+    ['sallybeautyholdings', 'Sally Beauty'], ['hitachi', 'Hitachi Energy'], ['walmart', 'Wal-Mart Stores East, LP'], ['mayoclinic', 'Mayo Clinic'],
+    ['abbott', 'Abbott Labs (Malaysia) Sdn. Bhd.'], ['macys', "Macy's"], ['ohsu', 'Oregon Health & Science University'], ['jancoind', 'Janco Industries'],
+    ['tmobile', 'Tmobile'], ['fmolhs', 'FMOLHS']];
+  const reject = [['oregonstate', 'Oregon Health & Science University'], ['xylemanalytics', 'Xylem'], ['krogerfamilycareers', 'Kroger'], ['omegahms', 'Omega US']];
+  for (const [l, n] of keep) assert.equal(f(l, n), true, `${l} <- ${n}`);
+  for (const [l, n] of reject) assert.equal(f(l, n), false, `${l} <- ${n}`);
+});
