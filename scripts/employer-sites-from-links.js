@@ -4,7 +4,9 @@
  * Employer websites from the web-graph links into our boards (scripts/cc-board-links.sh output),
  * picked by src/enrich/sites-from-links.js.
  *
+ *   DATABASE_URL=... node scripts/employer-sites-from-links.js --write-targets FILE   # input for cc-board-links.sh
  *   DATABASE_URL=... node scripts/employer-sites-from-links.js --dir ~/agg-logs/cc-links [--apply] [--max-fanout 3]
+ *   DATABASE_URL=... node scripts/employer-sites-from-links.js --dir ... --recheck [--apply]
  *
  * Dry run by default: counts, jobs covered and samples to review. --apply writes employers.domain
  * with domain_source 'cc_link' where the employer has no website or only a board-derived one
@@ -19,7 +21,32 @@ const { isEmployerHost } = require('../src/enrich/board-page');
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const tsv = (file) => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => l.split('\t'));
 
+// Platforms that give every employer its own board host, so a host-level link names one employer.
+const TENANT_HOST = /(\.myworkdayjobs\.com|\.oraclecloud\.com|\.icims\.com|\.taleo\.net|\.zohorecruit\.(?:com|eu|in|com\.au)|\.bamboohr\.com|\.eightfold\.ai)$/;
+
+/** Reversed board hosts (com.myworkdayjobs.wd5.acme) of boards whose employer has no website yet. */
+async function writeTargets(q, file) {
+  const { rows } = await q(`
+    SELECT c.career_url, nullif(e.domain, '') AS domain
+      FROM (SELECT DISTINCT company_id FROM jobs WHERE removed_at IS NULL AND unverified_at IS NULL) v
+      JOIN companies c ON c.id = v.company_id LEFT JOIN employers e ON e.id = c.employer_id`);
+  const hosts = new Set();
+  for (const r of rows) {
+    if (r.domain && isEmployerHost(r.domain)) continue;
+    let host; try { host = new URL(r.career_url).hostname.toLowerCase(); } catch { continue; }
+    if (TENANT_HOST.test(host)) hosts.add(host.split('.').reverse().join('.'));
+  }
+  fs.writeFileSync(file, [...hosts].sort().join('\n') + '\n');
+  return hosts.size;
+}
+
 async function main() {
+  if (arg('write-targets')) {
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1, statement_timeout: 900000 });
+    try { console.log(`${await writeTargets((s, p) => pool.query(s, p), arg('write-targets'))} target hosts -> ${arg('write-targets')}`); }
+    finally { await pool.end(); }
+    return;
+  }
   const dir = arg('dir');
   const apply = process.argv.includes('--apply');
   const targetHost = new Map(tsv(path.join(dir, 'target-ids.tsv')).map(([id, rev]) => [id, unreverse(rev)]));
