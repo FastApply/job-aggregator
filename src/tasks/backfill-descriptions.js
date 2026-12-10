@@ -441,10 +441,10 @@ async function fetchPaylocityDescription(job) {
     // adapter drops. Capture it here as a side-effect of the same fetch (no extra request).
     try {
       const sal = extractJsonLdSalary(html);
+      // Through the shared writer so the annualised columns are filled too (they were not, so
+      // these salaries never matched a salary filter).
       if (sal && job.id) {
-        await query(
-          'UPDATE jobs SET salary_min=?, salary_max=?, salary_currency=?, salary_interval=? WHERE id=? AND salary_min IS NULL',
-          [sal.salary_min, sal.salary_max, sal.salary_currency, sal.salary_interval, job.id]);
+        await storeSalaryIfMissing(job.id, salaryColumns({ min: sal.salary_min, max: sal.salary_max, currency: sal.salary_currency, interval: sal.salary_interval }));
       }
     } catch { /* salary is best-effort; never block the description */ }
     // Full description = the JSON-LD JobPosting.description (HTML), same shape as breezy/jazzhr.
@@ -1033,6 +1033,8 @@ async function fetchZohoDescription(job) {
   }
 }
 
+const { workableSalary, salaryColumns, storeSalaryIfMissing } = require('../utils/structured-salary');
+
 async function fetchWorkableDescription(job) {
   const shortcode = job.external_id.replace('workable_', '');
   const res = await fetch(
@@ -1041,6 +1043,9 @@ async function fetchWorkableDescription(job) {
   );
   if (!res.ok) return null;
   const data = await res.json();
+  // Workable publishes pay as data on this same response (salary_from/to/currency/frequency);
+  // the crawl's list call has none. Stored as a side effect, no extra request.
+  try { await storeSalaryIfMissing(job.id, workableSalary(data)); } catch { /* best-effort */ }
   const parts = [data.description, data.requirements, data.benefits].filter(Boolean);
   return parts.length > 0 ? parts.join('\n') : null;
 }
