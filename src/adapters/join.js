@@ -27,6 +27,7 @@
 // So a board costs one request per 5 jobs plus one per job.
 // Employer list: https://join.com/companies/sitemap.xml (5,711 companies; plain GET works). The jobs
 // sitemap index (/companies/sitemap-jobs-index.xml) answered 403 from Cloudflare and is not used.
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const BASE = 'https://join.com';
 const MAX_PAGES = 200; // 1,000 jobs
@@ -190,13 +191,14 @@ function toJob(row, slug, p, ld = null) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const rows = [];
   const seen = new Set();
   let first = null;
   let capped = false;
   for (let page = 1; ; page++) {
+    stopIfAborted(opts, 'JOIN');
     const r = await getPage(`${careerUrl(slug)}${page > 1 ? `?page=${page}` : ''}`);
     if (r.status === 404 || r.status === 410) {
       // The company was just read, so a later page gone is a passing fault: worded so it is not read as a missing board.
@@ -208,7 +210,7 @@ async function fetchJobs(rawSlug) {
     if (!got) throw new Error('JOIN unexpected page (retry)');
     if (!first) first = got;
     // A page past the last answers the last one again.
-    if (got.page !== page) break;
+    if (got.page !== page) { capped = page <= first.pageCount; break; }
     for (const row of got.rows) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);
@@ -218,11 +220,18 @@ async function fetchJobs(rawSlug) {
     if (page >= MAX_PAGES) { capped = true; break; }
   }
 
+  // A posting already stored with text is only marked seen. That also keeps its stored URL: the number
+  // in a JOIN URL moves, and rewriting it would make one job look like a new one to FastApply.
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'JOIN');
+    const key = `join_${rows[i].id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let posting = null;
     let ld = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const r = await getPage(`${careerUrl(slug)}/${rows[i].idParam}`).catch(() => null);
       if (r && r.status === 200) {
         posting = parseJobPage(r.html);
@@ -254,4 +263,4 @@ async function fetchDescription(url) {
   return d && d.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parsePageData, parseCompanyPage, parseJobPage, parsePosting, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parsePageData, parseCompanyPage, parseJobPage, parsePosting, fetchTimeoutMs, wantsStoredState: true };

@@ -24,12 +24,19 @@
 // still answered with its 5 postings, so they list jobs nobody can open. The public pages are the truth.
 const { decodeEntities } = require('./html-entities');
 
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const HOST = 'jobs.gohire.io';
 const MAX_PAGES = 60; // 600 jobs
 // Posting pages read per board; past that a job keeps its list row only (title, location, date, no text).
 const MAX_DETAILS = 300;
-const MIN_GAP_MS = Number(process.env.GOHIRE_GAP_MS || 600);
+const MIN_GAP_MS = Number(process.env.GOHIRE_GAP_MS || 5000);
+// The host limits requests per IP: 429 "User <ip> limit exceeded so please wait for 24 hours." (2026-12-11,
+// after some 120 requests in an hour at 600 ms). Every request stops until the wait is over; asking again sooner
+// is what the host asked us not to do. Do not put this platform in CRAWL_LIST until a safe daily count is known.
+const BLOCK_MS = 24 * 60 * 60 * 1000;
+const BLOCKED_MSG = 'GoHire rate limited: the host asked for a 24 hour wait (retry)';
+let blockedUntil = 0;
 const fetchTimeoutMs = 20 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -62,7 +69,9 @@ const careerUrl = (slug) => `https://${HOST}/${slug}/`;
 // GET (or POST a form), without following redirects. Returns {status, html, location}.
 async function getPage(url, form = null) {
   for (let attempt = 1; ; attempt++) {
+    if (Date.now() < blockedUntil) throw new Error(BLOCKED_MSG);
     await turn();
+    if (Date.now() < blockedUntil) throw new Error(BLOCKED_MSG);
     let res;
     try {
       const headers = { 'user-agent': UA, accept: 'text/html' };
@@ -70,6 +79,10 @@ async function getPage(url, form = null) {
       res = await fetch(url, { method: form ? 'POST' : 'GET', headers, body: form || undefined, redirect: 'manual', signal: AbortSignal.timeout(30000) });
     } catch (e) {
       throw new Error(`GoHire network error (retry): ${e.message}`);
+    }
+    if (res.status === 429 && /limit exceeded/i.test(await res.text().catch(() => ''))) {
+      blockedUntil = Date.now() + BLOCK_MS;
+      throw new Error(BLOCKED_MSG);
     }
     if ((res.status === 429 || res.status >= 500) && attempt < 3) { await sleep(5000 * attempt); continue; }
     const html = res.status === 200 ? await res.text() : '';
@@ -261,7 +274,7 @@ async function getBoard(slug) {
   throw new Error('GoHire redirect loop (retry)');
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const board = await getBoard(slug);
   if (!isBoardPage(board.html)) throw new Error('GoHire unexpected page (retry)');
@@ -281,14 +294,19 @@ async function fetchJobs(rawSlug) {
     const r = await getPage(board.url, `page=${page}&remoteDdValue=all_Id&typeDdValue=0&jobTitleSearched=&cityOrCountrySearched=`);
     if (r.status !== 200) throw new Error(`GoHire HTTP ${r.status} on page ${page} (retry)`);
     if (!isBoardPage(r.html)) throw new Error('GoHire unexpected page (retry)');
-    if (!add(r.html)) break;
+    if (!add(r.html)) { capped = true; break; }
   }
   if (!rows.length && !isEmptyBoard(board.html)) throw new Error('GoHire unexpected page (retry)');
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'GoHire');
+    const key = `gohire_${rows[i].id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let posting = null;
     let page = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const r = await getPage(rows[i].url).catch(() => null);
       if (r && r.status === 200) {
         posting = parsePosting(r.html);
@@ -313,7 +331,9 @@ async function fetchDescription(url) {
   if (r.status !== 200) throw new Error(`GoHire HTTP ${r.status} (retry)`);
   const p = parsePosting(r.html);
   const d = (p && typeof p.description === 'string' && p.description.trim()) || pageDetails(r.html).description;
+  // 'SKIP' retires the job, so a page that is not a posting page at all is retried instead.
+  if (!p && !/class="jp-text"/.test(r.html)) throw new Error('GoHire unexpected page (retry)');
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, hashOf, parseListPage, pageCount, parsePosting, pageDetails, parseSalary, parseDate, rowPlace, boardMeta, isBoardPage, isEmptyBoard, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, hashOf, parseListPage, pageCount, parsePosting, pageDetails, parseSalary, parseDate, rowPlace, boardMeta, isBoardPage, isEmptyBoard, fetchTimeoutMs, wantsStoredState: true };

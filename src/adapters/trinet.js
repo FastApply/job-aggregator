@@ -25,6 +25,7 @@
 // an hour, so none is returned.
 const { decodeEntities } = require('./html-entities');
 
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const HOST = 'https://app.trinethire.com';
 // Posting pages read per board; past that a job keeps its list row only (title, location, no text).
@@ -208,7 +209,7 @@ async function getList(slug, suffix) {
   return r.html;
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const page = await getList(slug, '');
   if (!isListPage(page)) throw new Error('TriNet unexpected page (retry)');
@@ -220,9 +221,14 @@ async function fetchJobs(rawSlug) {
   for (const r of parseEmbedPage(embed)) if (!seen.has(r.id)) { seen.add(r.id); rows.push(r); }
 
   const jobs = [];
+  const described = describedSet(opts);
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'TriNet');
+    const key = `trinet_${rows[i].id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let posting = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const r = await getPage(`${boardUrl(slug)}/${rows[i].path}`).catch(() => null);
       if (r && r.status === 200) posting = parsePosting(r.html);
     }
@@ -247,4 +253,4 @@ async function fetchDescription(url) {
   return p.description || 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseListPage, parseEmbedPage, parsePosting, parseSalary, boardMeta, isListPage, isEmptyList, isEmbedPage, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseListPage, parseEmbedPage, parsePosting, parseSalary, boardMeta, isListPage, isEmptyList, isEmbedPage, fetchTimeoutMs, wantsStoredState: true };

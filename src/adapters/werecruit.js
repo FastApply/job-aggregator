@@ -29,6 +29,7 @@
 // the page, never in allOffers, so it is excluded by construction (and by title, to be safe).
 // Unknown slug -> HTTP 404. A removed offer -> HTTP 404. One request per board (two when the offers
 // live on the sub-page) plus one per offer.
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const BASE = 'https://careers.werecruit.io';
 // Offer pages read per board; past that an offer keeps its list fields only (no text). The set is
@@ -194,7 +195,7 @@ function toJob(o, slug, description = null, p = null) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const home = await getPage(careerUrl(slug));
   if (home.status === 404) throw new Error('We Recruit HTTP 404 (not found)');
@@ -217,12 +218,17 @@ async function fetchJobs(rawSlug) {
     seen.add(o.Id);
     list.push(o);
   }
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < list.length; i++) {
+    stopIfAborted(opts, 'We Recruit');
     const o = list[i];
+    const key = `werecruit_${String(o.Id).toLowerCase()}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let description = null;
     let posting = null;
-    if (i < MAX_DETAILS && o.Url && /^https:\/\/careers\.werecruit\.io\//.test(o.Url)) {
+    if (read++ < MAX_DETAILS && o.Url && /^https:\/\/careers\.werecruit\.io\//.test(o.Url)) {
       const r = await getPage(o.Url).catch(() => null);
       if (r && r.status === 200 && !isErrorPage(r.url)) {
         description = pageDescription(r.html);
@@ -249,8 +255,10 @@ async function fetchDescription(url) {
   if (r.status === 404 || r.status === 410) return 'SKIP';
   if (r.status !== 200 || isErrorPage(r.url)) throw new Error(`We Recruit HTTP ${r.status} (retry)`);
   const p = parsePosting(r.html);
+  // 'SKIP' retires the job, so a page that is not an offer page at all is retried instead.
+  if (!p && !/class="description rich-text\b/.test(r.html)) throw new Error('We Recruit unexpected page (retry)');
   const d = pageDescription(r.html) || (p && typeof p.description === 'string' ? p.description.trim() : '');
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseOffers, offersPageUrl, parsePosting, pageDescription, boardMeta, isSpontaneous, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseOffers, offersPageUrl, parsePosting, pageDescription, boardMeta, isSpontaneous, fetchTimeoutMs, wantsStoredState: true };

@@ -18,6 +18,7 @@
 //       line breaks inside the description string), so the two fields are read by pattern.
 // So a board costs one request per 100 jobs for everything but the posting date, plus one per job
 // for the date (capped at MAX_DETAILS; TRAKSTAR_MAX_DETAILS=0 turns it off). The API has no pay.
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const API = 'https://jsapi.hire.trakstar.com/v1/openings';
 const PAGE_SIZE = 100;
@@ -128,7 +129,7 @@ function toJob(o, slug, page = null) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const openings = [];
   const seen = new Set();
@@ -145,11 +146,16 @@ async function fetchJobs(rawSlug) {
     if (!got.objects.length || (page + 1) * PAGE_SIZE >= total) break;
     if (page + 1 >= MAX_PAGES) { capped = true; break; }
   }
+  if (openings.length < total) capped = true;
+  // A posting already stored with text needs no page: it is read for the date alone, and the stored date is kept.
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   let logoUrl = null;
   for (let i = 0; i < openings.length; i++) {
+    stopIfAborted(opts, 'Trakstar');
     let page = null;
-    if (i < MAX_DETAILS) {
+    if (!described.has(`trakstar_${openings[i].id}`) && read++ < MAX_DETAILS) {
       const r = await get(`${baseOf(slug)}/jobs/${openings[i].id}/`, 'text/html').catch(() => null);
       if (r && r.status === 200) {
         page = parseJobPage(r.body);
@@ -162,4 +168,4 @@ async function fetchJobs(rawSlug) {
   return { jobs, meta: { companyName: name || null, logoUrl, capped } };
 }
 
-module.exports = { fetchJobs, toJob, slugOf, careerUrl, parseJobPage, openingLocation, fetchTimeoutMs };
+module.exports = { fetchJobs, toJob, slugOf, careerUrl, parseJobPage, openingLocation, fetchTimeoutMs, wantsStoredState: true };
