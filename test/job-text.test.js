@@ -11,9 +11,11 @@ process.env.SANDBOX_REJECT = 'off'; // the sandbox guard is tested elsewhere
 
 const { LATER_TEXT_ATS, hasText, hasTextSql } = require('../src/utils/job-text');
 
-test('hasText: the N/A mark, empty markup and whitespace are not text', () => {
-  for (const d of [null, undefined, '', '   ', 'N/A', '<p></p>', '<div>&nbsp;</div>']) assert.equal(hasText(d), false, JSON.stringify(d));
-  for (const d of ['Build things.', '<p>Build things.</p>', 'N/A but more']) assert.equal(hasText(d), true, d);
+test('hasText: the N/A mark, empty markup and empty templates are not text', () => {
+  for (const d of [null, undefined, '', '   ', 'N/A', '<p></p>', '<div>&nbsp;</div>',
+    '<span>( Job Number: &nbsp; )</span>', '&nbsp; - &nbsp; ( ) Description &nbsp; &nbsp;']) assert.equal(hasText(d), false, JSON.stringify(d));
+  for (const d of ['Enter customer records accurately every day.', '<p>Enter <b>customer</b> records accurately every day.</p>',
+    'Vi söker en undersköterska till vår avdelning.']) assert.equal(hasText(d), true, d);
 });
 
 test('hasTextSql: one form for aliased and bare queries', () => {
@@ -35,7 +37,7 @@ test('SEARCHABLE requires text', () => {
 test('noTextSkip: which crawled postings are not stored', () => {
   const { noTextSkip } = require('../src/db/repositories/jobs');
   const bare = { external_id: 'x', title: 'Clerk' };
-  const withText = { ...bare, description: '<p>Enter records.</p>' };
+  const withText = { ...bare, description: '<p>Enter customer records accurately every day.</p>' };
   assert.equal(noTextSkip(withText, 'paycom', undefined), false, 'text is always stored');
   assert.equal(noTextSkip(bare, 'paycom', undefined), true, 'no fetcher: never gets text');
   assert.equal(noTextSkip(bare, 'manatal', 'none'), true);
@@ -73,7 +75,7 @@ test('syncForCompany: a posting without text is not upserted but still counts as
     const repo = require('../src/db/repositories/jobs');
     const job = (id, description) => ({ external_id: id, title: 'Clerk', location: 'Austin', url: `https://x.test/${id}`, description });
     const r = await repo.syncForCompany(1, 'paycom', [
-      job('new-empty'), job('old-empty'), job('old-text'), job('new-text', '<p>Enter records.</p>'),
+      job('new-empty'), job('old-empty'), job('old-text'), job('new-text', '<p>Enter customer records accurately every day.</p>'),
     ], { company: { ats_slug: 'acme', career_url: null } });
     assert.equal(r.noText, 2);
     const insert = calls.find((c) => /^INSERT INTO jobs/.test(c.s));

@@ -27,12 +27,19 @@ const NO_TEXT_MARK = 'N/A';
 // removed_reason of a job retired because its posting has no text.
 const NO_TEXT_REASON = 'no_description';
 
-/** True when a description carries readable text: not null, not the N/A mark, not empty markup. */
+// Letters a description needs, markup and entities aside, to count as text. A closed Taleo posting
+// renders its empty template, "( Job Number: &nbsp; )" or "- ( ) Description" (9 and 11 letters,
+// 2026-12-11); the shortest real postings seen run to a sentence or two, well past this.
+const MIN_LETTERS = 30;
+
+/** True when a description carries readable text: not null, not the N/A mark, not an empty template. */
 function hasText(description) {
   if (description == null) return false;
   const s = String(description);
   if (s === NO_TEXT_MARK) return false;
-  return s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').trim().length > 0;
+  const plain = s.replace(/<[^>]*>/g, ' ').replace(/&(?:[a-z]+|#\d+|#x[0-9a-f]+);/gi, ' ');
+  const letters = plain.match(/\p{L}/gu);
+  return !!letters && letters.length >= MIN_LETTERS;
 }
 
 /** SQL: the row has text. Only length and equality checks, so a large TOASTed text is not read. */
@@ -41,4 +48,4 @@ function hasTextSql(alias = 'j') {
   return `(${c} IS NOT NULL AND ${c} NOT IN ('', '${NO_TEXT_MARK}'))`;
 }
 
-module.exports = { LATER_TEXT_ATS, NO_TEXT_MARK, NO_TEXT_REASON, hasText, hasTextSql };
+module.exports = { LATER_TEXT_ATS, NO_TEXT_MARK, NO_TEXT_REASON, MIN_LETTERS, hasText, hasTextSql };

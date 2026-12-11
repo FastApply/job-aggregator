@@ -15,7 +15,7 @@ const metrics = require('../utils/metrics');
 const { stripHtml } = require('../utils/html');
 const { extractWorkplaceTypeFromDescription } = require('../utils/extract');
 const { classifyJob } = require('../utils/classify');
-const { NO_TEXT_REASON } = require('../utils/job-text');
+const { NO_TEXT_REASON, hasText } = require('../utils/job-text');
 
 // Only ATS platforms that return descriptions without Browserless.
 // Priority order: Ashby, Breezy, Greenhouse, Workable first, then rest.
@@ -1483,7 +1483,10 @@ async function tagWorkplaceFromDescription(job, description) {
  */
 async function processJob(job, ats, failures) {
   try {
-    const description = await fetchDescription(job);
+    let description = await fetchDescription(job);
+    // A page that rendered without its text (a closed posting's empty template) is not a
+    // description: treated as empty, not stored as if it were one.
+    if (description && description !== 'SKIP' && !hasText(description)) description = 'SKIP';
     if (description === 'SKIP') {
       // The posting has no text, or is gone: mark it so it is not retried, and retire it. A job
       // without text is not shown (utils/job-text.js, 2026-12-11), and the crawl does not store
