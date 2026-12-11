@@ -76,13 +76,20 @@ test('syncForCompany: a posting without text is not upserted but still counts as
     const job = (id, description) => ({ external_id: id, title: 'Clerk', location: 'Austin', url: `https://x.test/${id}`, description });
     const r = await repo.syncForCompany(1, 'paycom', [
       job('new-empty'), job('old-empty'), job('old-text'), job('new-text', '<p>Enter customer records accurately every day.</p>'),
+      job('new-stub', '<span>( Job Number: &nbsp; )</span>'),
     ], { company: { ats_slug: 'acme', career_url: null } });
-    assert.equal(r.noText, 2);
+    assert.equal(r.noText, 3);
     const insert = calls.find((c) => /^INSERT INTO jobs/.test(c.s));
     assert.ok(insert.params.includes('old-text') && insert.params.includes('new-text'));
-    assert.ok(!insert.params.includes('new-empty') && !insert.params.includes('old-empty'));
+    assert.ok(!['new-empty', 'old-empty', 'new-stub'].some((id) => insert.params.includes(id)));
     const absent = calls.find((c) => /SET absent_syncs = absent_syncs \+ 1/.test(c.s));
-    assert.deepEqual(absent.params[1].sort(), ['new-empty', 'new-text', 'old-empty', 'old-text']);
+    assert.deepEqual(absent.params[1].sort(), ['new-empty', 'new-stub', 'new-text', 'old-empty', 'old-text']);
+
+    // On a platform with a fetcher the stub is stored as no text, so the backfill fetches the posting.
+    calls.length = 0;
+    await repo.syncForCompany(1, 'oracle', [job('o-stub', '&nbsp; - &nbsp; ( ) Description')], { company: { ats_slug: 'acme', career_url: null } });
+    const ins = calls.find((c) => /^INSERT INTO jobs/.test(c.s));
+    assert.ok(ins.params.includes('o-stub') && !ins.params.some((p) => typeof p === 'string' && p.includes('Description')));
   } finally {
     delete require.cache[repoFile];
     delete require.cache[require.resolve('../src/db/connection')];
@@ -113,27 +120,34 @@ test('Postgres: the index trigger and the cleanup', { skip: !process.env.TEST_PG
     assert.deepEqual(rows.map((r) => r.dirty), [true, false, true, false]);
 
     await q('DELETE FROM jobs');
+    const TEXT = '<p>Enter customer records accurately every day.</p>';
     await q(`INSERT INTO jobs (id, ats, description, unverified_at, removed_at) VALUES
       (1, 'paycom', NULL, NULL, NULL),          -- no fetcher: retire
       (2, 'workday', 'N/A', NULL, NULL),        -- found empty: retire
       (3, 'oracle', '', NULL, NULL),            -- stored empty: retire
       (4, 'oracle', NULL, NULL, NULL),          -- waiting for the backfill, shown: hide
       (5, 'oracle', NULL, now(), NULL),         -- waiting, already out of search: leave
-      (6, 'paycom', 'text', NULL, NULL),        -- has text: leave
-      (7, 'paycom', NULL, NULL, now())          -- already retired: leave`);
+      (6, 'paycom', $1, NULL, NULL),            -- has text: leave
+      (7, 'paycom', NULL, NULL, now()),         -- already retired: leave
+      (8, 'paycom', '<span>( Job Number: &nbsp; )</span>', NULL, NULL),   -- stub, no fetcher: retire as N/A
+      (9, 'taleo', '&nbsp; - &nbsp; ( ) Description &nbsp;', NULL, NULL)  -- stub, fetcher: clear for a re-fetch`, [TEXT]);
     await q('UPDATE jobs SET index_dirty_at = NULL');
     const { retireNoText } = require('../src/tasks/retire-no-text');
     const dry = await retireNoText(q, { dry: true });
-    assert.deepEqual([dry.retire, dry.hide], [3, 1]);
+    assert.deepEqual([dry.retire, dry.clear, dry.hide], [4, 1, 1]);
     assert.equal((await q('SELECT count(*)::int n FROM jobs WHERE removed_at IS NOT NULL')).rows[0].n, 1, 'dry run writes nothing');
 
     const t = await retireNoText(q, { chunk: 2, sleep: async () => {} });
-    assert.deepEqual([t.retired, t.hidden], [3, 1]);
-    const after = (await q('SELECT id, removed_reason, index_dirty_at IS NOT NULL AS dirty FROM jobs ORDER BY id')).rows;
-    assert.deepEqual(after.map((r) => r.removed_reason), ['no_description', 'no_description', 'no_description', null, null, null, null]);
+    assert.deepEqual([t.retired, t.cleared, t.hidden], [4, 1, 1]);
+    const after = (await q('SELECT id, description, removed_reason, index_dirty_at IS NOT NULL AS dirty FROM jobs ORDER BY id')).rows;
+    assert.deepEqual(after.map((r) => r.removed_reason),
+      ['no_description', 'no_description', 'no_description', null, null, null, null, 'no_description', null]);
     assert.equal(after[3].dirty, true, 'queued so the sync deletes it from the index');
     assert.equal(after[4].dirty, false);
-    assert.deepEqual(await retireNoText(q, { dry: true }).then((x) => [x.retire, x.hide]), [0, 1], 're-runnable');
+    assert.equal(after[5].description, TEXT);
+    assert.equal(after[7].description, 'N/A', 'a crawl will not bring it back');
+    assert.deepEqual([after[8].description, after[8].dirty], [null, true], 'cleared: re-fetched, out of the index meanwhile');
+    assert.deepEqual(await retireNoText(q, { dry: true }).then((x) => [x.retire, x.clear, x.hide]), [0, 0, 2], 're-runnable: the cleared stub now waits for the backfill');
   } finally {
     await q(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
     await c.end();

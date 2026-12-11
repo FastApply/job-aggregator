@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Clear jobs without text out of search (src/tasks/retire-no-text.js says what is retired and what
- * is only hidden). Re-runnable.
+ * Clear jobs without text out of search (src/tasks/retire-no-text.js says what is retired, what is
+ * cleared for a re-fetch and what is only hidden). Run after migrations/0027. Re-runnable.
  *
  *   PG_STATEMENT_TIMEOUT=600000 DRY=1 node scripts/retire-no-text.js   # report only
  *   PG_STATEMENT_TIMEOUT=600000 node scripts/retire-no-text.js         # write
@@ -22,7 +22,7 @@ const { retireNoText } = require('../src/tasks/retire-no-text');
     pollMs: parseInt(process.env.POLL_MS || '20000', 10),
     log: (m) => process.stderr.write(`  ${m}\n`),
   });
-  console.log({ dry: t.dry, candidates: t.candidates, retire: t.retire, hide: t.hide, retired: t.retired, hidden: t.hidden });
-  console.table(Object.entries(t.perAts).map(([ats, n]) => ({ ats, ...n })).sort((a, b) => (b.retire + b.hide) - (a.retire + a.hide)));
+  console.log({ dry: t.dry, candidates: t.candidates, retire: t.retire, clear: t.clear, hide: t.hide, retired: t.retired, cleared: t.cleared, hidden: t.hidden });
+  console.table(Object.entries(t.perAts).map(([ats, n]) => ({ ats, ...n })).sort((a, b) => (b.retire + b.clear + b.hide) - (a.retire + a.clear + a.hide)));
   await closeDb();
 })().catch((e) => { console.error(e.message); process.exit(1); });

@@ -771,8 +771,11 @@ const jobsRepo = {
       // same conflict key twice, and adapters do occasionally emit a duplicate posting.
       // Last occurrence wins, which is what the old row-at-a-time loop ended up with.
       // Postings that can never show text are then left out (noTextSkip).
+      // A description that is not text (an empty template, 'N/A') is stored as none, so the
+      // backfill fetches the posting's text and search does not show the stub (utils/job-text.js).
       const deduped = [...new Map(fullJobs.map(j => [j.external_id, j])).values()]
-        .filter((j) => !noTextSkip(j, ats, storedText.get(j.external_id)) || (noText++, false));
+        .filter((j) => !noTextSkip(j, ats, storedText.get(j.external_id)) || (noText++, false))
+        .map((j) => (j.description && !hasText(j.description) ? { ...j, description: null } : j));
 
       for (const job of deduped) {
         if (existingMap.has(job.external_id)) updated++;

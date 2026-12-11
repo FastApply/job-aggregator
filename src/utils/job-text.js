@@ -29,8 +29,9 @@ const NO_TEXT_REASON = 'no_description';
 
 // Letters a description needs, markup and entities aside, to count as text. A closed Taleo posting
 // renders its empty template, "( Job Number: &nbsp; )" or "- ( ) Description" (9 and 11 letters,
-// 2026-12-11); the shortest real postings seen run to a sentence or two, well past this.
-const MIN_LETTERS = 30;
+// 2026-12-11). Kept low so a terse real posting still counts: "Shift Lead. Pay $18 - $21 per hour.
+// Full time." has 27.
+const MIN_LETTERS = 20;
 
 /** True when a description carries readable text: not null, not the N/A mark, not an empty template. */
 function hasText(description) {
