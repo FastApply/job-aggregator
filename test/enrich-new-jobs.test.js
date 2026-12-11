@@ -63,6 +63,26 @@ test('Postgres: new texts are enriched once each, stored, added to the vocabular
       const again = await enrichNewJobs(q, { llm, model: 'qwen4-35b-a3b', dailyBudgetUsd: 0.5 });
       assert.equal(again.stoppedAtBudget, true);
       assert.equal(calls, 2);
+
+      // Catch-up, free and even over budget: a copy of a known text that arrived after it was
+      // enriched gets the stored fields; a deadlock on the write is retried.
+      await q(`INSERT INTO jobs (id, company_id, title, description, description_sha1, experience_level, visa_sponsorship)
+        VALUES (5, 1, 'Senior Engineer', $1, 'aaa', '', '')`, [TEXT]);
+      let deadlocks = 0;
+      const flaky = (sql, p) => {
+        if (/^UPDATE jobs j SET experience_level/.test(sql.trim()) && deadlocks++ === 0) {
+          return Promise.reject(Object.assign(new Error('deadlock detected'), { code: '40P01' }));
+        }
+        return q(sql, p);
+      };
+      const late = await enrichNewJobs(flaky, { llm, model: 'qwen4-35b-a3b', dailyBudgetUsd: 0.5 });
+      assert.equal(calls, 2, 'no LLM call');
+      assert.equal(deadlocks, 2, 'the deadlocked write was retried');
+      assert.equal(late.catchUp.written, 1);
+      const j5 = (await q('SELECT experience_level, enriched_at IS NOT NULL AS done FROM jobs WHERE id = 5')).rows[0];
+      assert.deepEqual([j5.experience_level, j5.done], ['senior', true]);
+      const none = await enrichNewJobs(q, { llm, model: 'qwen4-35b-a3b', dailyBudgetUsd: 0.5 });
+      assert.equal(none.catchUp, undefined, 'nothing left to catch up');
     });
   });
 
