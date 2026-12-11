@@ -15,6 +15,7 @@ const metrics = require('../utils/metrics');
 const { stripHtml } = require('../utils/html');
 const { extractWorkplaceTypeFromDescription } = require('../utils/extract');
 const { classifyJob } = require('../utils/classify');
+const { NO_TEXT_REASON, hasText } = require('../utils/job-text');
 
 // Only ATS platforms that return descriptions without Browserless.
 // Priority order: Ashby, Breezy, Greenhouse, Workable first, then rest.
@@ -601,7 +602,11 @@ async function fetchOracleDescription(job) {
           item.ShortDescriptionStr,
         ].filter(Boolean);
         if (descParts.length > 0) return descParts.join('\n');
-        logger.warn({ jobId: job.id, slug: job.ats_slug }, 'Oracle API: 200 but all description fields empty');
+        // Every text field is empty in Oracle's own record (checked 2026-12-11 against all fields
+        // of the detail response, expand=all): the career site shows only the title. The page
+        // render below reads the same record, so this is final.
+        logger.debug({ jobId: job.id, slug: job.ats_slug }, 'Oracle API: 200 but all description fields empty');
+        return 'SKIP';
       } else {
         logger.warn({ jobId: job.id, slug: job.ats_slug }, 'Oracle API: 200 but no items returned');
       }
@@ -1478,10 +1483,21 @@ async function tagWorkplaceFromDescription(job, description) {
  */
 async function processJob(job, ats, failures) {
   try {
-    const description = await fetchDescription(job);
+    let description = await fetchDescription(job);
+    // A page that rendered without its text (a closed posting's empty template) is not a
+    // description: treated as empty, not stored as if it were one.
+    if (description && description !== 'SKIP' && !hasText(description)) description = 'SKIP';
     if (description === 'SKIP') {
-      // Tenant has no public descriptions — mark as unavailable so we stop retrying
-      await query("UPDATE jobs SET description = 'N/A' WHERE id = ?", [job.id]);
+      // The posting has no text, or is gone: mark it so it is not retried, and retire it. A job
+      // without text is not shown (utils/job-text.js, 2026-12-11), and the crawl does not store
+      // it again (jobs.noTextSkip) unless the employer adds text.
+      await query(
+        `UPDATE jobs SET description = 'N/A',
+                removed_at = COALESCE(removed_at, datetime('now')),
+                removed_reason = COALESCE(removed_reason, '${NO_TEXT_REASON}')
+          WHERE id = ?`,
+        [job.id]
+      );
       return 'skipped';
     }
     if (description) {
@@ -1739,7 +1755,7 @@ async function backfillDescriptions() {
 }
 
 module.exports = {
-  backfillDescriptions, fetchDescription, backfillForAts, ATS_CONFIG,
+  backfillDescriptions, fetchDescription, backfillForAts, ATS_CONFIG, NO_AUTOMATION_ATS,
   // Exported for tests and for callers that want to separate the DB half from the HTTP half.
   scanCandidates, processCandidates,
 };

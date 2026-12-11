@@ -131,8 +131,9 @@ test('migrations 0013/0014: the column, a trigger that clears the mark when a cr
 test('search: the sync drops unverified jobs from the index, and the Postgres paths filter them', () => {
   const sync = fs.readFileSync(path.join(__dirname, '../src/tasks/meili-sync.js'), 'utf8');
   assert.match(sync, /j\.unverified_at, j\.company_id/);
-  assert.match(sync, /const dead = rows\.filter\(\(r\) => r\.removed_at \|\| r\.unverified_at \|\| twins\.has\(r\.id\)\)/);
-  assert.match(sync, /j\.removed_at IS NULL AND j\.unverified_at IS NULL AND j\.id > \$2/);
+  assert.match(sync, /const shown = \(r\) => !r\.removed_at && !r\.unverified_at && r\.has_text;/);
+  assert.match(sync, /const dead = rows\.filter\(\(r\) => !shown\(r\) \|\| twins\.has\(r\.id\)\)/);
+  assert.match(sync, /j\.removed_at IS NULL AND j\.unverified_at IS NULL AND \$\{hasTextSql\('j'\)\} AND j\.id > \$2/);
   const routes = fs.readFileSync(path.join(__dirname, '../src/api/routes/jobs.js'), 'utf8');
   assert.ok(!/removed_at IS NULL/.test(routes), 'every live-job filter in the routes goes through SEARCHABLE');
 });
