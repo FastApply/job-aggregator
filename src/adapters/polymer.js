@@ -59,7 +59,7 @@ async function getJson(url) {
   }
 }
 
-const unknownOrg = (r) => r.status === 404 || (r.status === 422 && /no careers_page found/i.test(JSON.stringify(r.body || '')));
+const unknownOrg = (r) => r.status === 404 || (r.status === 422 && /no careers_page found|organization"?:\["could not be found/i.test(JSON.stringify(r.body || '')));
 
 const WORKPLACE = { remote: 'remote', hybrid: 'hybrid', 'on-site': 'onsite', onsite: 'onsite', 'in-office': 'onsite' };
 

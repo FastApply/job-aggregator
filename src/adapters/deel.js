@@ -1,5 +1,6 @@
-// Deel adapter — Deel ATS job boards at https://jobs.deel.com/{slug}. slug = the board's urlSlug
-// (lower case and case-sensitive: /Klarna is "Job Board Not Found"). The older
+// Deel adapter — Deel ATS job boards at https://jobs.deel.com/{slug}. slug = the board's urlSlug, kept
+// exactly as written: it is case-sensitive both ways (/Klarna and /gli are "Job Board Not Found", klarna
+// and GLI are boards) and may hold a dot (zema.global). The older
 // /job-boards/{slug} form 308s to /{slug}. Postings live at
 // https://jobs.deel.com/{slug}/job-details/{uuid}/overview (without /overview it 308s there).
 //
@@ -53,8 +54,7 @@ function slugOf(slug) {
   let s = String(slug || '').trim();
   const m = s.match(/^(?:https?:\/\/)?jobs\.deel\.com\/(?:job-boards\/)?([^/?#]+)/i);
   if (m) s = m[1];
-  s = s.toLowerCase();
-  if (!/^[a-z0-9][a-z0-9_-]{0,99}$/.test(s) || RESERVED.has(s)) throw new Error(`Deel HTTP 404 (not found): bad slug "${slug}"`);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(s) || RESERVED.has(s.toLowerCase())) throw new Error(`Deel HTTP 404 (not found): bad slug "${slug}"`);
   return s;
 }
 
@@ -315,9 +315,9 @@ async function fetchJobs(rawSlug) {
  * posting is gone or has no body. A passing fault throws, so it is tried again.
  */
 async function fetchDescription(url) {
-  const m = String(url || '').match(new RegExp(`^https?://jobs\\.deel\\.com/(?:job-boards/)?([a-z0-9][a-z0-9_-]*)/job-details/(${UUID})(?:[/?#]|$)`, 'i'));
+  const m = String(url || '').match(new RegExp(`^https?://jobs\\.deel\\.com/(?:job-boards/)?([a-z0-9][a-z0-9._-]*)/job-details/(${UUID})(?:[/?#]|$)`, 'i'));
   if (!m) return 'SKIP';
-  const got = await readJob(m[1].toLowerCase(), m[2].toLowerCase());
+  const got = await readJob(m[1], m[2].toLowerCase());
   const d = got && got.job.description;
   return d && d.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().length >= 20 ? d : 'SKIP';
 }

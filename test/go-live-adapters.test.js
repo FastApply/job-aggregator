@@ -1,6 +1,6 @@
 'use strict';
 /** What the 2026-12-11 go-live review fixed in the adapters whose apply automation is being released. */
-for (const n of ['POLYMER', 'DOVER', 'GOHIRE', 'HIRINGTHING', 'PHENOMPEOPLE', 'WERECRUIT']) process.env[`${n}_GAP_MS`] = '0';
+for (const n of ['POLYMER', 'DOVER', 'GOHIRE', 'TRINET', 'HIRINGTHING', 'PHENOMPEOPLE', 'WERECRUIT']) process.env[`${n}_GAP_MS`] = '0';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -69,6 +69,22 @@ test('a page that is not a posting is retried, never read as an empty posting (w
   await withFetch(async () => html('<html><title>One moment</title></html>'), async () => {
     for (const [ats, url] of Object.entries(urls)) await assert.rejects(() => getAdapter(ats).fetchDescription(url), /unexpected page \(retry\)/, ats);
   });
+});
+
+test('trinet: an empty board and a board grouped under headings are read', async () => {
+  const page = (rows) => `<body class="career_site index"><table class="table job-list"><tbody>${rows}</tbody></table>`;
+  const li = '<ul id="jobs-list"><li><a href="/companies/1-acme/jobs/44-clerk">Clerk</a><p><strong>Location:</strong> Remote - Full-time</p></li></ul>';
+  const run = (rows, embed) => withFetch(async (u) => html(/\/embed$/.test(String(u)) ? `<body class='career_site embed_jobs'>${embed}` : page(rows)),
+    () => getAdapter('trinet').fetchJobs('1-acme', { describedIds: ['trinet_44'] }));
+  assert.equal((await run('<tr class="no-job"></tr>', '<h3>There are currently no open jobs available.</h3>')).jobs.length, 0);
+  assert.equal((await run('<tr class="job separator"><td>US</td></tr>', li)).jobs.length, 1);
+  await assert.rejects(() => run('', li), /unexpected page \(retry\)/);
+});
+
+test('polymer: both answers for an unknown organisation are permanent', async () => {
+  for (const errors of [{ general: ['no careers_page found'] }, { organization: ['could not be found'] }]) {
+    await withFetch(async () => json({ errors }, 422), () => assert.rejects(() => getAdapter('polymer').fetchJobs('nope'), /HTTP 404 \(not found\)/));
+  }
 });
 
 // Last: it leaves the GoHire adapter waiting.

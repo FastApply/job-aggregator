@@ -115,7 +115,8 @@ function parseEmbedPage(html) {
 
 const isListPage = (html) => /<body class="career_site index"/.test(html) && /<table[^>]*\bjob-list\b/.test(html);
 const isEmptyList = (html) => /<tr class="no-job"/.test(html);
-const isEmbedPage = (html) => /id="jobs-list"/.test(html);
+// With nothing open the widget has no list, only "There are currently no open jobs available."
+const isEmbedPage = (html) => /id="jobs-list"/.test(html) || /<body class=['"]career_site embed_jobs['"]/.test(html);
 
 function boardMeta(html) {
   const title = text((html.match(/<title>([\s\S]*?)<\/title>/) || [])[1]).replace(/^(?:Careers at|Open Jobs \|)\s*/i, '');
@@ -214,9 +215,11 @@ async function fetchJobs(rawSlug, opts = {}) {
   const page = await getList(slug, '');
   if (!isListPage(page)) throw new Error('TriNet unexpected page (retry)');
   const rows = parseListPage(page);
-  if (!rows.length && !isEmptyList(page)) throw new Error('TriNet unexpected page (retry)');
   const embed = await getList(slug, '/embed');
   if (!isEmbedPage(embed)) throw new Error('TriNet unexpected embed page (retry)');
+  // A career page grouped under section headings can list none of the jobs the widget has (Clinical
+  // Genomics); one that shows neither rows, the empty notice nor headings was not understood.
+  if (!rows.length && !isEmptyList(page) && !/<tr class="job separator"/.test(page)) throw new Error('TriNet unexpected page (retry)');
   const seen = new Set(rows.map((r) => r.id));
   for (const r of parseEmbedPage(embed)) if (!seen.has(r.id)) { seen.add(r.id); rows.push(r); }
 
