@@ -66,6 +66,8 @@ const ATS_CONFIG = {
   ukg:              { batchSize: 60, concurrency: 6, ownLoop: true },
   adp_workforcenow: { batchSize: 60, concurrency: 3, ownLoop: true },
   silkroad:         { batchSize: 40, concurrency: 2, ownLoop: true },
+  // Pages without JSON-LD kept no text (jobylon.sectionDescription); one page request a posting.
+  jobylon:          { batchSize: 40, concurrency: 2 },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
   // that runs longest. Concurrency stays modest deliberately: the work is a courtesy scrape of
   // someone else's site, and measured throughput was already ~40 pages/min at 4.
@@ -1328,6 +1330,8 @@ async function fetchDescription(job) {
       description = await require('../adapters/adp_workforcenow').fetchDescription(job.url, rawData); break;
     case 'silkroad':
       description = await require('../adapters/silkroad').fetchDescription(job.url); break;
+    case 'jobylon':
+      description = await require('../adapters/jobylon').fetchDescription(job.url); break;
   }
 
   // Last resort: the posting's own page.

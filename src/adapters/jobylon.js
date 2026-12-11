@@ -30,8 +30,36 @@ function parseList(html) {
   return jobs;
 }
 
-/** The job page's JSON-LD JobPosting, or null. */
+/**
+ * The "Job Description" section of Jobylon's standard job page, as HTML, or null. Many pages carry
+ * no JSON-LD (or a malformed block) while showing the full text here: 518 visible jobs had no
+ * description on 2026-12-11 for that reason alone.
+ */
+function sectionDescription(html) {
+  const s = String(html);
+  const at = s.search(/<span class="placeholder hidden">\s*Job Description\s*<\/span>/);
+  if (at < 0) return null;
+  const start = s.indexOf('</h2>', at);
+  if (start < 0) return null;
+  // Through the "Skills & Requirements" section (requirements, terms, pay), up to the company,
+  // apply or map section. Layout divs are dropped so the slice stays well-formed HTML.
+  const ends = ['<div class="canvas-company"', '<div class="canvas-apply"', '<div class="canvas-location"']
+    .map((m) => s.indexOf(m, start)).filter((k) => k > 0);
+  const body = s.slice(start + 5, ends.length ? Math.min(...ends) : undefined)
+    .replace(/<\/?div\b[^>]*>/g, '').replace(/\n\s*\n+/g, '\n').trim();
+  return text(body).length >= 40 ? body : null;
+}
+
+/** The job page's JSON-LD JobPosting, or null; the description falls back to the page's own section. */
 function parseDetail(html) {
+  const d = parseJsonLd(html);
+  if (d && d.description) return d;
+  const description = sectionDescription(html);
+  if (d) return { ...d, description };
+  return description ? { description, posted_at: null, location: null, employment_type: null, workplace_type: null, company: null, deadline: null } : null;
+}
+
+function parseJsonLd(html) {
   for (const b of String(html).matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)) {
     try {
       const d = [].concat(JSON.parse(b[1])).find((x) => x && x['@type'] === 'JobPosting');
@@ -99,4 +127,14 @@ async function fetchJobs(companyId) {
   return { jobs, meta: { companyName, logoUrl: null, capped: false } };
 }
 
-module.exports = { fetchJobs, parseList, parseDetail, listUrl };
+/** The posting's description for backfill-descriptions, or 'SKIP' when the posting is gone. A passing fault throws. */
+async function fetchDescription(url) {
+  try {
+    return (parseDetail(await get(url)) || {}).description || null;
+  } catch (e) {
+    if (/HTTP 404/.test(e.message)) return 'SKIP';
+    throw e;
+  }
+}
+
+module.exports = { fetchJobs, parseList, parseDetail, sectionDescription, fetchDescription, listUrl };
