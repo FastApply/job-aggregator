@@ -24,7 +24,9 @@ const permanent = new RegExp(crawler.match(/const isPermanentError = \(msg\) => 
 const html = (body, status = 200, headers = {}) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', ...headers } });
 
 test('deel: the slug is the board path, from a bare name, a board URL (old or new form) or a posting URL', () => {
-  assert.equal(deel.slugOf('Klarna'), 'klarna');
+  // Case-sensitive both ways: GLI and klarna are boards, gli and Klarna are not.
+  assert.equal(deel.slugOf('https://jobs.deel.com/GLI'), 'GLI');
+  assert.equal(deel.slugOf('zema.global'), 'zema.global');
   assert.equal(deel.slugOf('https://jobs.deel.com/job-boards/apmc-careers'), 'apmc-careers');
   assert.equal(deel.slugOf('https://jobs.deel.com/apmc-careers/job-details/dd9b9f69-d2bf-4d99-bf6c-0108aff9a203/overview'), 'apmc-careers');
   assert.equal(deel.slugOf('jobs.deel.com/job-boards/plp/job-details/abc'), 'plp');

@@ -243,23 +243,24 @@ const DESC_KIND_CASE = Object.keys(FIELDS).filter((s) => FIELDS[s].descKind)
  */
 async function mapNewPlatforms() {
   await q('DROP TABLE IF EXISTS agg_newats');
-  await q('CREATE UNLOGGED TABLE agg_newats (url text PRIMARY KEY, ats text, slug text, career_url text)');
+  await q('CREATE UNLOGGED TABLE agg_newats (url text PRIMARY KEY, ats text, slug text, career_url text, board_slug text)');
   const { rows } = await q(`SELECT DISTINCT url FROM agg_mapped WHERE ats = 'direct' AND ats_override IS NULL AND host ~ $1`, [HOST_SQL_REGEX]);
   const hits = [];
   for (const { url } of rows) {
     const b = boardFromUrl(url);
     if (!b) continue;
-    // Board rows are matched on lower(ats_slug) below; every new adapter reads its slug case-blind.
+    // Board rows are matched on lower(ats_slug) below, so the match key is lower case. Deel alone reads
+    // its slug case-sensitively: its board keeps the slug and URL as written (board_slug).
     const slug = b.slug.toLowerCase();
     let careerUrl = b.careerUrl;
-    try { careerUrl = require('../src/adapters').getAdapter(b.ats).careerUrl(slug); } catch { /* keep the adapter's first answer */ }
-    hits.push([url, b.ats, slug, careerUrl]);
+    if (b.ats !== 'deel') try { careerUrl = require('../src/adapters').getAdapter(b.ats).careerUrl(slug); } catch { /* keep the adapter's first answer */ }
+    hits.push([url, b.ats, slug, careerUrl, b.ats === 'deel' ? b.slug : slug]);
   }
   for (let i = 0; i < hits.length; i += 5000) {
     const part = hits.slice(i, i + 5000);
-    await q(`INSERT INTO agg_newats (url, ats, slug, career_url)
-             SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) ON CONFLICT (url) DO NOTHING`,
-      [part.map((h) => h[0]), part.map((h) => h[1]), part.map((h) => h[2]), part.map((h) => h[3])]);
+    await q(`INSERT INTO agg_newats (url, ats, slug, career_url, board_slug)
+             SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) ON CONFLICT (url) DO NOTHING`,
+      [part.map((h) => h[0]), part.map((h) => h[1]), part.map((h) => h[2]), part.map((h) => h[3]), part.map((h) => h[4])]);
   }
   const up = await q(`UPDATE agg_mapped m SET ats = x.ats, slug = x.slug FROM agg_newats x WHERE m.url = x.url AND m.ats = 'direct'`);
   console.log(`  new platforms: ${n(rows.length)} candidate URLs, ${n(up.rowCount)} rows re-pointed to ${n(new Set(hits.map((h) => h[1] + '/' + h[2])).size)} boards`);
@@ -328,7 +329,9 @@ async function main() {
     n AS (SELECT b.*, coalesce(${CAREER_CASE}, (SELECT x.career_url FROM agg_newats x WHERE x.ats = b.ats AND x.slug = b.slug LIMIT 1)) AS career_url FROM b
            WHERE NOT EXISTS (SELECT 1 FROM companies c WHERE c.ats = b.ats AND lower(c.ats_slug) = b.slug))
     INSERT INTO companies (company_name, domain, ats, ats_slug, career_url, status, origin, last_synced_at, created_at, updated_at)
-    SELECT coalesce(name, slug), split_part(regexp_replace(career_url,'^https?://',''),'/',1), ats, slug, career_url,
+    SELECT coalesce(name, slug), split_part(regexp_replace(career_url,'^https?://',''),'/',1), ats,
+           -- A slug whose case matters (Deel) is stored as its URL writes it.
+           coalesce((SELECT x.board_slug FROM agg_newats x WHERE x.ats = n.ats AND x.slug = n.slug LIMIT 1), slug), career_url,
            'active', 'aggregator_pull', NULL, NOW(), NOW()
       FROM n WHERE career_url IS NOT NULL
     ON CONFLICT (career_url) DO NOTHING`);

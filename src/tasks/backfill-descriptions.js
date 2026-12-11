@@ -69,6 +69,18 @@ const ATS_CONFIG = {
   silkroad:         { batchSize: 40, concurrency: 2, ownLoop: true },
   // Pages without JSON-LD kept no text (jobylon.sectionDescription); one page request a posting.
   jobylon:          { batchSize: 40, concurrency: 2 },
+  // 2026-12-11. The crawl reads these postings' text itself; this fills a posting whose page request
+  // failed and the ones past a big board's first 400. Without an entry here (and in LATER_TEXT_ATS)
+  // such a posting is never stored. Each adapter paces its own requests.
+  dover:           { batchSize: 40, concurrency: 1 },
+  deel:            { batchSize: 40, concurrency: 1 },
+  trinet:          { batchSize: 40, concurrency: 1 },
+  polymer:         { batchSize: 40, concurrency: 1 },
+  gohire:          { batchSize: 40, concurrency: 1 },
+  hiringthing:     { batchSize: 40, concurrency: 1 },
+  phenompeople:    { batchSize: 40, concurrency: 1 },
+  join:            { batchSize: 40, concurrency: 1 },
+  werecruit:       { batchSize: 40, concurrency: 1 },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
   // that runs longest. Concurrency stays modest deliberately: the work is a courtesy scrape of
   // someone else's site, and measured throughput was already ~40 pages/min at 4.
@@ -1337,6 +1349,16 @@ async function fetchDescription(job) {
       description = await require('../adapters/silkroad').fetchDescription(job.url); break;
     case 'jobylon':
       description = await require('../adapters/jobylon').fetchDescription(job.url); break;
+    case 'dover':
+    case 'deel':
+    case 'trinet':
+    case 'polymer':
+    case 'gohire':
+    case 'hiringthing':
+    case 'phenompeople':
+    case 'join':
+    case 'werecruit':
+      description = await require('../adapters').getAdapter(job.ats).fetchDescription(job.url); break;
   }
 
   // Last resort: the posting's own page.

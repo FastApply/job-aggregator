@@ -20,7 +20,7 @@ const RULES = [
   ['trinet', (h) => h === 'app.trinethire.com', (p) => /^\/companies\/[^/]+/.test(p)],
   ['hireology', (h) => h === 'careers.hireology.com', (p) => /^\/[^/]+/.test(p)],
   ['hirehive', (h) => /^[a-z0-9-]+\.hirehive\.com$/.test(h)],
-  ['deel', (h) => h === 'jobs.deel.com', (p) => /^\/(?:job-boards\/)?[a-z0-9][a-z0-9_-]*/i.test(p)],
+  ['deel', (h) => h === 'jobs.deel.com', (p) => /^\/(?:job-boards\/)?[a-z0-9][a-z0-9._-]*/i.test(p)],
   ['join', (h) => h === 'join.com' || h === 'www.join.com', (p) => /\/companies\/[a-z0-9]/i.test(p)],
   ['werecruit', (h) => h === 'careers.werecruit.io'],
   ['softgarden', (h) => /^[a-z0-9-]+\.(?:softgarden\.io|career\.softgarden\.de)$/.test(h)],

@@ -25,6 +25,7 @@
 // an hour, so none is returned.
 const { decodeEntities } = require('./html-entities');
 
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const HOST = 'https://app.trinethire.com';
 // Posting pages read per board; past that a job keeps its list row only (title, location, no text).
@@ -114,7 +115,8 @@ function parseEmbedPage(html) {
 
 const isListPage = (html) => /<body class="career_site index"/.test(html) && /<table[^>]*\bjob-list\b/.test(html);
 const isEmptyList = (html) => /<tr class="no-job"/.test(html);
-const isEmbedPage = (html) => /id="jobs-list"/.test(html);
+// With nothing open the widget has no list, only "There are currently no open jobs available."
+const isEmbedPage = (html) => /id="jobs-list"/.test(html) || /<body class=['"]career_site embed_jobs['"]/.test(html);
 
 function boardMeta(html) {
   const title = text((html.match(/<title>([\s\S]*?)<\/title>/) || [])[1]).replace(/^(?:Careers at|Open Jobs \|)\s*/i, '');
@@ -208,21 +210,28 @@ async function getList(slug, suffix) {
   return r.html;
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const page = await getList(slug, '');
   if (!isListPage(page)) throw new Error('TriNet unexpected page (retry)');
   const rows = parseListPage(page);
-  if (!rows.length && !isEmptyList(page)) throw new Error('TriNet unexpected page (retry)');
   const embed = await getList(slug, '/embed');
   if (!isEmbedPage(embed)) throw new Error('TriNet unexpected embed page (retry)');
+  // A career page grouped under section headings can list none of the jobs the widget has (Clinical
+  // Genomics); one that shows neither rows, the empty notice nor headings was not understood.
+  if (!rows.length && !isEmptyList(page) && !/<tr class="job separator"/.test(page)) throw new Error('TriNet unexpected page (retry)');
   const seen = new Set(rows.map((r) => r.id));
   for (const r of parseEmbedPage(embed)) if (!seen.has(r.id)) { seen.add(r.id); rows.push(r); }
 
   const jobs = [];
+  const described = describedSet(opts);
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'TriNet');
+    const key = `trinet_${rows[i].id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let posting = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const r = await getPage(`${boardUrl(slug)}/${rows[i].path}`).catch(() => null);
       if (r && r.status === 200) posting = parsePosting(r.html);
     }
@@ -247,4 +256,4 @@ async function fetchDescription(url) {
   return p.description || 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseListPage, parseEmbedPage, parsePosting, parseSalary, boardMeta, isListPage, isEmptyList, isEmbedPage, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseListPage, parseEmbedPage, parsePosting, parseSalary, boardMeta, isListPage, isEmptyList, isEmbedPage, fetchTimeoutMs, wantsStoredState: true };

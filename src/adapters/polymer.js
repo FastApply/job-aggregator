@@ -13,6 +13,7 @@
 //     -> the same fields plus description (HTML), department, kind, archived_at.
 // Unknown organisation -> 422 {"errors":{"general":["no careers_page found"]}}. An organisation with no
 // openings -> 200 with items: [] and total 0 (runloop).
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const API = 'https://api.polymer.co/v1/hire/organizations';
 const MAX_PAGES = 50;
@@ -58,7 +59,7 @@ async function getJson(url) {
   }
 }
 
-const unknownOrg = (r) => r.status === 404 || (r.status === 422 && /no careers_page found/i.test(JSON.stringify(r.body || '')));
+const unknownOrg = (r) => r.status === 404 || (r.status === 422 && /no careers_page found|organization"?:\["could not be found/i.test(JSON.stringify(r.body || '')));
 
 const WORKPLACE = { remote: 'remote', hybrid: 'hybrid', 'on-site': 'onsite', onsite: 'onsite', 'in-office': 'onsite' };
 
@@ -101,7 +102,7 @@ function toJob(row, slug, detail = null) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const rows = [];
   const seen = new Set();
@@ -118,10 +119,15 @@ async function fetchJobs(rawSlug) {
     if (!got.length || meta.is_last === true) break;
     if (page >= MAX_PAGES) { capped = true; break; }
   }
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'Polymer');
+    const key = `polymer_${rows[i].id ?? rows[i].job_id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let detail = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const r = await getJson(`${API}/${encodeURIComponent(slug)}/jobs/${rows[i].id ?? rows[i].job_id}`).catch(() => null);
       if (r && r.status === 200 && r.body && typeof r.body === 'object') detail = r.body;
     }
@@ -142,4 +148,4 @@ async function fetchDescription(url) {
   return d.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseSalary, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseSalary, fetchTimeoutMs, wantsStoredState: true };

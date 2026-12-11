@@ -24,6 +24,7 @@
 // (capped at MAX_DETAILS; HIRINGTHING_MAX_DETAILS=0 turns it off).
 const { decodeEntities } = require('./html-entities');
 
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 // Posting pages read per board for posted_at; past that a job is whole but for its date.
 const MAX_DETAILS = Number(process.env.HIRINGTHING_MAX_DETAILS || 200);
@@ -205,7 +206,7 @@ function toJob(row, slug, item = null, detail = null) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const html = await getBoardFile(slug, '/', 'text/html');
   if (!isBoardPage(html)) throw new Error('HiringThing unexpected page (retry)');
@@ -219,10 +220,14 @@ async function fetchJobs(rawSlug) {
   for (const [id, item] of feed) {
     if (!known.has(id)) rows.push({ id, path: item.url.replace(/^https?:\/\/[^/]+/, '').replace(/[?#].*$/, ''), title: item.title, location: item.location, salary: null, remote: null, category: null });
   }
+  // A posting already stored with text needs no page: it is read for the date alone, and the stored date is kept.
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'HiringThing');
     let detail = null;
-    if (i < MAX_DETAILS) {
+    if (!described.has(`hiringthing_${rows[i].id}`) && read++ < MAX_DETAILS) {
       const r = await getPage(`${baseOf(slug)}${rows[i].path}`).catch(() => null);
       if (r && r.status === 200) detail = parseJobPage(r.body);
     }
@@ -243,8 +248,10 @@ async function fetchDescription(url) {
   if (r.status === 404 || r.status === 410 || (r.status >= 300 && r.status < 400)) return 'SKIP';
   if (r.status !== 200) throw new Error(`HiringThing HTTP ${r.status} (retry)`);
   const job = parseJobPage(r.body);
+  // 'SKIP' retires the job, so a page without the job object is retried instead.
+  if (!job) throw new Error('HiringThing unexpected page (retry)');
   const d = job && typeof job.html_description === 'string' ? job.html_description.trim() : '';
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseBoard, parseFeed, parseJobPage, parseSalary, isBoardPage, isFeed, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseBoard, parseFeed, parseJobPage, parseSalary, isBoardPage, isFeed, fetchTimeoutMs, wantsStoredState: true };

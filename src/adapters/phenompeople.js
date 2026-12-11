@@ -26,6 +26,7 @@
 // So a board costs 1 request + 1 per 500 jobs (or 1 per 10 on the GET fallback) + 1 per job (first MAX_DETAILS).
 const { decodeEntities } = require('./html-entities');
 
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const API_SIZE = 500;
 const MAX_API_CALLS = 40; // 20,000 jobs through /widgets in one pass, or 10,000 walked twice
@@ -244,7 +245,7 @@ async function getWidgetPage(slug, from) {
   try { return parseWidget(JSON.parse(r.body)); } catch { return null; }
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const first = await getSearchPage(slug, 0);
   const total = first.total;
@@ -297,11 +298,19 @@ async function fetchJobs(rawSlug) {
     }
   } else add(first.jobs);
 
+  // Rows still missing after both passes: the set is short, so absence must not be counted from it.
+  if (total !== null && rows.length < total * 0.98) capped = true;
+
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   let company = siteName(first.html);
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'Phenom');
+    const key = toJob(rows[i], slug, null).external_id;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let detail = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const r = await request(`${baseOf(slug)}/job/${encodeURIComponent(String(rows[i].jobId))}/${titleSlug(rows[i].title)}`).catch(() => null);
       if (r && r.status === 200) detail = parseJobPage(r.body);
       if (!company && detail && typeof detail.companyName === 'string' && detail.companyName.trim()) company = detail.companyName.trim();
@@ -322,8 +331,10 @@ async function fetchDescription(url) {
   const r = await request(`https://${m[1]}/${m[2]}/job/${m[3]}/job`);
   if (r.status === 404 || r.status === 410 || (r.status >= 300 && r.status < 400)) return 'SKIP';
   if (r.status !== 200) throw new Error(`Phenom HTTP ${r.status} (retry)`);
+  // 'SKIP' retires the job, so a page that is not a Phenom page at all is retried instead.
+  if (!parseDdo(r.body) && !parsePosting(r.body)) throw new Error('Phenom unexpected page (retry)');
   const d = parseJobPage(r.body);
   return d && d.description && text(d.description).length >= 20 ? d.description : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseDdo, parseListPage, parseWidget, parseJobPage, parsePosting, siteName, rowLocation, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseDdo, parseListPage, parseWidget, parseJobPage, parsePosting, siteName, rowLocation, fetchTimeoutMs, wantsStoredState: true };

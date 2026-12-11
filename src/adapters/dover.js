@@ -25,6 +25,7 @@
 // NOTE: jobs.dover.com/robots.txt says "Disallow: /api/". The public page itself calls these endpoints
 // from the browser and they need no key, but a crawler reading them goes against that line.
 // Employer list: https://jobs.dover.com/feed/careers_sitemap (2,933 boards on 2026-12-08).
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const API = 'https://jobs.dover.com/api/v1';
 const PAGE_SIZE = 100;
@@ -161,7 +162,7 @@ async function readPosting(id) {
   return { status: 200, posting: r.data, extra };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const board = await getJson(`${API}/careers-page-slug/${encodeURIComponent(slug)}`);
   if (board.status === 404) throw new Error('Dover HTTP 404 (not found)');
@@ -172,12 +173,14 @@ async function fetchJobs(rawSlug) {
   const rows = [];
   const seen = new Set();
   let capped = false;
+  let total = 0; // the list's own count
   let url = `${API}/careers-page/${board.data.id}/jobs?limit=${PAGE_SIZE}`;
   for (let page = 1; url; page++) {
     const r = await getJson(url);
     // The board was just found, so a 404 here is not a missing board: worded so it is not read as one.
     if (r.status !== 200) throw new Error(`Dover job list answered ${r.status} (retry)`);
     if (!r.data || !Array.isArray(r.data.results)) throw new Error('Dover unexpected answer (retry)');
+    total = Number(r.data.count) || 0;
     let fresh = 0;
     for (const row of r.data.results) {
       if (!row || !row.id || seen.has(row.id)) continue;
@@ -192,10 +195,15 @@ async function fetchJobs(rawSlug) {
     url = next;
   }
 
+  if (total > seen.size) capped = true;
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'Dover');
+    if (described.has(`dover_${rows[i].id}`)) { jobs.push({ external_id: `dover_${rows[i].id}`, seenOnly: true }); continue; }
     let got = null;
-    if (i < MAX_DETAILS) got = await readPosting(rows[i].id).catch(() => null);
+    if (read++ < MAX_DETAILS) got = await readPosting(rows[i].id).catch(() => null);
     jobs.push(toJob(rows[i], boardSlug, got && got.posting, got && got.extra));
   }
   return { jobs, meta: { companyName: board.data.name || null, logoUrl: board.data.logo || null, capped } };
@@ -216,4 +224,4 @@ async function fetchDescription(url) {
   return d && d.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, jobIdOf, rowLocation, descriptionOf, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, jobIdOf, rowLocation, descriptionOf, fetchTimeoutMs, wantsStoredState: true };

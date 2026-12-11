@@ -19,6 +19,7 @@ const LATER_TEXT_ATS = new Set([
   'ashby', 'breezy', 'greenhouse', 'workable', 'lever', 'recruitee', 'pinpoint', 'smartrecruiters',
   'bamboohr', 'jazzhr', 'personio', 'rippling', 'zoho', 'workday', 'comeet', 'paylocity',
   'eightfold', 'avature', 'careerplug', 'ukg', 'adp_workforcenow', 'silkroad', 'jobylon',
+  'dover', 'deel', 'trinet', 'polymer', 'gohire', 'hiringthing', 'phenompeople', 'join', 'werecruit',
   'taleo', 'successfactors', 'oracle', 'oraclecloud', 'icims',
   'simplify',
 ]);
