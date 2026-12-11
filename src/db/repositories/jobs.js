@@ -10,6 +10,7 @@ const { descriptionSha1 } = require('../../enrich/description-hash');
 const { parsePostedWindow } = require('../../utils/posted-window');
 const sandboxGuard = require('../../utils/sandbox-guard');
 const { NORDIC_INTERN_SQL } = require('../../utils/nordic-intern');
+const { LATER_TEXT_ATS, NO_TEXT_MARK, hasText, hasTextSql } = require('../../utils/job-text');
 
 // Upper bound on result counts — see countActive. Env-tunable.
 const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
@@ -50,12 +51,32 @@ function massRemovalHeld(doomed, live) {
 }
 
 /**
+ * True when a crawled posting is not stored because it can never be shown (utils/job-text.js):
+ * it arrives without text, nothing stored for it has text, and either its platform has no later
+ * text fetcher or the backfill already found the posting empty ('N/A'). It stays in the sync's
+ * incoming set, so the absence counter treats it as present: a retired one stays retired (this
+ * upsert would otherwise clear removed_at) and a live one is retired by the cleanup, not by absence.
+ * A posting whose employer later adds text arrives with it and is stored as usual.
+ * @param {object} job       the crawled posting
+ * @param {string} ats       the board's platform
+ * @param {string} [stored]  the stored row's text state: 'text' | 'empty' | 'none', undefined if new
+ */
+function noTextSkip(job, ats, stored) {
+  if (hasText(job.description)) return false;
+  if (stored === 'text') return false; // the stored text is kept by the upsert's COALESCE
+  if (stored === 'empty') return true;
+  return !LATER_TEXT_ATS.has(String(ats || '').toLowerCase());
+}
+
+/**
  * Build WHERE clauses from filters.
  * Returns { clauses: string[], params: any[], needsJoin: boolean }
  */
-// What search shows: live, and confirmed by a crawl within the window (migration 0013,
-// src/tasks/mark-unverified.js). SQLite (local dev) has no unverified_at column.
-const SEARCHABLE = isPostgres ? 'j.removed_at IS NULL AND j.unverified_at IS NULL' : 'j.removed_at IS NULL';
+// What search shows: live, confirmed by a crawl within the window (migration 0013,
+// src/tasks/mark-unverified.js), and with its text (utils/job-text.js: a posting with no
+// description is not shown, 2026-12-11). SQLite (local dev) has no unverified_at column.
+const SEARCHABLE = (isPostgres ? 'j.removed_at IS NULL AND j.unverified_at IS NULL' : 'j.removed_at IS NULL')
+  + ` AND ${hasTextSql('j')}`;
 
 function buildFilters(filters = {}) {
   const clauses = [SEARCHABLE];
@@ -642,6 +663,7 @@ const jobsRepo = {
     // not be able to fail a sync, so a failed read just means a URL-only check. SANDBOX_REJECT=off
     // skips all of it.
     let rejected = 0;
+    let noText = 0; // postings left out because they can never show text (noTextSkip)
     if (sandboxGuard.sandboxMode() !== 'off') {
       let board = company;
       if (!board) {
@@ -732,18 +754,25 @@ const jobsRepo = {
     await transaction(async (tx) => {
       // Every stored row of this board, removed ones included: their ids are passed to the
       // upsert below so it never draws a new id for a row that already exists.
+      // text_state is read with length/equality checks only, so no stored text is fetched.
       const { rows: storedJobs } = await tx.query(
-        'SELECT id, external_id, removed_at FROM jobs WHERE company_id = ?',
+        `SELECT id, external_id, removed_at,
+                CASE WHEN description IS NULL OR description = '' THEN 'none'
+                     WHEN description = '${NO_TEXT_MARK}' THEN 'empty' ELSE 'text' END AS text_state
+           FROM jobs WHERE company_id = ?`,
         [owner]
       );
       const existingMap = new Map(storedJobs.filter(j => j.removed_at == null).map(j => [j.external_id, j.id]));
       const storedIds = new Map(storedJobs.map(j => [j.external_id, j.id]));
+      const storedText = new Map(storedJobs.map(j => [j.external_id, j.text_state]));
 
       // Deduplicate by external_id before batching. A multi-row INSERT ... ON CONFLICT
       // errors outright ("cannot affect row a second time") if one statement carries the
       // same conflict key twice, and adapters do occasionally emit a duplicate posting.
       // Last occurrence wins, which is what the old row-at-a-time loop ended up with.
-      const deduped = [...new Map(fullJobs.map(j => [j.external_id, j])).values()];
+      // Postings that can never show text are then left out (noTextSkip).
+      const deduped = [...new Map(fullJobs.map(j => [j.external_id, j])).values()]
+        .filter((j) => !noTextSkip(j, ats, storedText.get(j.external_id)) || (noText++, false));
 
       for (const job of deduped) {
         if (existingMap.has(job.external_id)) updated++;
@@ -1019,8 +1048,8 @@ const jobsRepo = {
       }
     }
 
-    logger.info({ companyId, owner: owner === companyId ? undefined : owner, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, countable, held }, 'Job sync diff complete');
-    return { added, updated, seen, removed, rejected, held };
+    logger.info({ companyId, owner: owner === companyId ? undefined : owner, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, noText, countable, held }, 'Job sync diff complete');
+    return { added, updated, seen, removed, rejected, noText, held };
   },
 };
 
@@ -1032,3 +1061,4 @@ module.exports.ABSENT_REASON = ABSENT_REASON;
 module.exports.absenceRemovalSkipAts = absenceRemovalSkipAts;
 module.exports.massRemovalHeld = massRemovalHeld;
 module.exports.SEARCHABLE = SEARCHABLE;
+module.exports.noTextSkip = noTextSkip;

@@ -18,6 +18,7 @@
 const { query } = require('../db/connection');
 const meili = require('../utils/meili');
 const { findFeedTwins } = require('../utils/feed-twins');
+const { hasTextSql } = require('../utils/job-text');
 const logger = require('../logger');
 
 // Ceiling on how fast this loop can push documents at Meilisearch.
@@ -80,6 +81,7 @@ async function syncMeili() {
               j.salary_min, j.salary_max, j.salary_currency, j.salary_interval,
               j.salary_min_annual, j.salary_max_annual,
               j.posted_at, j.first_seen_at, j.removed_at, j.unverified_at, j.company_id,
+              ${hasTextSql('j')} AS has_text,
               j.index_dirty_at::text AS dirty_txt,
               ${meili.INDEX_COMPANY_SELECT},
               ${meili.INDEX_ENRICH_SELECT}
@@ -98,9 +100,12 @@ async function syncMeili() {
     // fails. It is deleted from the index like a dead row, so a twin already there leaves too.
     // An unverified job (no crawl confirmed it within the window, src/tasks/mark-unverified.js)
     // leaves the index the same way, and returns when a crawl sees it and the trigger re-dirties it.
-    const twins = await findFeedTwins(rows.filter((r) => !r.removed_at && !r.unverified_at), query);
-    const live = rows.filter((r) => !r.removed_at && !r.unverified_at && !twins.has(r.id));
-    const dead = rows.filter((r) => r.removed_at || r.unverified_at || twins.has(r.id));
+    // A job without text (utils/job-text.js) leaves too, and returns when its text arrives
+    // (trig_jobs_text_arrived, migrations/0027).
+    const shown = (r) => !r.removed_at && !r.unverified_at && r.has_text;
+    const twins = await findFeedTwins(rows.filter(shown), query);
+    const live = rows.filter((r) => shown(r) && !twins.has(r.id));
+    const dead = rows.filter((r) => !shown(r) || twins.has(r.id));
 
     if (live.length) await meili.addDocuments(live.map(meili.toDocument));
     if (dead.length) await meili.deleteDocuments(dead.map((r) => r.id));
@@ -171,7 +176,7 @@ async function syncDirtyCompanies() {
            FROM jobs j JOIN companies c ON c.id = j.company_id
            ${meili.INDEX_COMPANY_JOIN}
          ${meili.INDEX_ENRICH_JOIN}
-          WHERE j.company_id = $1 AND j.removed_at IS NULL AND j.unverified_at IS NULL AND j.id > $2
+          WHERE j.company_id = $1 AND j.removed_at IS NULL AND j.unverified_at IS NULL AND ${hasTextSql('j')} AND j.id > $2
           ORDER BY j.id LIMIT 1000`,
         [co.id, after]
       );

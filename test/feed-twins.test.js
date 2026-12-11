@@ -82,7 +82,7 @@ test('nothing recognisable costs no query', async () => {
 test('the Meili sync deletes a dirty feed twin from the index instead of indexing it', async () => {
   const added = [], deleted = [];
   const db = fakeDb([APPLOVIN_ATS]);
-  const dirty = [{ ...APPLOVIN_FEED, removed_at: null, dirty_txt: '2026-10-28 21:00:00' }, { ...APPLOVIN_ATS, removed_at: null, dirty_txt: '2026-10-28 21:00:01' }];
+  const dirty = [{ ...APPLOVIN_FEED, removed_at: null, has_text: true, dirty_txt: '2026-10-28 21:00:00' }, { ...APPLOVIN_ATS, removed_at: null, has_text: true, dirty_txt: '2026-10-28 21:00:01' }];
   const query = async (sql, params) => {
     if (/WHERE j\.index_dirty_at IS NOT NULL/.test(sql)) return { rows: dirty };
     if (/UPDATE jobs SET index_dirty_at = NULL/.test(sql)) return { rowCount: params[0].length };
