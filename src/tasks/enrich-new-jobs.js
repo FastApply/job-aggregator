@@ -35,13 +35,41 @@ async function pickNewTexts(q, { limit = 2000, confirmedDays = 3, minChars = 300
   return [...bySha.values()].slice(0, limit);
 }
 
+/**
+ * Stored texts that still have live jobs without their fields: copies of a known text that
+ * appeared after it was enriched, jobs whose text hash was recorded later, and runs that died
+ * mid-write. Written without any LLM call. Each run checks one window of stored texts (`scan`),
+ * continuing from where the previous run stopped, so the check stays bounded as the store grows.
+ */
+let catchUpCursor = '';
+async function catchUpShas(q, { scan = 250000 } = {}) {
+  const { rows: [w] } = await q(`SELECT max(description_sha1) AS hi, count(*)::int AS n FROM (
+      SELECT description_sha1 FROM description_enrichments WHERE description_sha1 > $1 ORDER BY description_sha1 LIMIT $2) w`,
+  [catchUpCursor, scan]);
+  if (!w.n) { catchUpCursor = ''; return []; }
+  const { rows } = await q(`SELECT d.description_sha1 FROM description_enrichments d
+     WHERE d.description_sha1 > $1 AND d.description_sha1 <= $2
+       AND EXISTS (SELECT 1 FROM jobs j WHERE j.description_sha1 = d.description_sha1 AND j.removed_at IS NULL AND j.enriched_at IS NULL)`,
+  [catchUpCursor, w.hi]);
+  catchUpCursor = w.n < scan ? '' : w.hi;
+  return rows.map((r) => r.description_sha1);
+}
+
 async function spentToday(q) {
   const { rows: [r] } = await q(`SELECT coalesce(sum(cost_usd), 0)::float AS usd FROM description_enrichments
     WHERE enriched_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`);
   return r.usd;
 }
 
-async function enrichNewJobs(q, { llm, model, embed = null, maxTexts = 2000, dailyBudgetUsd = 20, concurrency = 8,
+async function enrichNewJobs(q, opts = {}) {
+  const totals = await enrichNewTexts(q, opts);
+  // Free: results already paid for, written to the live jobs that still lack them.
+  const shas = await catchUpShas(q, { scan: opts.catchUpScan });
+  if (shas.length) totals.catchUp = await applyEnrichments(q, { apply: true, shas, maxOutbox: opts.maxOutbox ?? 40000 });
+  return totals;
+}
+
+async function enrichNewTexts(q, { llm, model, embed = null, maxTexts = 2000, dailyBudgetUsd = 20, concurrency = 8,
   maxOutbox = 40000, log = () => {} } = {}) {
   const spent = await spentToday(q);
   const totals = { spentBefore: spent, texts: 0, stored: 0, failed: 0, costUsd: 0, stoppedAtBudget: false };
@@ -75,4 +103,4 @@ async function enrichNewJobs(q, { llm, model, embed = null, maxTexts = 2000, dai
   return totals;
 }
 
-module.exports = { enrichNewJobs, pickNewTexts, spentToday };
+module.exports = { enrichNewJobs, pickNewTexts, spentToday, catchUpShas };

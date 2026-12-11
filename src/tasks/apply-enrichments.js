@@ -75,6 +75,16 @@ async function loadNameMaps(q) {
   return { skills, occupations };
 }
 
+/** Run fn again (up to `tries` times) when Postgres reports a deadlock (40P01); other errors throw. */
+async function withDeadlockRetry(fn, { tries = 4, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await fn(); } catch (err) {
+      if (err.code !== '40P01' || attempt >= tries) throw err;
+      await sleep(500 * attempt);
+    }
+  }
+}
+
 async function applyEnrichments(q, { apply = false, batch = 1000, maxOutbox = 40000, pollMs = 20000, maxJobs = Infinity, shas = null,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, names } = {}) {
   const maps = names || await loadNameMaps(q);
@@ -114,9 +124,13 @@ async function applyEnrichments(q, { apply = false, batch = 1000, maxOutbox = 40
       log(`job outbox at ${o.n} (limit ${maxOutbox}), waiting`);
       await sleep(pollMs);
     }
+    plans.sort((a, b) => Number(a.id) - Number(b.id));
     const col = (k) => plans.map((p) => p[k]);
     // The description_sha1 check makes a write for a text the crawl replaced since we read it a no-op.
-    const r = await q(`UPDATE jobs j SET experience_level = v.exp, visa_sponsorship = v.visa, workplace_type = v.wp,
+    // Rows are locked in id order (the FOR UPDATE subquery), the order the other writers use, and a
+    // deadlock that still happens is retried: the crawlers upsert these rows all day (2026-12-11:
+    // an hourly run died on "deadlock detected" and left 6,881 jobs unwritten).
+    const r = await withDeadlockRetry(() => q(`UPDATE jobs j SET experience_level = v.exp, visa_sponsorship = v.visa, workplace_type = v.wp,
         employment_type = v.emp, salary_min = v.smin, salary_max = v.smax, salary_currency = v.scur, salary_interval = v.sint,
         salary_min_annual = v.samin, salary_max_annual = v.samax, job_function = v.fn, years_experience_min = v.yrs,
         occupation_id = v.occ, skill_ids = v.skills::int[], education_min = v.edu, credentials = v.creds::text[],
@@ -124,11 +138,12 @@ async function applyEnrichments(q, { apply = false, batch = 1000, maxOutbox = 40
       FROM unnest($1::bigint[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
                   $11::bigint[], $12::bigint[], $13::text[], $14::smallint[], $15::int[], $16::text[], $17::text[], $18::text[])
         AS v(id, sha, exp, visa, wp, emp, smin, smax, scur, sint, samin, samax, fn, yrs, occ, skills, edu, creds)
-      WHERE j.id = v.id AND j.description_sha1 = v.sha`,
+      WHERE j.id = v.id AND j.description_sha1 = v.sha
+        AND j.id IN (SELECT id FROM jobs WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE)`,
     [col('id'), col('sha'), col('experience_level'), col('visa_sponsorship'), col('workplace_type'), col('employment_type'),
       col('salary_min'), col('salary_max'), col('salary_currency'), col('salary_interval'), col('salary_min_annual'), col('salary_max_annual'),
       col('job_function'), col('years_experience_min'), col('occupation_id'), plans.map((p) => `{${p.skill_ids.join(',')}}`),
-      col('education_min'), plans.map((p) => toPgArray(p.credentials))]);
+      col('education_min'), plans.map((p) => toPgArray(p.credentials))]), { sleep });
     totals.written += r.rowCount;
     log(`${totals.texts} texts, ${totals.written} jobs written`);
   }
@@ -164,4 +179,4 @@ async function seedHashes(q, rows, { known, apply = false, batch = 10000, log = 
   return totals;
 }
 
-module.exports = { applyEnrichments, planJobUpdate, seedHashes, loadNameMaps, WATCHED };
+module.exports = { withDeadlockRetry, applyEnrichments, planJobUpdate, seedHashes, loadNameMaps, WATCHED };
