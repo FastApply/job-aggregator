@@ -30,6 +30,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { Pool } = require('pg');
+const { descriptionSha1 } = require('../src/enrich/description-hash');
 
 const LOCAL_URL = process.env.LOCAL_URL || 'postgres://codev@localhost:5432/jobs_local';
 const PROD_URL = process.env.PROD_URL || fs.readFileSync(path.join(os.homedir(), '.fastapply-database-url'), 'utf8').trim();
@@ -93,10 +94,10 @@ const n = (v) => Number(v).toLocaleString();
     for (let i = 0; i < have.length; i += BATCH) {
       const chunk = have.slice(i, i + BATCH);
       const res = await prod.query(
-        `UPDATE jobs j SET description = v.d
-           FROM unnest($1::bigint[], $2::text[]) AS v(id, d)
+        `UPDATE jobs j SET description = v.d, description_sha1 = v.sha
+           FROM unnest($1::bigint[], $2::text[], $3::text[]) AS v(id, d, sha)
           WHERE j.id = v.id AND j.description IS NULL`,
-        [chunk.map((r) => idOf.get(r.external_id)), chunk.map((r) => r.description)]);
+        [chunk.map((r) => idOf.get(r.external_id)), chunk.map((r) => r.description), chunk.map((r) => descriptionSha1(r.description))]);
       s.filled += res.rowCount;
     }
   }

@@ -74,9 +74,10 @@ async function retireRequisitionDups(q, { apply = false, chunk = 5000, maxOutbox
     await waitForOutbox(q, { maxOutbox, pollMs, sleep, log });
     const withText = part.filter((p) => p.textFrom);
     if (withText.length) {
-      await q(`UPDATE jobs k SET description = (SELECT d.description FROM jobs d WHERE d.id = v.src)
-                 FROM unnest($1::bigint[], $2::bigint[]) AS v(id, src)
-                WHERE k.id = v.id AND k.description IS NULL`,
+      // The hash travels with the text, so the kept row is enriched like its source.
+      await q(`UPDATE jobs k SET description = d.description, description_sha1 = d.description_sha1
+                 FROM unnest($1::bigint[], $2::bigint[]) AS v(id, src), jobs d
+                WHERE k.id = v.id AND d.id = v.src AND k.description IS NULL`,
         [withText.map((p) => p.keep), withText.map((p) => p.textFrom)]);
     }
     const ids = [], reasons = [];

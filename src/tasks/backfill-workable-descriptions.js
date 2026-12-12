@@ -6,6 +6,7 @@
 const { query } = require('../db/connection');
 const { workableSalary, storeSalaryIfMissing } = require('../utils/structured-salary');
 const logger = require('../logger');
+const { descriptionSha1 } = require('../enrich/description-hash');
 
 // Defaults match the original (safe for the Heroku worker). A proxied standalone
 // run (see runner at the bottom) overrides these via env — no anti-rate-limit
@@ -57,7 +58,8 @@ async function backfillDescriptions() {
         const parts = [detail.description, detail.requirements, detail.benefits].filter(Boolean);
         const description = parts.join('\n') || null;
         if (description) {
-          await query('UPDATE jobs SET description = ? WHERE id = ?', [description, job.id]);
+          await query('UPDATE jobs SET description = ?, description_sha1 = ? WHERE id = ?',
+            [description, descriptionSha1(description), job.id]);
           return 'filled';
         }
         logger.debug({ jobId: job.id, slug, shortcode }, 'Workable backfill: API returned no description content');

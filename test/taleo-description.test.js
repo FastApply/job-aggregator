@@ -159,3 +159,29 @@ test('a fetch without text neither stores nor retires the job', async () => {
     delete require.cache[conn];
   }
 });
+
+test('a filled description is stored with its hash, so the enrichment lanes find it', async () => {
+  const calls = [];
+  const path = require('node:path');
+  const file = require.resolve('../src/tasks/backfill-descriptions');
+  const conn = require.resolve(path.join(__dirname, '../src/db/connection'));
+  delete require.cache[file];
+  require.cache[conn] = { id: conn, filename: conn, loaded: true, exports: {
+    query: async (sql, params) => { calls.push({ sql, params }); return { rows: [], rowCount: 1 }; },
+    isPostgres: true, transaction: (fn) => fn({ query: async () => ({ rows: [] }) }), getDb() {}, closeDb: async () => {},
+  } };
+  const real = global.fetch;
+  global.fetch = async () => new Response(taleoPage(DESC), { status: 200 });
+  try {
+    const fresh = require(file);
+    const r = await fresh.processCandidates('taleo', [{ id: 9, ats: 'taleo', url: 'https://x.taleo.net/careersection/1/jobdetail.ftl?job=9&lang=en', ats_slug: 'x' }], 1);
+    assert.equal(r.filled, 1);
+    const w = calls.find((c) => /UPDATE jobs SET description = \?, description_sha1 = \?/.test(c.sql));
+    assert.ok(w, calls.map((c) => c.sql).join('\n'));
+    assert.deepEqual(w.params, [DESC, require('../src/enrich/description-hash').descriptionSha1(DESC), 9]);
+  } finally {
+    global.fetch = real;
+    delete require.cache[file];
+    delete require.cache[conn];
+  }
+});

@@ -16,6 +16,7 @@ const { stripHtml } = require('../utils/html');
 const { extractWorkplaceTypeFromDescription } = require('../utils/extract');
 const { classifyJob } = require('../utils/classify');
 const { NO_TEXT_REASON, hasText } = require('../utils/job-text');
+const { descriptionSha1 } = require('../enrich/description-hash');
 
 // Only ATS platforms that return descriptions without Browserless.
 // Priority order: Ashby, Breezy, Greenhouse, Workable first, then rest.
@@ -1618,7 +1619,10 @@ async function processJob(job, ats, failures) {
       return 'skipped';
     }
     if (description) {
-      await query('UPDATE jobs SET description = ? WHERE id = ?', [description, job.id]);
+      // The text's hash goes with it: every enrichment lane finds texts by description_sha1, and a
+      // job filled here without one was never enriched (133k live jobs, 2026-12-12).
+      await query('UPDATE jobs SET description = ?, description_sha1 = ? WHERE id = ?',
+        [description, descriptionSha1(description), job.id]);
       await tagWorkplaceFromDescription(job, description);
       metrics.increment(`backfill.filled.${ats}`);
       return 'filled';
