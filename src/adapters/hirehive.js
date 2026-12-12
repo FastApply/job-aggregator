@@ -16,7 +16,11 @@
 //     v2 is used because it pages and carries pay.
 // Unknown subdomain -> 404 {"message":"Company not found"}. A board with nothing open -> 200,
 // total_items 0. So a board costs one request per 100 jobs and nothing per job.
-// The API names neither the company nor its logo, so no meta beyond `capped` comes back.
+// The API names neither the company nor its logo. The board's home page does: its header holds
+// <img class="hh-company-logo" src="..." alt="{Company} Logo">, or <h2 class="hh-company-logo">{Company}</h2>
+// on a board without one, and <title>Careers | Jobs at {Company}</title>. The logo link is signed
+// (storage.hirehive.com ...&se={3 months on}&sig=...; 404 without the signature), so the page is read
+// only when the crawler asks (opts.needsLogo: no logo yet, or the stored one about to expire).
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const PAGE_SIZE = 100;
 const MAX_PAGES = 30; // 3,000 jobs
@@ -45,6 +49,31 @@ function slugOf(slug) {
 
 const baseOf = (slug) => `https://${slug}.hirehive.com`;
 const careerUrl = (slug) => `${baseOf(slugOf(slug))}/`;
+
+const decodeAttr = (v) => String(v).replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+/** The board home page's logo link and company name: {logoUrl, companyName}. */
+function parseHome(html) {
+  const h = String(html || '');
+  const img = (h.match(/<img\b[^>]*\bclass="[^"]*\bhh-company-logo\b[^"]*"[^>]*>/i) || [])[0] || '';
+  const src = (img.match(/\bsrc="([^"]+)"/i) || [])[1];
+  // The link carries rscd=inline;filename="x.png": its quotes are percent-encoded so it is a plain URL.
+  const logoUrl = src && /^https:\/\//i.test(src) ? decodeAttr(src).replace(/"/g, "%22").replace(/ /g, "%20") : null;
+  const title = (h.match(/<title>\s*Careers\s*\|\s*Jobs at\s+([^<]+?)\s*<\/title>/i) || [])[1];
+  const alt = (img.match(/\balt="([^"]+?)\s+Logo"/i) || [])[1];
+  const heading = (h.match(/<h2\b[^>]*\bclass="[^"]*\bhh-company-logo\b[^"]*"[^>]*>\s*([^<]+?)\s*<\/h2>/i) || [])[1];
+  const name = title || alt || heading;
+  return { logoUrl, companyName: name ? decodeAttr(name).trim() : null };
+}
+
+/** The board home page, for its header (logo and name); null when it cannot be read. */
+async function getHome(slug) {
+  await turn();
+  try {
+    const res = await fetch(`${baseOf(slug)}/`, { headers: { 'user-agent': UA, accept: 'text/html' }, signal: AbortSignal.timeout(30000) });
+    return res.status === 200 ? await res.text() : null;
+  } catch { return null; }
+}
 
 /** One page of the board's postings, as the API answers it. */
 async function getJobsPage(slug, page) {
@@ -123,7 +152,7 @@ function toJob(p, slug) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const jobs = [];
   const seen = new Set();
@@ -139,7 +168,12 @@ async function fetchJobs(rawSlug) {
     if (!body.items.length || !body.meta.has_next_page) break;
     if (page >= MAX_PAGES) { capped = true; break; }
   }
-  return { jobs, meta: { capped } };
+  const meta = { capped };
+  if (opts.needsLogo) {
+    const home = await getHome(slug);
+    if (home) Object.assign(meta, parseHome(home));
+  }
+  return { jobs, meta };
 }
 
-module.exports = { fetchJobs, toJob, slugOf, careerUrl, payOf, locationOf, codeOf };
+module.exports = { fetchJobs, toJob, slugOf, careerUrl, payOf, locationOf, codeOf, parseHome, boardLogo: true };
