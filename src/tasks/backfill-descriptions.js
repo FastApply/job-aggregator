@@ -574,14 +574,23 @@ async function fetchTaleoDescription(job) {
   }
   if (!res.ok) return null;
   const html = res.html;
-  return extractJsonLdDescription(html)
+  const text = extractJsonLdDescription(html)
     // The page's data holds the text; the visible section is filled from it by script, so it is
     // read only when there is no data (an older page).
     || extractTaleoPipeDescription(html)
     || extractTaleoDescription(html)
     // SelectMinds pages (Arup, MD Anderson), where Taleo redirects some boards.
-    || extractBodyDescription(html)
-    || null;
+    || extractBodyDescription(html);
+  if (text) return text;
+  return isTaleoClosedPage(html) ? 'SKIP' : null;
+}
+
+// A closed Taleo posting answers 200 with a page that has no posting data and says so: "The job
+// description you are trying to view is no longer available." (Temple Health, CU, City of Hope,
+// 2026-12-12). An open posting's page has neither the message nor a missing data block.
+function isTaleoClosedPage(html) {
+  return !!html && !html.includes('!*!')
+    && /The job description you are trying to view is no longer available/i.test(html);
 }
 
 /**
