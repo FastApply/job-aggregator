@@ -6,7 +6,8 @@
  * (Workday 1.05M of the 1.16M extra rows: Johnson & Johnson's tenant was 8 rows, one per site,
  * locale and pod). Search showed the copies.
  *
- * Board identity is (ats, lower(ats_slug)), as for posting_key (migrations/0010), with three guards,
+ * Board identity is (ats, lower(ats_slug)), as for posting_key (migrations/0010), with Taleo's
+ * alias host folded in (boardKey: tas-hyatt.taleo.net is hyatt.taleo.net), and three guards,
  * because a shared slug alone has merged unrelated companies before (scripts/dedup-ats-duplicates.js):
  *   - a generic slug ("careers", "jobs", "apply", "hcmUI") or a locale ("en-us") is a mis-read URL
  *     segment, not a board: never merged;
@@ -43,6 +44,16 @@ const GENERIC_SLUG = /^(company|companies|jobs|job|job-openings|career|careers|c
 const LOCALE_SLUG = /^[a-z]{2}[-_][a-z]{2}$/i;
 const MULTI_SITE = new Set(['workday', 'oracle', 'successfactors', 'taleo']);
 
+// Taleo serves every board on a second host too, tas-<board>.taleo.net, with the same postings,
+// and discovery stored both: 13 boards twice on 2026-12-12 (Hyatt, Arup, UHG, Cognizant...).
+const TALEO_ALIAS = /^tas-/;
+/** The board a row belongs to: (ats, slug) lowercased, a Taleo alias host on its board. */
+const boardKey = (ats, slug) => {
+  const s = String(slug || '').toLowerCase();
+  return `${ats}:${ats === 'taleo' ? s.replace(TALEO_ALIAS, '') : s}`;
+};
+const BOARD_SLUG_SQL = "CASE WHEN ats = 'taleo' THEN regexp_replace(lower(ats_slug), '^tas-', '') ELSE lower(ats_slug) END";
+
 const mergeableSlug = (slug) => {
   const s = String(slug || '').trim();
   return s !== '' && !GENERIC_SLUG.test(s) && !LOCALE_SLUG.test(s);
@@ -66,6 +77,7 @@ const workdayTenant = (url) => {
 function normalizeUrl(url) {
   return String(url || '').toLowerCase()
     .replace(/^https?:\/\//, '').replace(/^www\./, '')
+    .replace(/^tas-(?=[a-z0-9-]+\.taleo\.net)/, '')
     .replace(/[?#].*$/, '')
     .replace(/\.wd\d+\.(myworkdayjobs|myworkdaysite)\.com/, '.$1.com')
     .replace(/\/[a-z]{2}-[a-z]{2}(?=\/|$)/g, '')
@@ -82,8 +94,10 @@ function chooseMain(members) {
   const pointedAt = new Set(members.filter((m) => m.canonical_id != null).map((m) => m.canonical_id));
   const prior = members.find((m) => pointedAt.has(m.id) && m.canonical_id == null);
   if (prior) return prior;
+  // A Taleo alias row (tas-...) is never the main board while its board's own row is there.
+  const alias = (m) => (m.ats === 'taleo' && TALEO_ALIAS.test(String(m.ats_slug || '').toLowerCase()) ? 1 : 0);
   return [...members].sort((a, b) => (b.status === 'active') - (a.status === 'active')
-    || b.live - a.live || a.id - b.id)[0];
+    || alias(a) - alias(b) || b.live - a.live || a.id - b.id)[0];
 }
 
 function planGroup(members, related, { trusted = false } = {}) {
@@ -190,11 +204,11 @@ async function repairWorkdaySlugs(q, { apply, log }) {
 const groupsSql = (hasCanonical) => `
   SELECT c.id, c.ats, c.ats_slug, c.career_url, c.status, ${hasCanonical ? 'c.canonical_id' : 'NULL::int AS canonical_id'}
     FROM companies c
-    JOIN (SELECT ats, lower(ats_slug) AS s FROM companies
+    JOIN (SELECT ats, ${BOARD_SLUG_SQL} AS s FROM companies
            WHERE coalesce(ats, '') <> '' AND coalesce(ats_slug, '') <> ''
            GROUP BY 1, 2 HAVING count(*) > 1) g
-      ON g.ats = c.ats AND g.s = lower(c.ats_slug)
-   ORDER BY c.ats, lower(c.ats_slug), c.id`;
+      ON g.ats = c.ats AND g.s = ${BOARD_SLUG_SQL.replace(/\b(ats|ats_slug)\b/g, 'c.$1')}
+   ORDER BY c.ats, g.s, c.id`;
 
 const LIVE_SQL = `SELECT company_id, count(*)::int AS n FROM jobs
                    WHERE company_id = ANY($1::int[]) AND removed_at IS NULL GROUP BY 1`;
@@ -221,7 +235,7 @@ async function loadGroups(q, hasCanonical) {
   const groups = new Map();
   for (const r of rows) {
     r.live = live.get(r.id) || 0;
-    const k = `${r.ats}\u0000${String(r.ats_slug).toLowerCase()}`;
+    const k = boardKey(r.ats, r.ats_slug);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(r);
   }
@@ -290,7 +304,7 @@ async function mergeDuplicateBoards(q, { apply = false, sleep = (ms) => new Prom
   // when the slug is generic (Workday tenant `us` is Tobii Dynavox's real tenant).
   const onlySet = only ? new Set(only.map((k) => k.toLowerCase())) : null;
   const groups = (await loadGroups(q, hasCanonical))
-    .filter((m) => !onlySet || onlySet.has(`${m[0].ats}:${String(m[0].ats_slug).toLowerCase()}`));
+    .filter((m) => !onlySet || onlySet.has(boardKey(m[0].ats, m[0].ats_slug)));
   const trusted = !!onlySet;
   totals.groups = groups.length;
   let seen = 0;
@@ -344,5 +358,5 @@ async function mergeDuplicateBoards(q, { apply = false, sleep = (ms) => new Prom
 
 module.exports = {
   mergeDuplicateBoards, planGroup, planJobs, chooseMain, normalizeUrl, workdayTenant, mergeableSlug,
-  repairWorkdaySlugs, REASON, MULTI_SITE,
+  repairWorkdaySlugs, REASON, MULTI_SITE, boardKey, groupsSql,
 };

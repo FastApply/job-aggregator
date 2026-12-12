@@ -198,4 +198,31 @@ async function fetchDescription(url, rawData = {}) {
   }
 }
 
-module.exports = { fetchJobs, parseSlug, toJob, salaryFrom, fetchDescription, fetchTimeoutMs };
+
+/**
+ * The text of the posting whose ATS job number is `atsJobId` on an Eightfold career site served
+ * from the employer's own host (careers.premierhealth.com: Taleo sends its board there, keeping only
+ * the job number, 2026-12-12). The site's search finds the position by that number (atsJobId).
+ * Returns the HTML, or null when it cannot tell (not an Eightfold site, no match): a search that
+ * misses is no proof the posting is gone.
+ */
+async function descriptionByAtsJobId(host, atsJobId) {
+  host = String(host || '').toLowerCase();
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) || !/^[\w-]+$/.test(String(atsJobId || ''))) return null;
+  let domain = domainCache.get(host);
+  if (!domain) {
+    try { domain = (await domainOf(host)).domain; } catch { return null; }
+    if (!domain) return null;
+    domainCache.set(host, domain);
+  }
+  const q = `domain=${encodeURIComponent(domain)}`;
+  const found = await get(host, `/api/pcsx/search?${q}&query=${encodeURIComponent(atsJobId)}&start=0`);
+  const positions = found.status === 200 && found.body && found.body.data ? found.body.data.positions || [] : [];
+  const p = positions.find((x) => String(x.atsJobId) === String(atsJobId) || String(x.displayJobId) === String(atsJobId));
+  if (!p) return null;
+  const r = await get(host, `/api/pcsx/position_details?position_id=${encodeURIComponent(p.id)}&${q}`);
+  const text = r.status === 200 && r.body && r.body.data ? r.body.data.jobDescription : null;
+  return text && String(text).replace(/<[^>]+>/g, '').trim().length >= 20 ? text : null;
+}
+
+module.exports = { fetchJobs, parseSlug, toJob, salaryFrom, fetchDescription, descriptionByAtsJobId, fetchTimeoutMs };

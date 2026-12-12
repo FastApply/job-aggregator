@@ -153,3 +153,39 @@ test('Postgres: the index trigger and the cleanup', { skip: !process.env.TEST_PG
     await c.end();
   }
 });
+
+test('Postgres: unretireNoText puts back what the backfill retired on a misread fetch', { skip: !process.env.TEST_PG_URL }, async () => {
+  const { Client } = require('pg');
+  const c = new Client({ connectionString: process.env.TEST_PG_URL });
+  await c.connect();
+  const schema = `job_unretire_${process.pid}`;
+  const q = (s, p) => c.query(s, p);
+  try {
+    await q(`CREATE SCHEMA ${schema}`); await q(`SET search_path = ${schema}`);
+    await q('CREATE TABLE companies (id int PRIMARY KEY, ats_slug text)');
+    await q(`CREATE TABLE jobs (id bigint PRIMARY KEY, ats text, company_id int, description text, removed_at timestamptz,
+      removed_reason text, index_dirty_at timestamp)`);
+    await q(`INSERT INTO companies VALUES (1, 'utsw'), (2, 'hcbt.em2.CX'), (3, 'fa-evuf.ocs.CX')`);
+    await q(`INSERT INTO jobs (id, ats, company_id, description, removed_at, removed_reason) VALUES
+      (1, 'taleo', 1, 'N/A', '2026-12-11 19:00Z', 'no_description'),   -- misread: put back
+      (2, 'oracle', 2, 'N/A', '2026-12-11 15:00Z', 'no_description'),  -- skipped tenant: put back
+      (3, 'oracle', 3, 'N/A', '2026-12-11 15:00Z', 'no_description'),  -- another tenant: really empty, stays
+      (4, 'taleo', 1, 'N/A', '2026-12-10 10:00Z', 'no_description'),   -- before the window: stays
+      (5, 'taleo', 1, 'text', '2026-12-11 19:00Z', 'absent'),           -- left its board: stays
+      (6, 'icims', 1, 'N/A', '2026-12-11 19:00Z', 'no_description')    -- not selected: stays`);
+    const { unretireNoText } = require('../src/tasks/retire-no-text');
+    const opts = { since: '2026-12-11T14:00:00Z', selectors: [{ ats: 'taleo' }, { ats: 'oracle', slugPrefix: 'hcbt.' }], sleep: async () => {} };
+    const dry = await unretireNoText(q, { ...opts, dry: true });
+    assert.deepEqual([dry.candidates, dry.perSelector], [2, { taleo: 1, 'oracle:hcbt.': 1 }]);
+    const t = await unretireNoText(q, { ...opts, chunk: 1 });
+    assert.equal(t.restored, 2);
+    const rows = (await q('SELECT id, description, removed_at IS NULL AS live, removed_reason FROM jobs ORDER BY id')).rows;
+    assert.deepEqual(rows.map((r) => [Number(r.id), r.description, r.live]),
+      [[1, null, true], [2, null, true], [3, 'N/A', false], [4, 'N/A', false], [5, 'text', false], [6, 'N/A', false]]);
+    assert.equal((await unretireNoText(q, opts)).restored, 0, 're-runnable');
+    await assert.rejects(unretireNoText(q, { selectors: [{ ats: 'taleo' }] }), /since and selectors/);
+  } finally {
+    await q(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
+    await c.end();
+  }
+});

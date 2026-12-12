@@ -9,7 +9,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  planGroup, planJobs, normalizeUrl, workdayTenant, mergeableSlug, mergeDuplicateBoards, REASON,
+  planGroup, planJobs, normalizeUrl, workdayTenant, mergeableSlug, mergeDuplicateBoards, REASON, boardKey,
 } = require('../src/tasks/board-merge');
 const { load, DIR } = require('../src/db/migrations');
 
@@ -97,6 +97,18 @@ test('jobs: copies of a live main row retire, a removed main row is revived, a p
   assert.deepEqual(j.refresh, [{ id: 1, last_seen_at: T(12), from: 101 }]);
 });
 
+test('taleo: tas-<board> is the same board; the board\'s own row is the main one, the alias stops being crawled', () => {
+  assert.equal(boardKey('taleo', 'TAS-Hyatt'), boardKey('taleo', 'hyatt'));
+  assert.notEqual(boardKey('lever', 'tas-x'), boardKey('lever', 'x'), 'only Taleo has the alias host');
+  assert.equal(normalizeUrl('https://tas-hyatt.taleo.net'), normalizeUrl('https://hyatt.taleo.net/'));
+  // UHG on 2026-12-12: the alias row held more live postings, the board's own row is still the main one.
+  const members = [
+    row({ id: 1, ats: 'taleo', ats_slug: 'tas-uhg', career_url: 'https://tas-uhg.taleo.net', live: 4718 }),
+    row({ id: 2, ats: 'taleo', ats_slug: 'uhg', career_url: 'https://uhg.taleo.net', live: 4016 }),
+  ];
+  assert.deepEqual(planGroup(members, new Set([1])), { main: 2, join: [1], deactivate: [1] });
+});
+
 test('Postgres: merge, trigger redirect and an upsert after the merge', { skip: !process.env.TEST_PG_URL }, async () => {
   const { Client } = require('pg');
   const c = new Client({ connectionString: process.env.TEST_PG_URL });
@@ -167,6 +179,46 @@ test('Postgres: merge, trigger redirect and an upsert after the merge', { skip: 
 
     const again = await mergeDuplicateBoards(q, { apply: true, sleep: async () => {} });
     assert.equal(again.merged, 0, 'a rerun has nothing to do');
+  } finally {
+    await q(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
+    await c.end();
+  }
+});
+
+test('Postgres: a Taleo alias board (tas-) merges into its board', { skip: !process.env.TEST_PG_URL }, async () => {
+  const { Client } = require('pg');
+  const c = new Client({ connectionString: process.env.TEST_PG_URL });
+  await c.connect();
+  const schema = `board_merge_tas_${process.pid}`;
+  const q = (sql, p) => c.query(sql, p);
+  try {
+    await q(`CREATE SCHEMA ${schema}`);
+    await q(`SET search_path = ${schema}`);
+    await q(`CREATE TABLE companies (id serial PRIMARY KEY, ats text, ats_slug text, career_url text UNIQUE,
+              status text DEFAULT 'active', company_name text, updated_at timestamp)`);
+    await q(`CREATE TABLE jobs (id serial PRIMARY KEY, external_id text, company_id int, ats text, title text,
+              description text, removed_at timestamp, removed_reason text, last_seen_at timestamp DEFAULT now(),
+              absent_syncs int DEFAULT 0, unverified_at timestamptz, index_dirty_at timestamp,
+              UNIQUE (external_id, company_id))`);
+    await q('ALTER TABLE jobs ADD COLUMN posting_key text');
+    const migs = load(DIR);
+    for (const v of ['0015', '0012']) for (const s of migs.find((m) => m.version === v).statements) await q(s);
+    const ins = async (slug, url) => (await q(
+      "INSERT INTO companies (ats, ats_slug, career_url) VALUES ('taleo', $1, $2) RETURNING id", [slug, url])).rows[0].id;
+    const board = await ins('hyatt', 'https://hyatt.taleo.net');
+    const alias = await ins('tas-hyatt', 'https://tas-hyatt.taleo.net');
+    const other = await ins('tas-other', 'https://tas-other.taleo.net'); // an alias alone: nothing to merge
+    for (const [eid, cid] of [['taleo_A', board], ['taleo_A', alias], ['taleo_B', alias], ['taleo_C', other]]) {
+      await q("INSERT INTO jobs (external_id, company_id, ats, title, description) VALUES ($1, $2, 'taleo', 't', 'd')", [eid, cid]);
+    }
+    const t = await mergeDuplicateBoards(q, { apply: true, sleep: async () => {} });
+    assert.equal(t.merged, 1);
+    const live = (await q('SELECT external_id, company_id, posting_key FROM jobs WHERE removed_at IS NULL ORDER BY 1')).rows;
+    assert.deepEqual(live.map((r) => [r.external_id, r.company_id, r.posting_key]),
+      [['taleo_A', board, 'taleo:hyatt:taleo_A'], ['taleo_B', board, 'taleo:hyatt:taleo_B'], ['taleo_C', other, 'taleo:tas-other:taleo_C']]);
+    const rows = (await q('SELECT id, status, canonical_id FROM companies ORDER BY id')).rows;
+    assert.deepEqual(rows.map((r) => [r.status, r.canonical_id]), [['active', null], ['merged', board], ['active', null]],
+      'the alias is the same site: no longer crawled');
   } finally {
     await q(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
     await c.end();
