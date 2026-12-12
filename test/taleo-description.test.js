@@ -105,6 +105,19 @@ test('Taleo: a board moved to an Eightfold site is found by its job number', () 
   assert.equal(await bf.fetchDescription({ id: 1, ats: 'taleo', url: 'https://php.taleo.net/careersection/10/jobdetail.ftl?job=112902&lang=en' }), DESC);
 }));
 
+test('Taleo: a closed posting\'s page ("no longer available", no data) is gone; an open page is not', () => withWeb({
+  'https://cu.taleo.net/careersection/2/jobdetail.ftl?job=1&lang=en': { status: 200,
+    body: "<html><script>var msgs=['Return to the previous page','The job is no longer available.','The job description you are trying to view is no longer available.'];</script></html>" },
+  'https://cu.taleo.net/careersection/2/jobdetail.ftl?job=2&lang=en': { status: 200,
+    body: taleoPage(DESC).replace('</html>', "<script>var m='The job description you are trying to view is no longer available.';</script></html>") },
+  'https://cu.taleo.net/careersection/2/jobdetail.ftl?job=3&lang=en': { status: 200, body: '<html>maintenance</html>' },
+}, async () => {
+  const job = (n) => ({ id: n, ats: 'taleo', url: `https://cu.taleo.net/careersection/2/jobdetail.ftl?job=${n}&lang=en` });
+  assert.equal(await bf.fetchDescription(job(1)), 'SKIP');
+  assert.equal(await bf.fetchDescription(job(2)), DESC, 'the message bundle on an open page does not close it');
+  assert.equal(await bf.fetchDescription(job(3)), null, 'a page that says nothing is not proof');
+}));
+
 test('Oracle: no tenant is skipped without asking the API', () => withWeb({
   'https://hcbt.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?onlyData=true&expand=all&finder=ById;Id=274506,siteNumber=CX':
     { status: 200, body: { items: [{ ExternalDescriptionStr: DESC }] } },
