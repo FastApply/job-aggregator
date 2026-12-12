@@ -78,3 +78,37 @@ test('werecruit: an offer whose page was not read keeps its list fields; the JSO
   assert.equal(werecruit.pageDescription('<html><body>nothing</body></html>'), null);
   assert.equal(werecruit.parsePosting('<html><body>nothing</body></html>'), null);
 });
+
+test('werecruit: a board whose only link is the spontaneous application is empty; one linking a real offer without the block is not', async () => {
+  const OFFERLESS = fixture('werecruit-no-offers.html');
+  assert.equal(werecruit.isOfferlessBoard(OFFERLESS, 'naver-france-paris'), true);
+  // The link must be this board's own: another board's spontaneous link proves nothing here.
+  assert.equal(werecruit.isOfferlessBoard(OFFERLESS, 'groupe-norac'), false);
+  assert.equal(werecruit.isOfferlessBoard('<html><body>Down for maintenance</body></html>', 'naver-france-paris'), false);
+  const withOffer = OFFERLESS.replace('</ul>', '<li><a href="https://careers.werecruit.io/en/naver-france-paris/offers/data-engineer-1a2b3c">x</a></li></ul>');
+  assert.equal(werecruit.isOfferlessBoard(withOffer, 'naver-france-paris'), false);
+  // alprofer: the spontaneous application linked by its short form under a "Candidature spontanée" button.
+  const SHORT = '<a class="button font2  cta-primary button-style" href="/fr/alprofer/f9eebe">\n        Candidature spontan&#xE9;e\n    </a>';
+  assert.equal(werecruit.isOfferlessBoard(SHORT, 'alprofer'), true);
+  // The same short form under any other text could be a real offer.
+  assert.equal(werecruit.isOfferlessBoard(SHORT.replace('Candidature spontan&#xE9;e', 'Comptable H/F'), 'alprofer'), false);
+  // naver-france-paris: a "Submit" button on the short form, sharing the long link's hex.
+  const BOTH = OFFERLESS.replace('</ul>', '</ul><a class="button" href="/en/naver-france-paris/978438">Apply now</a>');
+  assert.equal(werecruit.isOfferlessBoard(BOTH, 'naver-france-paris'), true);
+  assert.equal(werecruit.isOfferlessBoard(BOTH.replace('/978438"', '/1a2b3c"'), 'naver-france-paris'), false);
+  // groupe-defontaine: no offer link at all, on this board's own page (its Organization JSON-LD).
+  const BARE = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Groupe DEFONTAINE","url":"https://careers.werecruit.io/fr/groupe-defontaine"}</script>';
+  assert.equal(werecruit.isOfferlessBoard(BARE, 'groupe-defontaine'), true);
+  assert.equal(werecruit.isOfferlessBoard(BARE, 'groupe-norac'), false);
+
+  const real = global.fetch;
+  const page = (b) => async () => new Response(b, { status: 200, headers: { "content-type": "text/html" } });
+  try {
+    global.fetch = page(OFFERLESS);
+    const r = await werecruit.fetchJobs('naver-france-paris');
+    assert.deepEqual(r.jobs, []);
+    assert.equal(r.meta.companyName, 'NAVER FRANCE Paris');
+    global.fetch = page(withOffer);
+    await assert.rejects(werecruit.fetchJobs('naver-france-paris'), /unexpected page: no offers block \(retry\)/);
+  } finally { global.fetch = real; }
+});

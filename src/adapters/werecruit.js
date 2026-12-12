@@ -27,6 +27,8 @@
 // Any title before the -{hex6} resolves (301 to the real one). The "spontaneous application"
 // pseudo-offer (spontaneous-application-xxxxxx / candidature-spontanee-xxxxxx) is a plain link on
 // the page, never in allOffers, so it is excluded by construction (and by title, to be safe).
+// Some boards have no offers block and no sub-page, only the spontaneous-application link: an
+// empty board on another template (isOfferlessBoard).
 // Unknown slug -> HTTP 404. A removed offer -> HTTP 404. One request per board (two when the offers
 // live on the sub-page) plus one per offer.
 const { describedSet, stopIfAborted } = require('./stored-state');
@@ -102,6 +104,33 @@ function parseOffers(html) {
 function offersPageUrl(html, slug) {
   const m = String(html || '').match(new RegExp(`href="https://careers\\.werecruit\\.io/[a-z-]+/${slug}/(offers|offres)/?"`, 'i'));
   return m ? `${BASE}/en/${slug}/${m[1].toLowerCase()}` : null;
+}
+
+/**
+ * A board on the template that has no offers block and no offers sub-page: an empty board. Seen
+ * 2026-12-12 on 16 boards, in three forms:
+ *   - the only offer link is the spontaneous-application pseudo-offer (naver-france-paris, abc-net…);
+ *   - the same, also or only linked by its short form /{lang}/{slug}/{hex6} under a button such
+ *     as "Candidature spontanée" or "Submit a spontaneous application" (alprofer, naver-france-paris);
+ *   - no offer link at all, on a page that is this board's (its Organization JSON-LD names this
+ *     board's URL; groupe-defontaine).
+ * A page that links any real offer of this board without an offers block is NOT empty: that would
+ * be a layout we cannot read, so fetchJobs keeps failing it for a retry. An empty answer never
+ * retires jobs (the absence counter does not read empty crawls), so a wrong "empty" loses nothing.
+ */
+function isOfferlessBoard(html, slug) {
+  const h = String(html || '');
+  const re = new RegExp(`<a\\b[^>]*href="(?:https://careers\\.werecruit\\.io)?/[a-z-]+/${slug}/(?:(?:offers|offres)/([^"/?#]*)|([0-9a-f]{6}))/?"[^>]*>([\\s\\S]*?)</a>`, 'gi');
+  const links = [...h.matchAll(re)].map((m) => ({ title: m[1] || '', hex: (m[2] || '').toLowerCase(), text: text(m[3]) }));
+  if (links.length) {
+    const SPONT = /^(?:spontaneous-application|candidature-spontanee)-([0-9a-f]{6})$/i;
+    const spontHex = new Set(links.map((l) => (l.title.match(SPONT) || [])[1]).filter(Boolean).map((x) => x.toLowerCase()));
+    // A short link is the pseudo-offer when it shares its hex with the long one, or says so
+    // ("Candidature spontanée", "Submit a spontaneous application").
+    return links.every((l) => SPONT.test(l.title) || (l.hex && (spontHex.has(l.hex) || /spontan(?:eous|[ée]e)/i.test(l.text))));
+  }
+  const ownUrl = new RegExp(`^https://careers\\.werecruit\\.io/(?:[a-z-]+/)?${slug}/?$`, 'i');
+  return ldJson(h).some((x) => x['@type'] === 'Organization' && ownUrl.test(String(x.url || '')));
 }
 
 function ldJson(html) {
@@ -204,11 +233,16 @@ async function fetchJobs(rawSlug, opts = {}) {
   let offers = parseOffers(home.html);
   if (!offers) {
     const sub = offersPageUrl(home.html, slug);
-    if (!sub) throw new Error('We Recruit unexpected page: no offers block (retry)');
-    const r = await getPage(sub);
-    if (r.status !== 200 || isErrorPage(r.url)) throw new Error(`We Recruit offers page HTTP ${r.status} (retry)`);
-    offers = parseOffers(r.html);
-    if (!offers) throw new Error('We Recruit unexpected page: no offers block (retry)');
+    if (sub) {
+      const r = await getPage(sub);
+      if (r.status !== 200 || isErrorPage(r.url)) throw new Error(`We Recruit offers page HTTP ${r.status} (retry)`);
+      offers = parseOffers(r.html);
+      if (!offers) throw new Error('We Recruit unexpected page: no offers block (retry)');
+    } else if (isOfferlessBoard(home.html, slug)) {
+      offers = [];
+    } else {
+      throw new Error('We Recruit unexpected page: no offers block (retry)');
+    }
   }
   const meta = boardMeta(home.html);
   const seen = new Set();
@@ -261,4 +295,4 @@ async function fetchDescription(url) {
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseOffers, offersPageUrl, parsePosting, pageDescription, boardMeta, isSpontaneous, fetchTimeoutMs, wantsStoredState: true };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseOffers, offersPageUrl, isOfferlessBoard, parsePosting, pageDescription, boardMeta, isSpontaneous, fetchTimeoutMs, wantsStoredState: true };
