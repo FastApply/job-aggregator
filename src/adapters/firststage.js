@@ -22,6 +22,7 @@
 // open" while the page held 79 distinct postings; the page is all there is to read.
 // demo.firststage.co is the vendor's "Acme Limited" demo board and is refused as a slug.
 const { decodeEntities } = require('./html-entities');
+const { describedSet, stopIfAborted } = require('./stored-state');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 // Posting pages read per board; past that a posting keeps its list row only (title, location, no
@@ -192,7 +193,7 @@ function toJob(row, slug, p, interval = null) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const r = await getPage(careerUrl(slug));
   if (r.status === 404) throw new Error('First HTTP 404 (not found)');
@@ -202,11 +203,20 @@ async function fetchJobs(rawSlug) {
   const rows = parseBoard(r.html);
   if (count > 0 && !rows.length) throw new Error('First unexpected page: jobs open but no rows (retry)');
   const meta = boardMeta(r.html);
+  // The header's count runs one ahead of the rows on some boards (Agility GWG: 80 / 79), so only a
+  // real shortfall (more than 2, and more than a tenth) marks the set short.
+  const capped = count - rows.length > Math.max(2, Math.ceil(count * 0.1));
+  // A posting already stored with text is not read again; it comes back seen-only.
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'First');
+    const key = `firststage_${rows[i].id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let posting = null;
     let interval = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const d = await getPage(jobUrl(slug, rows[i].id)).catch(() => null);
       if (d && d.status === 200) {
         posting = parsePosting(d.html);
@@ -215,7 +225,7 @@ async function fetchJobs(rawSlug) {
     }
     jobs.push(toJob(rows[i], slug, posting, interval));
   }
-  return { jobs, meta: { companyName: meta.companyName, logoUrl: meta.logoUrl, capped: false } };
+  return { jobs, meta: { companyName: meta.companyName, logoUrl: meta.logoUrl, capped } };
 }
 
 /**
@@ -230,8 +240,10 @@ async function fetchDescription(url) {
   if (r.status === 404 || r.status === 410 || (r.status >= 300 && r.status < 400)) return 'SKIP';
   if (r.status !== 200) throw new Error(`First HTTP ${r.status} (retry)`);
   const p = parsePosting(r.html);
-  const d = p && typeof p.description === 'string' ? p.description.trim() : '';
+  // 'SKIP' retires the job, so a page that is not a posting page at all is retried instead.
+  if (!p) throw new Error('First unexpected page (retry)');
+  const d = typeof p.description === 'string' ? p.description.trim() : '';
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseBoard, parsePosting, payInterval, openCount, isBoardPage, boardMeta, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseBoard, parsePosting, payInterval, openCount, isBoardPage, boardMeta, fetchTimeoutMs, wantsStoredState: true, boardLogo: true };

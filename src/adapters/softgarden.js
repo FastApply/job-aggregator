@@ -26,6 +26,7 @@
 // An unknown subdomain answers 404 "Unknown subdomain." Unsolicited-application pseudo-postings
 // ("Initiativbewerbung ...", three on STF Gruppe) are dropped by title. Job URLs are always
 // https://{slug}.softgarden.io/job/{id}, whichever listing was read, so a posting keeps one URL.
+const { describedSet, stopIfAborted } = require('./stored-state');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 // Posting pages read per board on the HTML path; past that a posting keeps its list row only.
 // The set is still whole, so this does not mark the crawl capped.
@@ -201,7 +202,7 @@ async function readFeed(slug) {
   return parseFeed(data);
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const feed = await readFeed(slug);
   if (feed) {
@@ -222,24 +223,41 @@ async function fetchJobs(rawSlug) {
   if (r.status !== 200) throw new Error(`softgarden HTTP ${r.status} (retry)`);
   if (!isListPage(r.body)) throw new Error('softgarden unexpected page (retry)');
   const ids = listIds(r.body) || [];
-  const rows = parseListPage(r.body).filter((x) => !isUnsolicited(x.title));
-  if (ids.length && !parseListPage(r.body).length) throw new Error('softgarden unexpected page: ids without rows (retry)');
+  const allRows = parseListPage(r.body);
+  const rows = allRows.filter((x) => !isUnsolicited(x.title));
+  if (ids.length && !allRows.length) throw new Error('softgarden unexpected page: ids without rows (retry)');
+  // The page names every id it lists; rows it shows fewer of were not read, so the set is short.
+  const capped = new Set(allRows.map((x) => x.id)).size < new Set(ids).size;
   const lang = (r.url.match(/softgarden\.io\/([a-z]{2})\/vacancies/) || [])[1] || 'de';
   const meta = boardMeta(r.body);
+  // A posting already stored with text is not read again; it comes back seen-only.
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
+  const takeOrg = (posting) => {
+    if (!posting || !posting.hiringOrganization) return;
+    meta.companyName = meta.companyName || posting.hiringOrganization.name || null;
+    meta.logoUrl = meta.logoUrl || posting.hiringOrganization.logo || null;
+  };
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'softgarden');
+    const key = `softgarden_${rows[i].id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let posting = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const d = await get(`${jobUrl(slug, rows[i].id)}?l=${lang}`).catch(() => null);
       if (d && d.status === 200) posting = parsePosting(d.body);
     }
-    if (posting && posting.hiringOrganization) {
-      meta.companyName = meta.companyName || posting.hiringOrganization.name || null;
-      meta.logoUrl = meta.logoUrl || posting.hiringOrganization.logo || null;
-    }
+    takeOrg(posting);
     jobs.push(toJob(rows[i], slug, posting));
   }
-  return { jobs, meta: { companyName: meta.companyName, logoUrl: meta.logoUrl, capped: false, source: 'html' } };
+  // The logo is only on posting pages: one is read when the row has none and no page was opened.
+  if (opts.needsLogo && !meta.logoUrl && rows.length) {
+    stopIfAborted(opts, 'softgarden');
+    const d = await get(`${jobUrl(slug, rows[0].id)}?l=${lang}`).catch(() => null);
+    if (d && d.status === 200) takeOrg(parsePosting(d.body));
+  }
+  return { jobs, meta: { companyName: meta.companyName, logoUrl: meta.logoUrl, capped, source: 'html' } };
 }
 
 /**
@@ -254,8 +272,10 @@ async function fetchDescription(url) {
   if (r.status === 404 || r.status === 410) return 'SKIP';
   if (r.status !== 200) throw new Error(`softgarden HTTP ${r.status} (retry)`);
   const p = parsePosting(r.body);
-  const d = p && typeof p.description === 'string' ? p.description.trim() : '';
+  // 'SKIP' retires the job, so a page that is not a posting page at all is retried instead.
+  if (!p) throw new Error('softgarden unexpected page (retry)');
+  const d = typeof p.description === 'string' ? p.description.trim() : '';
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, feedUrl, parseListPage, listIds, isListPage, parsePosting, parseFeed, boardMeta, isEmptyBoard, isUnsolicited, listDate, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, feedUrl, parseListPage, listIds, isListPage, parsePosting, parseFeed, boardMeta, isEmptyBoard, isUnsolicited, listDate, fetchTimeoutMs, wantsStoredState: true, boardLogo: true };

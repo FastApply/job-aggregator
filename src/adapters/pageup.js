@@ -30,6 +30,7 @@
 // *.careerpages.rec-marketing.dc2.pageuppeople.com); that product is not read by this adapter.
 // So a board costs one request per 100 jobs plus one per job (first MAX_DETAILS only).
 const { decodeEntities } = require('./html-entities');
+const { describedSet, stopIfAborted } = require('./stored-state');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const MAIN_HOST = 'careers.pageuppeople.com';
@@ -239,13 +240,14 @@ function toJob(row, slug, instId, p) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const rows = [];
   const seen = new Set();
   let source = null;
   let capped = false;
   for (let page = 1, n = 1; ; n++) {
+    stopIfAborted(opts, 'PageUp');
     const html = await getListPage(slug, page);
     if (!isListPage(html)) throw new Error('PageUp unexpected page (retry)');
     if (!source) source = boardSource(html);
@@ -257,10 +259,18 @@ async function fetchJobs(rawSlug) {
     page = next;
   }
   const instId = source && source.instId;
+  const inst = instId || (isVanity(slug) ? slug.split('.')[0] : slug.split('/')[0]);
+  // A posting already stored with text is not read again; it comes back seen-only. A big board
+  // (CSU, 2,553 postings) so gets its next MAX_DETAILS new postings read on each crawl.
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'PageUp');
+    const key = `pageup_${inst}_${rows[i].id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let posting = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const r = await getPage(`${baseOf(slug)}/job/${rows[i].id}`).catch(() => null);
       if (r && r.status === 200) posting = parseJobPage(r.html);
     }
@@ -281,7 +291,9 @@ async function fetchDescription(url) {
   if (r.status === 404 || r.status === 410 || (r.status >= 300 && r.status < 400)) return 'SKIP';
   if (r.status !== 200) throw new Error(`PageUp HTTP ${r.status} (retry)`);
   const p = parseJobPage(r.html);
-  return p && p.description && text(p.description).length >= 20 ? p.description : 'SKIP';
+  // 'SKIP' retires the job, so a page that is not a posting page at all is retried instead.
+  if (!p) throw new Error('PageUp unexpected page (retry)');
+  return p.description && text(p.description).length >= 20 ? p.description : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseListPage, parseJobPage, nextPage, isListPage, boardSource, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseListPage, parseJobPage, nextPage, isListPage, boardSource, fetchTimeoutMs, wantsStoredState: true };

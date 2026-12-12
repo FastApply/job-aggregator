@@ -31,6 +31,8 @@ const SITE = 'https://recruit.hirebridge.com/v3';
 const BATCH = 5000; // rows per request, as the career center asks
 const MAX_BATCHES = 4; // 20,000 rows
 const MIN_GAP_MS = Number(process.env.HIREBRIDGE_GAP_MS || 750);
+// A big tenant is up to four 5,000-row answers of several MB each, past the crawler's 60 s default.
+const fetchTimeoutMs = 5 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // One queue for the whole process: every tenant is the same Hirebridge API, so boards take turns.
@@ -222,4 +224,4 @@ async function fetchJobs(rawSlug) {
   return { jobs, meta: { companyName: clean(rows[0].companyname), logoUrl: null, capped } };
 }
 
-module.exports = { fetchJobs, toJob, slugOf, careerUrl, jobUrl, parseListings, groupRows, parsePay, isoDate, placeOf };
+module.exports = { fetchJobs, toJob, slugOf, careerUrl, jobUrl, parseListings, groupRows, parsePay, isoDate, placeOf, fetchTimeoutMs };

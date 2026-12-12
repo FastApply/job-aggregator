@@ -27,6 +27,7 @@
 // So a board costs 2 requests plus one per job. No key, cookie or special header is needed.
 // Pay has no currency field; the page prints "$" before every amount, so USD is recorded.
 const { decodeEntities } = require('./html-entities');
+const { describedSet, stopIfAborted } = require('./stored-state');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 // Postings read per board; past that a job keeps its list row only (title, location, pay, no text).
@@ -240,17 +241,23 @@ function create({ ats, name, domain, jobSuffix = '', gapEnv }) {
     return { rows, count: Number(data.jobCount) || 0 };
   }
 
-  async function fetchJobs(rawSlug) {
+  async function fetchJobs(rawSlug, opts = {}) {
     const slug = slugOf(rawSlug);
     const board = await getBoard(slug);
     const params = encodeURIComponent(JSON.stringify({ isInternal: 0 }));
     const r = await getJson(`${baseOf(slug)}/core/jobs/${board.domainId}?getParams=${params}`);
     if (r.status !== 200) throw new Error(`${name} HTTP ${r.status} (retry)`);
     const { rows, count } = parseList(r.json);
+    // A posting already stored with text is not read again; it comes back seen-only.
+    const described = describedSet(opts);
     const jobs = [];
+    let read = 0;
     for (let i = 0; i < rows.length; i++) {
+      stopIfAborted(opts, name);
+      const key = `${ats}_${rows[i].id}`;
+      if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
       let d = null;
-      if (i < MAX_DETAILS) d = await getDetail(slug, board.domainId, rows[i].id).catch(() => null);
+      if (read++ < MAX_DETAILS) d = await getDetail(slug, board.domainId, rows[i].id).catch(() => null);
       jobs.push(toJob(rows[i], slug, d));
     }
     // The answer has always been the whole board; if it ever is not, say so instead of losing jobs quietly.
@@ -280,7 +287,7 @@ function create({ ats, name, domain, jobSuffix = '', gapEnv }) {
     return d && text(d).length >= 20 ? d : 'SKIP';
   }
 
-  return { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseList, parseBoardPage, detailDescription, pageDescription, rowLocation, parseDate, workplaceOf, fetchTimeoutMs };
+  return { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseList, parseBoardPage, detailDescription, pageDescription, rowLocation, parseDate, workplaceOf, fetchTimeoutMs, wantsStoredState: true, boardLogo: true };
 }
 
 module.exports = {
