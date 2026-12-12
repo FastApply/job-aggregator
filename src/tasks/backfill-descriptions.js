@@ -476,43 +476,112 @@ async function fetchPaylocityDescription(job) {
   return null;
 }
 
+/**
+ * Decode one value of a Taleo page's data (initialHistory): URL-encoded, with : | ! * $ escaped by
+ * a backslash. A literal "%" is left unencoded ("100% coverage", "40% Discount", Word's
+ * "line-height:115%"), which made decodeURIComponent throw, and the whole text was dropped: on
+ * 2026-12-12 that was most of the Taleo backlog (UT Southwestern, Hyatt, Ross, Bath & Body Works).
+ */
+function decodeTaleoValue(raw) {
+  const s = String(raw).replace(/%(?![0-9A-Fa-f]{2})/g, '%25');
+  let out;
+  try {
+    out = decodeURIComponent(s);
+  } catch {
+    // A byte that is not UTF-8 (a Latin-1 "%E9"): decode each run that is, read the rest as Latin-1.
+    out = s.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+      try { return decodeURIComponent(run); } catch {
+        return run.replace(/%([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+      }
+    });
+  }
+  return out.replace(/\\([:|!*$\\])/g, '$1');
+}
+
+/** The description in a Taleo page's data: its HTML values, each once, in order. */
+function extractTaleoPipeDescription(html) {
+  const PIPE_SEP = '!|!';
+  if (!html || !html.includes('!*!') || !html.includes(PIPE_SEP)) return null;
+  const pipeStart = html.indexOf(PIPE_SEP);
+  const pipeEnd = html.lastIndexOf(PIPE_SEP) + PIPE_SEP.length + 5000;
+  const starParts = html.substring(pipeStart, Math.min(html.length, pipeEnd)).split('!*!');
+  const segments = [];
+  for (let i = 1; i < starParts.length; i++) {
+    let raw = starParts[i];
+    const pipeIdx = raw.indexOf(PIPE_SEP);
+    if (pipeIdx !== -1) raw = raw.substring(0, pipeIdx);
+    if (raw.length < 30) continue;
+    const decoded = decodeTaleoValue(raw);
+    // Taleo repeats each value (the page and its history); keep one copy.
+    if (decoded.length > 50 && /<(p|li|br|ul|ol|div|span|h[1-6]|table|tr|td|strong|em|b|i|font)\b/i.test(decoded)
+        && !segments.includes(decoded)) segments.push(decoded);
+  }
+  const text = segments.join('\n');
+  return hasText(text) ? text : null;
+}
+
+// Taleo sends a board that moved to the employer's own career site there, keeping only the job
+// number: https://jobs.bswhealth.com?job=25021265, which lands on the site's home page. Phenom
+// sites (Baylor Scott & White, MU Health, 2026-12-12) serve the posting at /us/en/job/<number>.
+// Returns { url, host, job } for that redirect, or null.
+function taleoCareerSite(hops) {
+  for (const h of hops || []) {
+    let u;
+    try { u = new URL(h); } catch { continue; }
+    if (/(^|\.)taleo\.net$/i.test(u.hostname)) continue;
+    const job = u.searchParams.get('job');
+    if (job && /^[\w-]+$/.test(job) && (u.pathname === '/' || u.pathname === '')) {
+      return { url: `${u.origin}/us/en/job/${encodeURIComponent(job)}`, host: u.hostname, job };
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * A Phenom job page's posting, from its app data (phApp.ddo): "jobDetail":{"status":..,"hits":N,
+ * "data":{"job":{.. "description":"<html>" ..}}}. Its JSON-LD block carries no description.
+ * Returns the text, 'SKIP' when the site answers that it has no such posting (hits 0), or null.
+ */
+function extractPhenomDescription(html) {
+  const m = /"jobDetail":\{"status":\d+,"hits":(\d+)/.exec(html || '');
+  if (!m) return null;
+  if (m[1] === '0') return 'SKIP';
+  const start = html.indexOf('"data":{"job":{', m.index);
+  if (start < 0) return null;
+  const d = /"description":"((?:[^"\\]|\\.)*)"/.exec(html.slice(start));
+  if (!d) return null;
+  let text;
+  try { text = JSON.parse(`"${d[1]}"`); } catch { return null; }
+  return hasText(text) ? text : null;
+}
+
 async function fetchTaleoDescription(job) {
   if (!job.url || !isPublicHttpsUrl(job.url)) return null;
-  const res = await fetchPublicHtml(job.url);
+  // A redirect to an employer's site root is not followed: it lands on the home page.
+  const res = await fetchPublicHtml(job.url, { stopAt: (u) => !!taleoCareerSite([u]) });
+  const career = taleoCareerSite(res.hops);
+  if (career) {
+    // Not the landing page: it is the site's home page, whose text is not this posting's.
+    const site = await fetchPublicHtml(career.url);
+    if (site.ok) return extractPhenomDescription(site.html) || extractJsonLdDescription(site.html);
+    // A Phenom site answers a posting it no longer has with 410 Gone.
+    if (site.status === 410) return 'SKIP';
+    // Not a Phenom site (Premier Health's is Eightfold, which 404s the path): ask Eightfold's
+    // search for the job number. No answer says nothing about the posting.
+    if (site.status === 404) return require('../adapters/eightfold').descriptionByAtsJobId(career.host, career.job);
+    return null;
+  }
   if (!res.ok) return null;
   const html = res.html;
-  // Try JSON-LD first
-  const ld = extractJsonLdDescription(html);
-  if (ld) return ld;
-  // Taleo server-rendered pages: description in <span class="text"> inside editablesection
-  const taleoDesc = extractTaleoDescription(html);
-  if (taleoDesc) return taleoDesc;
-  // Extract from !*! delimited URL-encoded HTML in pipe data
-  const PIPE_SEP = '!|!';
-  if (html.includes('!*!') && html.includes(PIPE_SEP)) {
-    const pipeStart = html.indexOf(PIPE_SEP);
-    const pipeEnd = html.lastIndexOf(PIPE_SEP) + PIPE_SEP.length + 5000;
-    const pipeSection = html.substring(pipeStart, Math.min(html.length, pipeEnd));
-    const starParts = pipeSection.split('!*!');
-    const descSegments = [];
-    for (let i = 1; i < starParts.length; i++) {
-      let raw = starParts[i];
-      const pipeIdx = raw.indexOf(PIPE_SEP);
-      if (pipeIdx !== -1) raw = raw.substring(0, pipeIdx);
-      if (raw.length < 30) continue;
-      try {
-        const decoded = decodeURIComponent(raw);
-        if (decoded.length > 50 && /<(p|li|br|ul|ol|div|span|h[1-6]|table|tr|td|strong|em|b|i)\b/i.test(decoded)) {
-          descSegments.push(decoded);
-        }
-      } catch { /* skip */ }
-    }
-    if (descSegments.length > 0) return descSegments.join('\n');
-  }
-  // Try extracting from job_description div (SelectMinds redirect pages)
-  const bodyDesc = extractBodyDescription(html);
-  if (bodyDesc) return bodyDesc;
-  return null;
+  return extractJsonLdDescription(html)
+    // The page's data holds the text; the visible section is filled from it by script, so it is
+    // read only when there is no data (an older page).
+    || extractTaleoPipeDescription(html)
+    || extractTaleoDescription(html)
+    // SelectMinds pages (Arup, MD Anderson), where Taleo redirects some boards.
+    || extractBodyDescription(html)
+    || null;
 }
 
 /**
@@ -524,7 +593,8 @@ function extractTaleoDescription(html) {
   if (!html || !html.includes('editablesection')) return null;
   // Find the editablesection block
   const sectionMatch = html.match(/class="editablesection"[^>]*>([\s\S]*?)<\/div>\s*<div class="staticcontentlinepanel"/i);
-  if (sectionMatch?.[1] && sectionMatch[1].length > 100) return sectionMatch[1].trim();
+  // The section is a template of empty spans until script fills it: only text counts.
+  if (sectionMatch?.[1] && hasText(sectionMatch[1])) return sectionMatch[1].trim();
   // Fallback: grab all <span class="text"> elements and use the longest one
   const textSpans = [];
   const spanRegex = /class="text"[^>]*>([\s\S]*?)<\/span>/gi;
@@ -534,7 +604,7 @@ function extractTaleoDescription(html) {
   }
   if (textSpans.length > 0) {
     textSpans.sort((a, b) => b.length - a.length);
-    return textSpans[0].trim();
+    if (hasText(textSpans[0])) return textSpans[0].trim();
   }
   return null;
 }
@@ -556,8 +626,6 @@ function extractOracleRenderedDescription(html) {
   return sections.length > 0 ? sections.join('\n') : null;
 }
 
-// Oracle tenants known to have no public descriptions (empty API + empty rendered HTML)
-const ORACLE_SKIP_TENANTS = new Set(['hcbt']);
 
 // Oracle coordinates come from the URL, NOT ats_slug. The slug is supposed to be
 // `tenant.region.siteNumber`, but rows imported from aggregators carry whatever the URL path
@@ -588,12 +656,8 @@ async function fetchOracleDescription(job) {
       host: `${parts[0]}.fa.${parts[1]}.oraclecloud.com`,
     };
   }
-  const { tenant, siteNumber } = coords;
-  const jobId = coords.jobId;
-
-  if (ORACLE_SKIP_TENANTS.has(tenant)) {
-    return 'SKIP';
-  }
+  // No tenant is skipped unasked: 'hcbt' was listed as having no public text, and on 2026-12-12
+  // most of its postings had it (13,140 retired on that list alone). The API decides, per posting.
 
   // Strategy 1: REST API (fast, no proxy needed)
   let apiStatus = null;
@@ -927,6 +991,8 @@ async function fetchIcimsDescription(job) {
     if (!res.ok) return null;
     // Extract description from JSON-LD (most reliable)
     const ld = extractJsonLdDescription(res.html);
+    // A closed requisition's page says so in place of its text.
+    if (ld && /^\s*unavailable\s*$/i.test(String(ld).replace(/<[^>]*>/g, ' '))) return 'SKIP';
     if (ld) return ld;
   } catch { /* timeout or network error */ }
   return null;
@@ -1454,10 +1520,17 @@ function isPublicHttpsUrl(u) {
  * the body handed back to us. Follow redirects manually so isPublicHttpsUrl runs against every
  * hop, and cap the chain so a redirect loop cannot hang a backfill worker.
  */
-async function fetchPublicHtml(url, { headers, timeoutMs = 15000, maxRedirects = 4 } = {}) {
+// stopAt(url): a redirect to a URL it accepts is not requested ({ ok: false, stopped: true }); the
+// URL is the last of `hops`.
+async function fetchPublicHtml(url, { headers, timeoutMs = 15000, maxRedirects = 4, stopAt = null } = {}) {
   let current = String(url);
+  const hops = []; // every URL requested, in order (fetchTaleoDescription reads where it went)
+  // An unread body is cancelled: some Taleo hosts send a redirect with a body that claims gzip
+  // and is not, which errors when the stream is left to finish.
+  const drop = (res) => { try { res.body?.cancel().catch(() => {}); } catch { /* already closed */ } };
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    if (!isPublicHttpsUrl(current)) return { ok: false, status: 0, blocked: true };
+    if (!isPublicHttpsUrl(current)) return { ok: false, status: 0, blocked: true, hops };
+    hops.push(current);
     const res = await fetch(current, {
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
@@ -1465,15 +1538,26 @@ async function fetchPublicHtml(url, { headers, timeoutMs = 15000, maxRedirects =
     });
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
-      if (!loc) return { ok: false, status: res.status };
+      drop(res);
+      if (!loc) return { ok: false, status: res.status, hops };
       // Relative Location headers are legal and common; resolve against the current hop.
-      try { current = new URL(loc, current).toString(); } catch { return { ok: false, status: res.status }; }
+      let next;
+      try { next = new URL(loc, current); } catch { return { ok: false, status: res.status, hops }; }
+      // Taleo sends some boards to an http:// address (SelectMinds: Arup, MD Anderson, 2026-12-12)
+      // that is served over https too. Ask for it over https rather than refusing it; the
+      // https-only check above still holds for every hop.
+      if (next.protocol === 'http:') {
+        next.protocol = 'https:';
+        if (next.port === '80') next.port = '';
+      }
+      current = next.toString();
+      if (stopAt && stopAt(current)) { hops.push(current); return { ok: false, status: res.status, stopped: true, hops }; }
       continue;
     }
-    if (!res.ok) return { ok: false, status: res.status };
-    return { ok: true, status: res.status, html: await res.text() };
+    if (!res.ok) { drop(res); return { ok: false, status: res.status, hops }; }
+    return { ok: true, status: res.status, html: await res.text(), hops };
   }
-  return { ok: false, status: 0, tooManyRedirects: true };
+  return { ok: false, status: 0, tooManyRedirects: true, hops };
 }
 
 /**
@@ -1506,9 +1590,11 @@ async function tagWorkplaceFromDescription(job, description) {
 async function processJob(job, ats, failures) {
   try {
     let description = await fetchDescription(job);
-    // A page that rendered without its text (a closed posting's empty template) is not a
-    // description: treated as empty, not stored as if it were one.
-    if (description && description !== 'SKIP' && !hasText(description)) description = 'SKIP';
+    // A fetch that brought back no text is not stored, and it does not retire the job either:
+    // only a fetcher's own SKIP (404/410, a closed page) means the posting is gone. Treating this
+    // as SKIP (2026-12-11) retired live postings whose text the extractor missed (Taleo's
+    // unencoded "%"): the job stays without text, out of search, for the next pass.
+    if (description && description !== 'SKIP' && !hasText(description)) description = null;
     if (description === 'SKIP') {
       // The posting has no text, or is gone: mark it so it is not retried, and retire it. A job
       // without text is not shown (utils/job-text.js, 2026-12-11), and the crawl does not store
@@ -1778,6 +1864,8 @@ async function backfillDescriptions() {
 
 module.exports = {
   backfillDescriptions, fetchDescription, backfillForAts, ATS_CONFIG, NO_AUTOMATION_ATS,
+  // Pure extractors, exported for tests.
+  decodeTaleoValue, extractTaleoPipeDescription, extractTaleoDescription, extractPhenomDescription, taleoCareerSite,
   // Exported for tests and for callers that want to separate the DB half from the HTTP half.
   scanCandidates, processCandidates,
 };
