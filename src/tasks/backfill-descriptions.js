@@ -81,6 +81,14 @@ const ATS_CONFIG = {
   phenompeople:    { batchSize: 40, concurrency: 1 },
   join:            { batchSize: 40, concurrency: 1 },
   werecruit:       { batchSize: 40, concurrency: 1 },
+  // 2026-12-12, the same for the second review (softgarden, CSOD, ApplicantPro/isolved, Paycor, PageUp, First).
+  softgarden:      { batchSize: 40, concurrency: 1 },
+  csod:            { batchSize: 40, concurrency: 1 },
+  applicantpro:    { batchSize: 40, concurrency: 1 },
+  isolved:         { batchSize: 40, concurrency: 1 },
+  paycor:          { batchSize: 40, concurrency: 1 },
+  pageup:          { batchSize: 40, concurrency: 1 },
+  firststage:      { batchSize: 40, concurrency: 1 },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
   // that runs longest. Concurrency stays modest deliberately: the work is a courtesy scrape of
   // someone else's site, and measured throughput was already ~40 pages/min at 4.
@@ -1433,6 +1441,13 @@ async function fetchDescription(job) {
     case 'phenompeople':
     case 'join':
     case 'werecruit':
+    case 'softgarden':
+    case 'csod':
+    case 'applicantpro':
+    case 'isolved':
+    case 'paycor':
+    case 'pageup':
+    case 'firststage':
       description = await require('../adapters').getAdapter(job.ats).fetchDescription(job.url); break;
   }
 

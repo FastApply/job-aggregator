@@ -24,6 +24,7 @@
 // the same path on recruitingbypaycor.com, so slugOf reads those links too.
 // robots.txt on recruitingbypaycor.com is "User-agent: * / Disallow: /".
 const { decodeEntities } = require('./html-entities');
+const { describedSet, stopIfAborted } = require('./stored-state');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const BASE = 'https://recruitingbypaycor.com/career';
@@ -205,7 +206,7 @@ function toJob(row, clientId, p) {
   };
 }
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const clientId = slugOf(rawSlug);
   const r = await getPage(`${BASE}/CareerHome.action?clientId=${clientId}`);
   if (r.status === 404) throw new Error('Paycor HTTP 404 (not found)');
@@ -214,10 +215,16 @@ async function fetchJobs(rawSlug) {
   const rows = parseListPage(r.html);
   // Neither postings nor the "no open jobs" row: a layout this adapter does not read.
   if (!rows.length && !isEmptyBoard(r.html)) throw new Error('Paycor unexpected page: no jobs and no empty notice (retry)');
+  // A posting already stored with text is not read again; it comes back seen-only.
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'Paycor');
+    const key = `paycor_${rows[i].id}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let page = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const d = await getPage(jobUrl(clientId, rows[i].id)).catch(() => null);
       if (d && d.status === 200) page = parseJobPage(d.html);
     }
@@ -246,4 +253,4 @@ async function fetchDescription(url) {
   throw new Error('Paycor unexpected page (retry)');
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, jobUrl, parseListPage, parseJobPage, parsePay, boardMeta, isListPage, isEmptyBoard, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, jobUrl, parseListPage, parseJobPage, parsePay, boardMeta, isListPage, isEmptyBoard, fetchTimeoutMs, wantsStoredState: true };

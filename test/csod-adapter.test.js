@@ -158,3 +158,10 @@ test('csod: fetchDescription reads one advert with the site\'s token; anything t
   global.fetch = async () => json({ message: 'x' }, 403);
   await assert.rejects(csod.fetchDescription('https://utdgohcm.csod.com/ux/ats/careersite/5/home/requisition/1?c=utdgohcm'), (e) => /\(retry\)/.test(e.message) && !permanent.test(e.message));
 });
+
+test('csod: an advert answer that is not the advert shape is retried, not retired', async (t) => {
+  const real = global.fetch;
+  t.after(() => { global.fetch = real; });
+  global.fetch = async (url) => (/\/home\?c=/.test(url) ? html(HOME) : json({ unexpected: true }));
+  await assert.rejects(csod.fetchDescription('https://utdgohcm.csod.com/ux/ats/careersite/5/home/requisition/7?c=utdgohcm'), /unexpected advert answer \(retry\)/);
+});
