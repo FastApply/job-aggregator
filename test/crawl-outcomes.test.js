@@ -208,3 +208,61 @@ test('the crawler timeout aborts the adapter\'s signal', async () => {
   assert.equal(h.signal().aborted, true);
   assert.equal(classifyCrawlError('fetch timeout workday'), 'timeout');
 });
+
+test('a board-logo adapter fills a blank logo; a set logo and other adapters are left alone', async () => {
+  const LOGO = 'https://cdn.join.com/62751fb060d6350008ab0544/two-jobs-logo-m.jpg';
+  const run = async (adapterExtra, row, logoUrl = LOGO) => {
+    const calls = [];
+    let seen = null;
+    const adapter = { fetchJobs: async (slug, opts) => { seen = opts; return { jobs: [{ external_id: 'x' }], meta: { logoUrl } }; }, ...adapterExtra };
+    await crawlCompany(co(row), {
+      query: async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; },
+      getAdapter: () => adapter,
+      jobsRepo: { syncForCompany: async () => ({ added: 1 }) },
+    });
+    return { writes: calls.filter((c) => /SET logo_url/.test(c.sql)), opts: seen };
+  };
+  let r = await run({ boardLogo: true }, { logo_url: null });
+  assert.equal(r.writes.length, 1);
+  assert.deepEqual(r.writes[0].params, [LOGO, 9, '']);
+  assert.equal(r.opts.needsLogo, true);
+  r = await run({ boardLogo: true }, { logo_url: 'https://kept.example/logo.png' });
+  assert.equal(r.writes.length, 0);
+  assert.equal(r.opts.needsLogo, false);
+  r = await run({}, { logo_url: null });
+  assert.equal(r.writes.length, 0);
+  assert.equal(r.opts.needsLogo, undefined);
+  r = await run({ boardLogo: true }, { logo_url: null }, 'http://insecure.example/logo.png');
+  assert.equal(r.writes.length, 0);
+});
+
+test('a signed logo link close to expiry is due for a fresh one; one that would expire soon is never stored', async () => {
+  const { logoExpiresSoon } = crawler;
+  const now = Date.parse('2026-12-12T10:00:00Z');
+  const sas = (se) => `https://storage.hirehive.com/user/Company_1/l.png?sv=2024-05-04&se=${encodeURIComponent(se)}&sig=x`;
+  assert.equal(logoExpiresSoon(sas('2027-03-12T09:37:40Z'), now), false);
+  assert.equal(logoExpiresSoon(sas('2026-12-20T00:00:00Z'), now), true);
+  // TriNet's S3 links last an hour.
+  assert.equal(logoExpiresSoon('https://prod-hire.s3-us-west-1.amazonaws.com/l.png?X-Amz-Expires=3600&X-Amz-Date=20261212T091421Z&X-Amz-Signature=x', now), true);
+  assert.equal(logoExpiresSoon('https://cdn.join.com/62751fb060d6350008ab0544/two-jobs-logo-m.jpg', now), false);
+
+  const calls = [];
+  const fresh = sas('2099-01-01T00:00:00Z');
+  const run = async (row, logoUrl) => {
+    calls.length = 0;
+    let seen = null;
+    const adapter = { boardLogo: true, fetchJobs: async (slug, opts) => { seen = opts; return { jobs: [{ external_id: 'x' }], meta: { logoUrl } }; } };
+    await crawlCompany(co(row), {
+      query: async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; },
+      getAdapter: () => adapter,
+      jobsRepo: { syncForCompany: async () => ({ added: 1 }) },
+    });
+    return { writes: calls.filter((c) => /SET logo_url/.test(c.sql)), opts: seen };
+  };
+  const expired = sas('2020-01-01T00:00:00Z');
+  let r = await run({ logo_url: expired }, fresh);
+  assert.equal(r.opts.needsLogo, true);
+  assert.deepEqual(r.writes[0].params, [fresh, 9, expired]);
+  r = await run({ logo_url: null }, sas('2026-12-12T11:00:00Z'));
+  assert.equal(r.writes.length, 0);
+});

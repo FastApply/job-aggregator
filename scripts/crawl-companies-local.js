@@ -202,7 +202,7 @@ async function claimBatch() {
           LIMIT ${BATCH}
           FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, ats, ats_slug, career_url, error_message, company_name, crawl_fail_streak`
+       RETURNING id, ats, ats_slug, career_url, error_message, company_name, logo_url, crawl_fail_streak`
   );
   return rows;
 }
@@ -220,6 +220,24 @@ async function hasCanonicalColumn() {
     canonicalColumn = Number(rows[0] && rows[0].n) > 0;
   }
   return canonicalColumn;
+}
+
+// A signed logo link (Azure SAS `se=`, or AWS `X-Amz-Date` + `X-Amz-Expires`) that stops working
+// within this many days counts as due for a fresh one.
+const LOGO_EXPIRY_MARGIN_DAYS = 14;
+function logoExpiresSoon(url, now = Date.now()) {
+  let u;
+  try { u = new URL(String(url)); } catch { return false; }
+  let expires = null;
+  const se = u.searchParams.get('se');
+  if (se) expires = Date.parse(se);
+  const amzDate = u.searchParams.get('X-Amz-Date');
+  const amzFor = Number(u.searchParams.get('X-Amz-Expires'));
+  if (amzDate && Number.isFinite(amzFor)) {
+    const m = amzDate.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
+    if (m) expires = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) + amzFor * 1000;
+  }
+  return Number.isFinite(expires) && expires < now + LOGO_EXPIRY_MARGIN_DAYS * 86400000;
 }
 
 async function crawlCompany(co, deps = {}) {
@@ -257,6 +275,10 @@ async function crawlCompany(co, deps = {}) {
     opts.describedIds = new Set(rows.map((r) => r.external_id));
     opts.companyName = co.company_name || null;
   }
+  // A board-logo adapter may spend a request on the logo while the row still has none (trakstar
+  // reads it from a posting page, which a crawl of only stored postings would not otherwise open).
+  const logoDue = !co.logo_url || logoExpiresSoon(co.logo_url);
+  if (adapter.boardLogo) opts.needsLogo = logoDue;
   if (adapter.waitUntilReady) await adapter.waitUntilReady();
   const result = await withTimeout(adapter.fetchJobs(co.ats_slug, opts), adapter.fetchTimeoutMs || FETCH_TIMEOUT, co.ats, () => abort.abort());
   // The employer, when the adapter read one and the row has none. Only ever fills a blank (or slug) name: the
@@ -273,6 +295,18 @@ async function crawlCompany(co, deps = {}) {
       "UPDATE companies SET company_name = ?, index_dirty_at = NOW(), updated_at = NOW() WHERE id = ? AND (company_name IS NULL OR company_name = '' OR company_name = ats_slug)",
       [metaName.slice(0, 255), co.id]
     ).catch((e) => console.error(`company name write failed for ${co.id}: ${e.message}`));
+  }
+  // The employer's logo, from adapters that read it off the employer's own board (boardLogo). This
+  // crawler wrote none before 2026-12-12, so the boards it alone crawls (deel, dover, join, ...)
+  // showed no logo at all. Fills a blank, or replaces a signed link about to expire (HireHive signs
+  // its logo links for 3 months); a lasting logo, such as one the logo scripts set, is kept. A link
+  // that would itself expire within LOGO_EXPIRY_MARGIN_DAYS is not stored.
+  const metaLogo = adapter.boardLogo && result && result.meta && typeof result.meta.logoUrl === 'string' ? result.meta.logoUrl.trim() : '';
+  if (metaLogo && logoDue && metaLogo !== co.logo_url && /^https:\/\/[^\s"'<>]+$/.test(metaLogo) && metaLogo.length <= 2000 && !logoExpiresSoon(metaLogo)) {
+    await query(
+      "UPDATE companies SET logo_url = ?, index_dirty_at = NOW(), updated_at = NOW() WHERE id = ? AND (logo_url IS NULL OR logo_url = '' OR logo_url = ?)",
+      [metaLogo, co.id, co.logo_url || '']
+    ).catch((e) => console.error(`company logo write failed for ${co.id}: ${e.message}`));
   }
   const incoming = (result && (result.jobs || result)) || [];
   const partial = result && result.meta ? result.meta.capped === true : false;
@@ -389,7 +423,7 @@ async function main() {
   process.exit(0);
 }
 
-module.exports = { classifyCrawlError, outcomeUpdate, errorUpdate, backoffMinutes, crawlCompany, isPermanentError, isDiscoveryMiss };
+module.exports = { classifyCrawlError, outcomeUpdate, errorUpdate, backoffMinutes, crawlCompany, isPermanentError, isDiscoveryMiss, logoExpiresSoon };
 
 // Required (by tests) it only exports; run as a script (or forked by render-worker.js) it crawls.
 if (require.main === module) main().catch(e => { console.error('FATAL', e); process.exit(1); });
