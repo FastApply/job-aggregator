@@ -202,7 +202,7 @@ async function claimBatch() {
           LIMIT ${BATCH}
           FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, ats, ats_slug, career_url, error_message, company_name, crawl_fail_streak`
+       RETURNING id, ats, ats_slug, career_url, error_message, company_name, logo_url, crawl_fail_streak`
   );
   return rows;
 }
@@ -257,6 +257,9 @@ async function crawlCompany(co, deps = {}) {
     opts.describedIds = new Set(rows.map((r) => r.external_id));
     opts.companyName = co.company_name || null;
   }
+  // A board-logo adapter may spend a request on the logo while the row still has none (trakstar
+  // reads it from a posting page, which a crawl of only stored postings would not otherwise open).
+  if (adapter.boardLogo) opts.needsLogo = !co.logo_url;
   if (adapter.waitUntilReady) await adapter.waitUntilReady();
   const result = await withTimeout(adapter.fetchJobs(co.ats_slug, opts), adapter.fetchTimeoutMs || FETCH_TIMEOUT, co.ats, () => abort.abort());
   // The employer, when the adapter read one and the row has none. Only ever fills a blank (or slug) name: the
@@ -273,6 +276,16 @@ async function crawlCompany(co, deps = {}) {
       "UPDATE companies SET company_name = ?, index_dirty_at = NOW(), updated_at = NOW() WHERE id = ? AND (company_name IS NULL OR company_name = '' OR company_name = ats_slug)",
       [metaName.slice(0, 255), co.id]
     ).catch((e) => console.error(`company name write failed for ${co.id}: ${e.message}`));
+  }
+  // The employer's logo, from adapters that read it off the employer's own board (boardLogo). This
+  // crawler wrote none before 2026-12-12, so the boards it alone crawls (deel, dover, join, ...)
+  // showed no logo at all. Only ever fills a blank: a logo set by the logo scripts is kept.
+  const metaLogo = adapter.boardLogo && result && result.meta && typeof result.meta.logoUrl === 'string' ? result.meta.logoUrl.trim() : '';
+  if (metaLogo && !co.logo_url && /^https:\/\/[^\s"'<>]+$/.test(metaLogo) && metaLogo.length <= 2000) {
+    await query(
+      "UPDATE companies SET logo_url = ?, index_dirty_at = NOW(), updated_at = NOW() WHERE id = ? AND (logo_url IS NULL OR logo_url = '')",
+      [metaLogo, co.id]
+    ).catch((e) => console.error(`company logo write failed for ${co.id}: ${e.message}`));
   }
   const incoming = (result && (result.jobs || result)) || [];
   const partial = result && result.meta ? result.meta.capped === true : false;

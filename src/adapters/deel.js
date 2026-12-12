@@ -322,4 +322,4 @@ async function fetchDescription(url) {
   return d && d.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, toJobFromLd, slugOf, careerUrl, flightRows, parseBoardPage, parseJobPage, parsePosting, parseSitemap, isBoardNotFound, isJobNotFound, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, toJobFromLd, slugOf, careerUrl, flightRows, parseBoardPage, parseJobPage, parsePosting, parseSitemap, isBoardNotFound, isJobNotFound, fetchTimeoutMs, boardLogo: true };

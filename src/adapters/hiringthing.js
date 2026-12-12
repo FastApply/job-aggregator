@@ -254,4 +254,4 @@ async function fetchDescription(url) {
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseBoard, parseFeed, parseJobPage, parseSalary, isBoardPage, isFeed, fetchTimeoutMs, wantsStoredState: true };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseBoard, parseFeed, parseJobPage, parseSalary, isBoardPage, isFeed, fetchTimeoutMs, wantsStoredState: true, boardLogo: true };

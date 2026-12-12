@@ -208,3 +208,30 @@ test('the crawler timeout aborts the adapter\'s signal', async () => {
   assert.equal(h.signal().aborted, true);
   assert.equal(classifyCrawlError('fetch timeout workday'), 'timeout');
 });
+
+test('a board-logo adapter fills a blank logo; a set logo and other adapters are left alone', async () => {
+  const LOGO = 'https://cdn.join.com/62751fb060d6350008ab0544/two-jobs-logo-m.jpg';
+  const run = async (adapterExtra, row, logoUrl = LOGO) => {
+    const calls = [];
+    let seen = null;
+    const adapter = { fetchJobs: async (slug, opts) => { seen = opts; return { jobs: [{ external_id: 'x' }], meta: { logoUrl } }; }, ...adapterExtra };
+    await crawlCompany(co(row), {
+      query: async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; },
+      getAdapter: () => adapter,
+      jobsRepo: { syncForCompany: async () => ({ added: 1 }) },
+    });
+    return { writes: calls.filter((c) => /SET logo_url/.test(c.sql)), opts: seen };
+  };
+  let r = await run({ boardLogo: true }, { logo_url: null });
+  assert.equal(r.writes.length, 1);
+  assert.deepEqual(r.writes[0].params, [LOGO, 9]);
+  assert.equal(r.opts.needsLogo, true);
+  r = await run({ boardLogo: true }, { logo_url: 'https://kept.example/logo.png' });
+  assert.equal(r.writes.length, 0);
+  assert.equal(r.opts.needsLogo, false);
+  r = await run({}, { logo_url: null });
+  assert.equal(r.writes.length, 0);
+  assert.equal(r.opts.needsLogo, undefined);
+  r = await run({ boardLogo: true }, { logo_url: null }, 'http://insecure.example/logo.png');
+  assert.equal(r.writes.length, 0);
+});

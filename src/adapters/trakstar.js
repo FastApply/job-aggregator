@@ -92,14 +92,17 @@ function openingLocation(loc) {
 }
 
 /**
- * What a posting page adds to the API: {posted_at, logoUrl}. Its JSON-LD is broken JSON (line
+ * What a posting page adds to the API: {posted_at, logoUrl, companyName}. Its JSON-LD is broken JSON (line
  * breaks inside the description string), so the two values are matched, not parsed.
  */
 function parseJobPage(html) {
   const ld = (String(html || '').match(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/) || [])[1] || '';
   const posted = (ld.match(/"datePosted"\s*:\s*"(\d{4}-\d{2}-\d{2}(?:T[^"]*)?)"/) || [])[1];
   const logo = (ld.match(/"logo"\s*:\s*"(https?:\/\/[^"\s]+)"/) || [])[1];
-  return { posted_at: posted || null, logoUrl: logo || null };
+  // The employer's own name: the API's client_name is the account name, often the slug ("planate"
+  // for Planate Management Group).
+  const org = (ld.match(/"hiringOrganization"\s*:\s*\{[^}]*?"name"\s*:\s*"([^"]+)"/) || [])[1];
+  return { posted_at: posted || null, logoUrl: logo || null, companyName: org ? org.trim() : null };
 }
 
 /**
@@ -152,6 +155,7 @@ async function fetchJobs(rawSlug, opts = {}) {
   const jobs = [];
   let read = 0;
   let logoUrl = null;
+  let orgName = null;
   for (let i = 0; i < openings.length; i++) {
     stopIfAborted(opts, 'Trakstar');
     let page = null;
@@ -160,12 +164,24 @@ async function fetchJobs(rawSlug, opts = {}) {
       if (r && r.status === 200) {
         page = parseJobPage(r.body);
         if (!logoUrl) logoUrl = page.logoUrl;
+        if (!orgName) orgName = page.companyName;
       }
     }
     jobs.push(toJob(openings[i], slug, page));
   }
+  // The row has no logo and every posting was already stored, so no page was opened: one posting
+  // page gives the logo (and the employer's name).
+  if (opts.needsLogo && !logoUrl && openings.length) {
+    stopIfAborted(opts, 'Trakstar');
+    const r = await get(`${baseOf(slug)}/jobs/${openings[0].id}/`, 'text/html').catch(() => null);
+    if (r && r.status === 200) {
+      const p = parseJobPage(r.body);
+      logoUrl = p.logoUrl;
+      if (!orgName) orgName = p.companyName;
+    }
+  }
   const name = openings.length && typeof openings[0].client_name === 'string' ? openings[0].client_name.trim() : '';
-  return { jobs, meta: { companyName: name || null, logoUrl, capped } };
+  return { jobs, meta: { companyName: orgName || name || null, logoUrl, capped } };
 }
 
-module.exports = { fetchJobs, toJob, slugOf, careerUrl, parseJobPage, openingLocation, fetchTimeoutMs, wantsStoredState: true };
+module.exports = { fetchJobs, toJob, slugOf, careerUrl, parseJobPage, openingLocation, fetchTimeoutMs, wantsStoredState: true, boardLogo: true };
