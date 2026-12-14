@@ -90,6 +90,8 @@ const ATS_CONFIG = {
   paycor:          { batchSize: 40, concurrency: 1 },
   pageup:          { batchSize: 40, concurrency: 1 },
   firststage:      { batchSize: 40, concurrency: 1 },
+  // 2026-12-14. RippleHire reads 400 postings' text a crawl; Axis Bank alone lists ~9,200.
+  ripplehire:      { batchSize: 40, concurrency: 1 },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
   // that runs longest. Concurrency stays modest deliberately: the work is a courtesy scrape of
   // someone else's site, and measured throughput was already ~40 pages/min at 4.
@@ -1449,6 +1451,7 @@ async function fetchDescription(job) {
     case 'paycor':
     case 'pageup':
     case 'firststage':
+    case 'ripplehire':
       description = await require('../adapters').getAdapter(job.ats).fetchDescription(job.url); break;
   }
 
