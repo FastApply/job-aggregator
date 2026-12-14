@@ -96,3 +96,18 @@ test('hirehive: an unknown board is permanent; anything else is retried', async 
   t.mock.method(global, 'fetch', async () => { throw new Error('socket hang up'); });
   await assert.rejects(hirehive.fetchJobs('catalyx'), (e) => /network error \(retry\)/.test(e.message));
 });
+
+test('hirehive: the home page header gives the logo link (quotes percent-encoded) and the company name', () => {
+  const withLogo = `<title>Careers | Jobs at Dataspace</title>
+    <a href="/" title="Dataspace">
+      <img class="hh-company-logo max-h-16" src="https://storage.hirehive.com/user/Company_10101/575adbe6ae08c0d2.png?sv=2024-05-04&amp;st=2026-12-12T09%3A37%3A40Z&amp;se=2027-03-12T09%3A37%3A40Z&amp;sr=b&amp;sp=r&amp;rscd=inline%3Bfilename%3D&quot;575adbe6ae08c0d2.png&quot;&amp;sig=qr0vZYQcaUipAOE3P5UIPbX9v659FpU%2FTRJ6%2FCmrN3M%3D" alt="Dataspace Logo">
+    </a>`;
+  assert.deepEqual(hirehive.parseHome(withLogo), {
+    logoUrl: 'https://storage.hirehive.com/user/Company_10101/575adbe6ae08c0d2.png?sv=2024-05-04&st=2026-12-12T09%3A37%3A40Z&se=2027-03-12T09%3A37%3A40Z&sr=b&sp=r&rscd=inline%3Bfilename%3D%22575adbe6ae08c0d2.png%22&sig=qr0vZYQcaUipAOE3P5UIPbX9v659FpU%2FTRJ6%2FCmrN3M%3D',
+    companyName: 'Dataspace',
+  });
+  // A board without a logo names itself in the same header slot.
+  assert.deepEqual(hirehive.parseHome('<header><div class="flex flex-1">\n  <h2 class="hh-company-logo">The Misch Group</h2></div></header>'), { logoUrl: null, companyName: 'The Misch Group' });
+  assert.deepEqual(hirehive.parseHome('<html></html>'), { logoUrl: null, companyName: null });
+  assert.equal(hirehive.boardLogo, true);
+});

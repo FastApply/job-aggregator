@@ -53,8 +53,9 @@ test('trakstar: the posting page gives the date and logo though its JSON-LD is n
   assert.deepEqual(trakstar.parseJobPage(JOB), {
     posted_at: '2026-10-14',
     logoUrl: 'https://d1zx4fn8ox8446.cloudfront.net/filemanager.rboxfile/540c802454b14fb08622d4a2981da97a/RideCo_Trakstar-Logo_Primary.png',
+    companyName: 'RideCo',
   });
-  assert.deepEqual(trakstar.parseJobPage('<html></html>'), { posted_at: null, logoUrl: null });
+  assert.deepEqual(trakstar.parseJobPage('<html></html>'), { posted_at: null, logoUrl: null, companyName: null });
 });
 
 test('trakstar: fetchJobs pages the API by 100, then reads each posting for its date', async (t) => {
@@ -98,4 +99,25 @@ test('trakstar: an empty board is no jobs; an unknown client is a 404; a strange
   t.mock.restoreAll();
   t.mock.method(global, 'fetch', async () => { throw new Error('socket hang up'); });
   await assert.rejects(trakstar.fetchJobs('rideco'), /network error \(retry\)/);
+});
+
+test('trakstar: a board whose postings are all stored opens one posting page for the logo only when the row has none', async () => {
+  const OPENINGS = fs.readFileSync(path.join(__dirname, 'fixtures', 'trakstar-openings.json'), 'utf8');
+  const all = new (class extends Set { has() { return true; } })();
+  const real = global.fetch;
+  let pages = 0;
+  global.fetch = async (url) => {
+    if (String(url).includes('jsapi.hire.trakstar.com')) return new Response(OPENINGS, { status: 200 });
+    pages++;
+    return new Response(JOB, { status: 200 });
+  };
+  try {
+    let r = await trakstar.fetchJobs('rideco', { describedIds: all });
+    assert.equal(pages, 0);
+    assert.equal(r.meta.logoUrl, null);
+    r = await trakstar.fetchJobs('rideco', { describedIds: all, needsLogo: true });
+    assert.equal(pages, 1);
+    assert.match(r.meta.logoUrl, /RideCo_Trakstar-Logo_Primary\.png$/);
+    assert.equal(r.meta.companyName, 'RideCo');
+  } finally { global.fetch = real; }
 });

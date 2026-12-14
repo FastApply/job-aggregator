@@ -159,4 +159,4 @@ async function fetchJobs(rawSlug) {
   return out;
 }
 
-module.exports = { fetchJobs, toJob, slugOf, careerUrl, parseJobAds, adLocation, adDescription, siteMeta };
+module.exports = { fetchJobs, toJob, slugOf, careerUrl, parseJobAds, adLocation, adDescription, siteMeta, boardLogo: true };
