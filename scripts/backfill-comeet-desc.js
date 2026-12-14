@@ -90,7 +90,7 @@ async function fetchDesc(url) {
   let filled = 0, empty = 0, pass = 0;
   do {
     pass++;
-    let cursor = 2147483647, passFill = 0, passEmpty = 0, batches = 0;  // int4 max
+    let cursor = Number.MAX_SAFE_INTEGER, passFill = 0, passEmpty = 0, batches = 0;  // above every job id, int4 or int8
     // Cursor-paginate by id DESC so every job needing a description is visited
     // exactly once per pass (no re-fetching the genuinely-empty ones).
     while (true) {

@@ -1,6 +1,31 @@
 # Moving `jobs.id` to 64-bit
 
-**Status:** plan, nothing run. **Deadline:** none pressing. After #199 (2026-12-10) the 32-bit sequence draws ~130k ids/day with 49.6M left, about 380 days.
+**Status (2026-12-14):** option A is built and ready to run (migrations/0028, scripts/jobs-id-bigint.js, the remaining 32-bit job-id casts fixed). Nothing has been run on production yet.
+
+**Headroom:** after #199 (2026-12-10) the 32-bit sequence draws ~120-170k ids/day. On 2026-12-14 it stood at 2,098,428,018, with about 49M left: roughly a year. The 6-9 Dec burst (~100M ids) came before #199.
+
+**Option C is done:** on 2026-12-14 the owner had every removed job hard-deleted (the delete was still running when this was written) (scripts/delete-removed-jobs.js, scripts/delete-unsupported-companies.js), about 16.7M rows. The table now holds only the ~6.6M live jobs, which makes option A's backfill about 3.5x smaller.
+
+## Runbook (option A, no downtime)
+Run each step from the worker container (`docker exec` into e63sclwhs9skswynb1l1mpzt) or over the tunnel, with `<host>` = the database host the script prints:
+
+| # | Command | Lock | Time (6.6M rows) | Undo |
+|---|---|---|---|---|
+| 1 | `npm run db:migrate` (applies 0028) | moments | seconds | drop trigger, function, column (in the file) |
+| 2 | `node scripts/jobs-id-bigint.js backfill --confirm=<host>` | row locks per batch | ~30-60 min | none needed |
+| 3 | `... indexes --confirm=<host>` | none (`CONCURRENTLY`) | ~5-15 min | `DROP INDEX CONCURRENTLY` |
+| 4 | `... validate --confirm=<host>` | allows reads and writes | a few min | drop the check |
+| 5 | `... swap --confirm=<host>` | ACCESS EXCLUSIVE, under a second (5s lock_timeout) | seconds | see below |
+| 6 | `... cleanup --confirm=<host>` | moments | seconds | — |
+
+- `status` (read only) shows where things stand at any point. Each step refuses to run before the one it needs.
+- **After step 2,** run `VACUUM (ANALYZE) jobs`: the backfill leaves a dead version of each row.
+- **Undoing the swap** before cleanup: in one transaction, run the same renames in reverse, putting `jobs_pkey` back on `id_int`.
+- **Step 1 alone is harmless:** new rows simply get an extra copy of their id. The backfill can start any time after it.
+
+**Outside this database:**
+- FastApply stores job ids. Its column must hold values above 2,147,483,647 before our sequence passes that, in about a year. If it is `integer`, it needs the same change.
+- Meilisearch ids are numbers and need nothing.
 
 ## Facts (prod, 2026-12-10)
 | | |
@@ -78,7 +103,9 @@ A 64-bit column alone does not help if queries still bind job ids as 32-bit. Onc
 - `src/tasks/apply-enrichments.js`: `unnest($1::int[], …)` (on the `feat/apply-enrichments` branch)
 - one-off scripts: `requeue-*.js` (5) and `dedup-ats-duplicates.js`
 
-Switch these to `::bigint[]` in the same PR as the parser. `bigint[]` accepts today's values, so this is safe to ship before the swap. The other casts bind company, employer or board ids, which are separate sequences that are nowhere near the limit.
+Switch these to `::bigint[]` in the same PR as the parser. `bigint[]` accepts today's values, so this is safe to ship before the swap.
+
+**Done 2026-12-14:** board-merge (4 statements), sandbox-check's cursor, and backfill-comeet-desc's start value. test/jobs-id-bigint.test.js pins them. The other casts bind company, employer or board ids, which are separate sequences that are nowhere near the limit.
 
 ## Afterwards
 - Re-check `SELECT last_value FROM jobs_id_seq`.
