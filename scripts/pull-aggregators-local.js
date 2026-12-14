@@ -16,10 +16,10 @@
  * that reports more than the cap is split again by location. agg_shards records every query and
  * the page it reached, so a stopped run resumes where it left off and a finished one is not redone.
  *
- * Sources
+ * Sources (Jobhose was removed 2026-12-14: its API failed upstream and it was only ever sampled.
+ * Rows already pulled from it stay in agg_raw and are still mapped.)
  *   liftmycv   public keyword API              roles x (locations when a role exceeds 10k)
  *   wonsulting JobBoardAI, WONSULTING_COOKIE   roles x (US states when a role exceeds 10k)
- *   jobhose    scale.jobs public API           first JOBHOSE_MAX_PAGES pages per role (sampled, see below)
  *   workable   jobs.workable.com marketplace   one cursor walk over the whole marketplace
  *   allscm     portal.allscmjobs.com feed      one XML document
  *   jobloo     api.jobloo.co, JOBLOO_TOKEN     15 category shards, 10k rows a request
@@ -54,7 +54,7 @@ const DB = process.env.DATABASE_URL || 'postgres://codev@localhost:5432/jobs_loc
     process.exit(1);
   }
 }
-const SOURCES = (process.env.SOURCES || 'liftmycv,wonsulting,jobhose,workable,allscm,jobloo,resumly').split(',').map((s) => s.trim()).filter(Boolean);
+const SOURCES = (process.env.SOURCES || 'liftmycv,wonsulting,workable,allscm,jobloo,resumly').split(',').map((s) => s.trim()).filter(Boolean);
 const LIMIT_SHARDS = parseInt(process.env.LIMIT_SHARDS || '0', 10);
 const MAX_PAGES = parseInt(process.env.MAX_PAGES || '0', 10);
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
@@ -155,30 +155,6 @@ const wonsulting = {
     const count = Number(d?.jobs_count || 0);
     return { items: jobs.map((j) => ({ id: j.provider_job_id || j.id || md5(j.apply_url), payload: j })), total: count,
       next: jobs.length === 100 && page * 100 < Math.min(count, 10000) ? String(page + 1) : null };
-  },
-};
-
-// jobhose cannot be drained, only sampled. Measured 2026-09-15: the catalog reports 3,822,521
-// postings, but one request takes 20-60s, four in parallel took 170-240s each (or timed out), and
-// paging past a few thousand rows answers 500 after a minute or more. `take` above 100 is a 500
-// too. So this walks one query at a time, the first JOBHOSE_MAX_PAGES pages of each role. Its
-// payloads name the ATS and board (ext:grnhse___capco___8124694), so the lasting value is the
-// boards it surfaces for our own crawlers, which then take every job from the board directly.
-const JOBHOSE_MAX_PAGES = parseInt(process.env.JOBHOSE_MAX_PAGES || '10', 10);
-const jobhose = {
-  name: 'jobhose', conc: 1, delayMs: 2000,
-  seed: () => ALL_ROLES.map((r) => `role:${r}`),
-  async page(shard, cursor) {
-    const skip = Number(cursor || 0);
-    const role = shard.slice('role:'.length);
-    const p = new URLSearchParams({ userId: process.env.JOBHOSE_USER_ID || 'user_demandcrawl', jobTitles: role, take: '100',
-      skip: String(skip), source: 'live' });
-    const d = await request(`https://jobhose-prod.scale.jobs/api/search-jobs?${p}`,
-      { headers: { origin: 'https://scale.jobs', referer: 'https://scale.jobs/' } }, { timeoutMs: 240000, attempts: 2 });
-    const jobs = d?.jobs || [];
-    const nextSkip = skip + jobs.length;
-    return { items: jobs.map((j) => ({ id: j.id || j.externalId || md5(j.url), payload: j })), total: d?.totalCount || 0,
-      next: d?.hasMore && jobs.length && nextSkip < JOBHOSE_MAX_PAGES * 100 ? String(nextSkip) : null };
   },
 };
 
@@ -716,7 +692,7 @@ const aiapply = {
   },
 };
 
-const ALL = { liftmycv, wonsulting, jobhose, workable, allscm, jobloo, resumly, trueup, trulyremotework, thehub, platsbanken, platsbanken_remote, sprout, aiapply };
+const ALL = { liftmycv, wonsulting, workable, allscm, jobloo, resumly, trueup, trulyremotework, thehub, platsbanken, platsbanken_remote, sprout, aiapply };
 
 // ---------------------------------------------------------------- storage
 
