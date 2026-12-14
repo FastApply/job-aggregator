@@ -11,6 +11,7 @@ const { parsePostedWindow } = require('../../utils/posted-window');
 const sandboxGuard = require('../../utils/sandbox-guard');
 const { NORDIC_INTERN_SQL } = require('../../utils/nordic-intern');
 const { LATER_TEXT_ATS, NO_TEXT_MARK, hasText, hasTextSql } = require('../../utils/job-text');
+const { isTitleMode, titleRoles, looseJoins } = require('./title-terms');
 
 // Upper bound on result counts — see countActive. Env-tunable.
 const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
@@ -115,8 +116,9 @@ function buildFilters(filters = {}) {
     params.push(String(filters.salaryCurrency).toUpperCase());
   }
 
-  // Role / Keywords — use full-text search on Postgres, ILIKE fallback on SQLite
-  if (filters.q) {
+  // Role / Keywords — use full-text search on Postgres, ILIKE fallback on SQLite.
+  // SQLite in title mode is answered by the title clause below alone.
+  if (filters.q && (isPostgres || !isTitleMode(filters))) {
     // Support comma-separated role queries: "Senior Developer, technical writer"
     // Each comma-separated term is a separate role query, OR'd together
     const roles = filters.q.split(',').map(r => r.trim()).filter(Boolean);
@@ -165,6 +167,29 @@ function buildFilters(filters = {}) {
         clauses.push('(' + roleClauses.join(' OR ') + ')');
         needsJoin = true;
       }
+    }
+  }
+
+  // Title mode (see jobs-search.js): the fallback must not answer from the description. A role in
+  // double quotes is one phrase; otherwise every word has to be in the title. On Postgres each is
+  // a whole word or its plural ("it" is not in "Recruiting", nor "product" in "Production").
+  if (isTitleMode(filters)) {
+    const inTitle = (term) => {
+      if (isPostgres) {
+        const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        params.push(`(^|[^[:alnum:]])${literal}s?($|[^[:alnum:]])`);
+        return 'j.title ~* ?';
+      }
+      params.push(`%${term.replace(/[\\%_]/g, '\\$&')}%`);
+      return "j.title LIKE ? ESCAPE '\\'";
+    };
+    const words = (role) => (/^".*"$/.test(role)
+      ? [role.replace(/"/g, '').trim()]
+      : looseJoins(role).replace(/"/g, ' ').split(/\s+/)).filter(Boolean);
+    const roles = titleRoles(filters.q).map(words).filter((t) => t.length);
+    if (roles.length) clauses.push(`(${roles.map((t) => `(${t.map(inTitle).join(' AND ')})`).join(' OR ')})`);
+    for (const word of String(filters.must || '').split(',').map((w) => w.replace(/"/g, '').trim()).filter(Boolean)) {
+      clauses.push(inTitle(word));
     }
   }
 

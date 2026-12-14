@@ -22,6 +22,7 @@ const { cityRegion, otherRegionTerms } = require('../../utils/location-city-regi
 const { parsePostedWindow } = require('../../utils/posted-window');
 const { regionCountries, canonicalSpelling } = require('../../utils/location-regions');
 const { normalizeEmploymentType } = require('../../utils/extract');
+const { isTitleMode, titleRoles, looseJoins } = require('./title-terms');
 
 const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
 
@@ -606,6 +607,28 @@ function buildQuery(filters) {
 }
 
 /**
+ * Title mode (`match=title`, Browse & Apply): the words must be in the title and are never
+ * dropped. The default search matches a role's words across title, company, department and
+ * location, and drops words from the END when that finds nothing, so "head of product" in Saudi
+ * Arabia answered with "Head of Logistics" and "Head of Corporate" (live, 2026-12-14).
+ */
+
+/**
+ * The role queries of a title-mode search. `must` words ride along with every role, unquoted (a
+ * quoted word would refuse the plural, "Head of Digital Products") and ahead of it: the index
+ * reads only the first ten words of a query, and prefix-matches the last one.
+ *
+ * The index is the coarse cut: it also accepts a longer word starting with the last one, and the
+ * odd typo. The caller reads each title again.
+ */
+function titleQueries(filters) {
+  const roles = titleRoles(filters.q).slice(0, MAX_ROLES).map(looseJoins);
+  const must = toList(filters.must).map((w) => w.replace(/["\\]/g, '').trim()).filter(Boolean).join(' ');
+  if (!must) return roles;
+  return roles.length ? roles.map((r) => `${must} ${r}`) : [must];
+}
+
+/**
  * How many hits, summed over every role, one multi-role request may pull from the index.
  *
  * The merge happens in memory over the hits actually fetched, so serving offset N needs
@@ -618,9 +641,16 @@ function buildQuery(filters) {
  * dropped back to seeing one role, which is the symptom this exists to remove.
  *
  * Past the budget the request keeps the old single-query behaviour: imperfect, but exactly what
- * production served before, and never an EMPTY page at a depth the total says exists.
+ * production served before, and never an EMPTY page at a depth the total says exists. Title mode
+ * (`match=title`) caps the depth instead: the one-query fallback would drop words.
  */
 const MULTI_ROLE_HIT_BUDGET = 4000;
+
+/** How deep title mode reads each role at the least (bounded by the budget above). */
+const TITLE_MIN_DEPTH = 100;
+
+/** Where it reads again when a role filled that: the total is then what can really be served. */
+const TITLE_FULL_DEPTH = 500;
 
 /** Deepest single-query window read from the top so the page can be deduped by URL. */
 const SINGLE_DEDUPE_DEPTH = 1000;
@@ -736,8 +766,15 @@ function mergeFacets(results) {
  * Returns null when the index has no multi-search (or it failed), so the caller falls back.
  */
 async function searchMultiRole(roles, base, { limit, offset, filters }) {
-  const depth = offset + limit;
-  if (depth * roles.length > MULTI_ROLE_HIT_BUDGET) return null;
+  const titleOnly = isTitleMode(filters);
+  // Title mode reads at least this far down each role, so the total it reports is usually exact.
+  let depth = titleOnly ? Math.max(offset + limit, TITLE_MIN_DEPTH) : offset + limit;
+  const overBudget = depth * roles.length > MULTI_ROLE_HIT_BUDGET;
+  // Past the budget the default search falls back to one query holding every word, which drops
+  // words. Title mode may not, so it stops paging at the depth the budget allows instead.
+  if (overBudget && !titleOnly) return null;
+  const maxDepth = Math.floor(MULTI_ROLE_HIT_BUDGET / roles.length);
+  if (overBudget) depth = Math.min(depth, maxDepth);
   // No `facets` per sub-query. /api/facets serves the board's facet counts from its own
   // zero-query search (loadFacets -> jobsSearch.facets), and the route reads only rows, total
   // and totalIsCapped off this result — the facetDistribution a search computes is returned and
@@ -746,17 +783,24 @@ async function searchMultiRole(roles, base, { limit, offset, filters }) {
   // the single faceted query it replaces. mergeFacets still merges whatever does come back, so
   // a future reader gets correct numbers rather than the first role's.
   const { facets: _facets, ...roleBase } = base;
-  const queries = roles.map((role) => ({
+  const queriesAt = (hits) => roles.map((role) => ({
     ...roleBase,
     q: role,
-    limit: depth,
+    limit: hits,
     offset: 0,
     matchingStrategy: 'all',
   }));
 
   let results;
   try {
-    results = await meili.multiSearch(queries);
+    results = await meili.multiSearch(queriesAt(depth));
+    // Similar titles overlap heavily, so a sum of per-role counts promises pages that do not
+    // exist. Read further and count what is really there.
+    const full = Math.min(maxDepth, Math.max(offset + limit, TITLE_FULL_DEPTH));
+    if (titleOnly && results && depth < full && results.some((r) => (((r && r.hits) || []).length >= depth))) {
+      depth = full;
+      results = await meili.multiSearch(queriesAt(depth));
+    }
   } catch (err) {
     // An index too old to have /multi-search answers 404, which `call` raises. Let the caller
     // use the single-query path instead of letting this reach search()'s catch, which would
@@ -777,7 +821,7 @@ async function searchMultiRole(roles, base, { limit, offset, filters }) {
   // loose one.
   let widened = false;
   const totalHits = results.reduce((n, r) => n + ((r && r.hits) || []).length, 0);
-  if (totalHits === 0) {
+  if (totalHits === 0 && !titleOnly) {
     const loose = await meili.multiSearch(
       roles.map((role) => ({ ...roleBase, q: role, limit: depth, offset: 0, matchingStrategy: 'last' }))
     );
@@ -799,10 +843,11 @@ async function searchMultiRole(roles, base, { limit, offset, filters }) {
   // Sum, not max: the roles are an OR, so a board that has 2 "Physical Security" jobs and 397
   // "Project Manager" jobs has ~399 for the pair. Overlapping jobs are counted twice — see
   // mergeFacets — and the figure is capped by the caller like every other total here.
-  const total = results.reduce(
+  let total = results.reduce(
     (n, r) => n + ((r && (r.estimatedTotalHits ?? r.totalHits)) || 0),
     0
   );
+  if (titleOnly) total = merged.length;
 
   return {
     hits: merged.slice(offset, offset + limit),
@@ -885,7 +930,9 @@ async function search(filters = {}) {
   const limit = Math.min(parseInt(filters.limit, 10) || 50, 200);
   const offset = parseInt(filters.offset, 10) || 0;
 
-  const q = buildQuery(filters);
+  const titleOnly = isTitleMode(filters);
+  const queries = titleOnly ? titleQueries(filters) : splitRoles(filters).slice(0, MAX_ROLES);
+  const q = titleOnly ? queries.join(' ').trim() : buildQuery(filters);
   const facets = ['employment_type', 'experience_level', 'ats', 'workplace_type', 'role_category'];
 
   // The SQL path AND's the words inside one role but OR's the roles against each other, so
@@ -894,8 +941,7 @@ async function search(filters = {}) {
   // tail, which silently reduced the search to role #1. So multi-role runs one query per role
   // and merges (searchMultiRole); only a single-role search is one query, where 'all' is both
   // expressible and correct.
-  const roles = splitRoles(filters).slice(0, MAX_ROLES);
-  const strict = roles.length === 1;
+  const strict = titleOnly || queries.length === 1;
 
   // Freshness ordering is applied ONLY when there is no search text.
   //
@@ -910,6 +956,7 @@ async function search(filters = {}) {
     offset,
     facets,
     ...(q ? {} : { sort: ['first_seen_ts:desc'] }),
+    ...(titleOnly && q ? { attributesToSearchOn: ['title'] } : {}),
   };
 
   try {
@@ -917,11 +964,11 @@ async function search(filters = {}) {
     // path when the index has no /multi-search, so an older Meilisearch degrades to the old
     // behaviour rather than to no results.
     let res = null;
-    if (roles.length > 1) {
+    if (queries.length > 1) {
       // `base` carries the caller's page window; each sub-query needs its own, so strip it here
       // rather than letting searchMultiRole override two keys it did not set.
       const { limit: _l, offset: _o, ...roleBase } = base;
-      res = await searchMultiRole(roles, roleBase, { limit, offset, filters });
+      res = await searchMultiRole(queries, roleBase, { limit, offset, filters });
     }
 
     // matchingStrategy defaults to 'last', which DROPS query words from the end until it finds
@@ -929,6 +976,8 @@ async function search(filters = {}) {
     // Manager", and with title/company_name/department/location all searchable it could satisfy
     // "senior" from the title and "technical" from the department. 'all' requires every term.
     // A single query is paged in the deduped space; see searchSingle.
+    // No multi-search in title mode: the one-query word bag cannot express an OR of roles.
+    if (!res && titleOnly && queries.length > 1) return null;
     if (!res) res = await searchSingle({ ...base, q, matchingStrategy: strict ? 'all' : 'last' }, { offset, limit });
 
     // Reported to the caller (meta.widened). A client that asked for one role and is handed
@@ -941,7 +990,7 @@ async function search(filters = {}) {
     // Requiring every term can legitimately return nothing on a long or unusual query, and an
     // empty board is worse than a loose one. Fall back to the permissive strategy only then, so
     // precision is the default and recall is the safety net rather than the other way round.
-    if (strict && res && !(res.hits || []).length && q && q.trim().split(/\s+/).length > 1) {
+    if (!titleOnly && strict && res && !(res.hits || []).length && q && q.trim().split(/\s+/).length > 1) {
       const loose = await searchSingle({ ...base, q, matchingStrategy: 'last' }, { offset, limit });
       if (loose && (loose.hits || []).length) {
         // Log what it took to rescue the search, not just that we rescued it. `widenedTo` is the
@@ -1054,6 +1103,8 @@ function summariseFilters(filters = {}) {
   // "logged the symptom, not the cause" gap that cost a round of diagnosis on the fleet launcher.
   const s = {
     keys: Object.keys(filters).sort().join(','),
+    match: filters.match ? String(filters.match).slice(0, 12) : undefined,
+    must: filters.must ? true : undefined,
     ats: Array.isArray(filters.ats) ? filters.ats.join('|').slice(0, 60) : undefined,
     posted: filters.posted ? String(filters.posted).slice(0, 24) : undefined,
     location: filters.location ? String(filters.location).slice(0, 40) : undefined,

@@ -29,14 +29,20 @@ function norm(v) {
 async function recordSearchDemand(filters, resultCount) {
   try {
     if (!ENABLED || !filters) return;
-    const q = norm(filters.q);
+    // A required word narrows the count on purpose; that is not unmet demand.
+    if (filters.match === 'title' && filters.must) return;
+    // Title mode expands `q` with similar titles; `typed` is what the user asked for.
+    const titleMode = filters.match === 'title';
+    const q = norm((titleMode && filters.typed) || filters.q);
     const location = norm(filters.location);
     const employment = norm(filters.employmentType);
     const experience = norm(filters.experienceLevel);
     const workMode = norm(filters.workMode) || (String(filters.remote) === 'true' ? 'remote' : null);
     // Only record searches that express intent (a keyword or a filter) — skip pure browse.
     if (!q && !location && !employment && !experience && !workMode) return;
-    const key = [q, location, employment, experience, workMode].map((x) => x || '').join('|');
+    const key = [q, location, employment, experience, workMode].map((x) => x || '').join('|')
+      // A title-only count must not overwrite the count of an ordinary search.
+      + (titleMode ? '|title' : '');
     const rc = Number.isFinite(resultCount) ? resultCount : null;
     await query(
       `INSERT INTO search_demand

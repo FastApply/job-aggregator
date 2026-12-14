@@ -173,7 +173,8 @@ prebuilt binding supports. Postgres is unaffected, which is why this went unnoti
 
 `/api/jobs` takes `q`, `location`, `ats` (comma list), `employment_type`, `experience_level`,
 `work_mode`, `remote`, `remote_worldwide`, `visa`, `company_id`, `posted` (`Nh`/`Nd`/`Nw`/`Nm`),
-`include=description`, and `limit`/`page`/`offset`. Counts stop at `SEARCH_COUNT_CAP` (10,000)
+`include=description`, and `limit`/`page`/`offset`. `match=title` searches job titles only and
+never drops a word of a role (of, the, and, a, an, for are ignored unless the role is quoted); with it, `must` lists words the title has to hold. Counts stop at `SEARCH_COUNT_CAP` (10,000)
 and say so via `meta.totalIsCapped`.
 
 ---
