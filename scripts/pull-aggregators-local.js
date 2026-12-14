@@ -307,21 +307,82 @@ const trueup = {
 };
 
 /** One flat XML feed. Each <job> becomes an object of its child tags. */
+/**
+ * One <job>...</job> element of a flat XML feed as { tag: text }, CDATA unwrapped. Exported for tests.
+ */
+function parseFeedJob(block) {
+  const o = {};
+  const inner = String(block).replace(/^\s*<job[^>]*>/, '').replace(/<\/job>\s*$/, '');
+  for (const t of inner.matchAll(/<([a-zA-Z_][\w-]*)[^>]*>([\s\S]*?)<\/\1>/g)) {
+    o[t[1]] = t[2].replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1').trim();
+  }
+  return o;
+}
+
+/**
+ * Cut complete <job>...</job> elements off the front of `buf`; returns { blocks, rest }. `rest` is
+ * the unfinished tail to prepend to the next chunk. <jobs> (the wrapper) is not a <job>.
+ */
+function takeFeedJobs(buf) {
+  const blocks = [];
+  let from = 0;
+  for (;;) {
+    const open = buf.slice(from).search(/<job[\s>]/);
+    if (open < 0) return { blocks, rest: buf.slice(Math.max(from, buf.length - 8)) };   // keep a partial "<job"
+    const start = from + open;
+    const close = buf.indexOf('</job>', start);
+    if (close < 0) return { blocks, rest: buf.slice(start) };
+    blocks.push(buf.slice(start, close + '</job>'.length));
+    from = close + '</job>'.length;
+  }
+}
+
+// AllSCM publishes its whole catalogue as one XML document. Since 2026-12 it is larger than the
+// longest string Node can hold (~512 MB: "Cannot create a string longer than 0x1fffffe8
+// characters"), so it is read as a stream: each complete <job> is parsed as it arrives and saved in
+// chunks of 2,000, and memory holds one chunk, not the document.
+const ALLSCM_URL = 'https://portal.allscmjobs.com/jobs.xml';
 const allscm = {
   name: 'allscm', conc: 1, delayMs: 0,
   seed: () => ['feed'],
   async page() {
-    const xml = await request('https://portal.allscmjobs.com/jobs.xml', {}, { as: 'text', timeoutMs: 300000 });
-    const items = [];
-    for (const m of xml.matchAll(/<job[\s>]([\s\S]*?)<\/job>/g)) {
-      const o = {};
-      for (const t of m[1].matchAll(/<([a-zA-Z_][\w-]*)[^>]*>([\s\S]*?)<\/\1>/g)) {
-        o[t[1]] = t[2].replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1').trim();
+    let wait = 5000;
+    for (let attempt = 1; ; attempt++) {
+      let seen = 0, inserted = 0;
+      try {
+        const res = await fetch(ALLSCM_URL, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(3600000) });
+        if (!res.ok) { const e = new HttpError(res.status); e.permanent = res.status < 500 && res.status !== 429; throw e; }
+        const decoder = new TextDecoder();
+        let buf = '';
+        let batch = [];
+        const flush = async () => { if (batch.length) { inserted += await saveItems('allscm', batch); batch = []; } };
+        for await (const chunk of res.body) {
+          buf += decoder.decode(chunk, { stream: true });
+          const { blocks, rest } = takeFeedJobs(buf);
+          buf = rest;
+          for (const b of blocks) {
+            const o = parseFeedJob(b);
+            const id = o.id || o.referencenumber || o.guid || md5(o.url || o.apply_url || JSON.stringify(o));
+            batch.push({ id, payload: o });
+            seen++;
+            if (batch.length >= 2000) await flush();
+          }
+        }
+        buf += decoder.decode();
+        for (const b of takeFeedJobs(buf).blocks) {
+          const o = parseFeedJob(b);
+          batch.push({ id: o.id || o.referencenumber || o.guid || md5(o.url || o.apply_url || JSON.stringify(o)), payload: o });
+          seen++;
+        }
+        await flush();
+        // Saved here, not by the caller: preSaved carries the counts.
+        return { items: [], preSaved: { fetched: seen, inserted }, total: seen, next: null };
+      } catch (e) {
+        if (e.permanent || attempt >= 3) throw e;
+        await sleep(wait);
+        wait *= 2;
       }
-      const id = o.id || o.referencenumber || o.guid || md5(o.url || o.apply_url || JSON.stringify(o));
-      items.push({ id, payload: o });
     }
-    return { items, total: items.length, next: null };
   },
 };
 
@@ -765,8 +826,9 @@ async function runSource(src) {
         try {
           for (;;) {
             const r = await src.page(shard, cursor);
-            pages++; st.pages++; st.fetched += r.items.length;
-            const added = await saveItems(src.name, r.items);
+            // A streaming source (allscm) saves its own items as they arrive and reports preSaved.
+            pages++; st.pages++; st.fetched += r.preSaved ? r.preSaved.fetched : r.items.length;
+            const added = r.preSaved ? r.preSaved.inserted : await saveItems(src.name, r.items);
             st.inserted += added;
             if (r.split) await addShards(src.name, r.split);
             cursor = r.next;
@@ -798,7 +860,7 @@ async function runSource(src) {
   if (src.finish) await src.finish();
 }
 
-(async () => {
+if (require.main === module) (async () => {
   await ensureTables();
   const chosen = SOURCES.map((s) => ALL[s]).filter(Boolean);
   for (const s of chosen) if (s.enabled && !s.enabled()) console.log(`[${s.name}] skipped — credential not configured`);
@@ -816,3 +878,5 @@ async function runSource(src) {
   console.log('\nfinal: ' + JSON.stringify(stats));
   await pool.end();
 })().catch((e) => { console.error('FATAL', e.message); process.exit(1); });
+
+module.exports = { takeFeedJobs, parseFeedJob };
