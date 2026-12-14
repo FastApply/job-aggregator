@@ -178,6 +178,8 @@ test('plurals typed, joined spellings, other alphabets, quotes and symbols', asy
     ['fullstack developer', 'Full Stack Developer', true],
     ['facility manager', 'Facilities Manager', true],
     ['facilities manager', 'Facility Manager', true],
+    ['developers advocate', 'Developer Advocate', true],
+    ['"developers advocate"', 'Developer Advocate', true],
   ];
   for (const [q, title, expected] of cases) {
     stubIndex(() => [hit('1', title)]);
@@ -203,9 +205,9 @@ test('one broad title serves a fixed read: same total and order on every page', 
 
 test('a q with no word in it finds nothing', async () => {
   const calls = stubIndex(() => [hit('1', 'Anything')]);
-  for (const q of ['&', '-', '""']) {
-    const res = await jobsSearch.search({ q, match: 'title', limit: 20 });
-    assert.equal(res.total, 0, q);
+  for (const filters of [{ q: '&' }, { q: '-' }, { q: '""' }, { must: '&' }, { q: '', must: '-,+' }]) {
+    const res = await jobsSearch.search({ ...filters, match: 'title', limit: 20 });
+    assert.equal(res.total, 0, JSON.stringify(filters));
   }
   assert.equal(calls.multiSearch.length + calls.search.length, 0);
 });
@@ -229,5 +231,11 @@ test('every page the total promises is full, with lookalikes and two titles, non
 test('a must of two words also matches them written as one', async () => {
   stubIndex(() => [hit('1', 'Fullstack Developer')]);
   const res = await jobsSearch.search({ must: 'full-stack', match: 'title', limit: 20 });
+  assert.equal(res.rows.length, 1);
+});
+
+test('a must phrase takes the plural on each of its words', async () => {
+  stubIndex(() => [hit('1', 'Developer Advocate')]);
+  const res = await jobsSearch.search({ must: 'developers advocate', match: 'title', limit: 20 });
   assert.equal(res.rows.length, 1);
 });

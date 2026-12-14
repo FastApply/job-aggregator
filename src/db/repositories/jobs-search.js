@@ -924,8 +924,8 @@ async function search(filters = {}) {
 
   const titleOnly = isTitleMode(filters);
   const terms = titleOnly ? titleTerms(filters) : null;
-  // A `q` with no word in it ("&") must not turn into a search for everything.
-  if (terms && terms.asked && !terms.roles.length) {
+  // A `q` or `must` with no word in it ("&") must not turn into a search for everything.
+  if (terms && terms.unreadable) {
     return { rows: [], total: 0, totalIsCapped: false, facets: null, widened: false };
   }
   const queries = titleOnly ? titleQueries(terms) : splitRoles(filters).slice(0, MAX_ROLES);

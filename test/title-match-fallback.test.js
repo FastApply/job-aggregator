@@ -25,7 +25,7 @@ test('the database fallback matches titles only', { skip: !sqliteOk && 'better-s
   try {
     await migrate();
     const c = await companiesRepo.createFromCrawl({ ats: 'lever', atsSlug: 'acme', origin: 'crawl' });
-    const titles = ['Head of Product', 'Head, Product Growth', 'Head of Logistics', 'Director of Product'];
+    const titles = ['Head of Product', 'Head, Product Growth', 'Head of Logistics', 'Director of Product', 'Front End Developer', 'Développeur Web'];
     await jobsRepo.syncForCompany(c.id, 'lever', titles.map((title, i) => ({
       external_id: `lever_${i}`,
       title,
@@ -44,6 +44,12 @@ test('the database fallback matches titles only', { skip: !sqliteOk && 'better-s
     assert.deepEqual(await found({ q: 'head of product,director of product', match: 'title', must: 'growth' }),
       ['Head, Product Growth']);
     assert.deepEqual(await found({ must: 'logistics', match: 'title' }), ['Head of Logistics']);
+    // Known limits of the fallback, unlike the index path: it keeps accents and does not join a
+    // title's words.
+    assert.deepEqual(await found({ q: 'frontend developer', match: 'title' }), []);
+    assert.deepEqual(await found({ q: 'developpeur', match: 'title' }), []);
+    assert.deepEqual(await found({ q: 'développeur', match: 'title' }), ['Développeur Web']);
+    assert.deepEqual(await found({ must: '&', match: 'title' }), []);
   } finally {
     server.close();
     await closeDb();

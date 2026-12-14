@@ -60,7 +60,7 @@ function roleParts(role, budget) {
   return parts;
 }
 
-/** The request as words. `asked` is true when `q` held anything at all. */
+/** The request as words. `unreadable`: something was asked for that holds no word ("&"). */
 function titleTerms(filters) {
   let mustLeft = MAX_MUST_WORDS;
   const must = [].concat(filters.must || []).join(',').split(',')
@@ -78,7 +78,9 @@ function titleTerms(filters) {
     .map((role) => roleParts(role, budget))
     .filter((parts) => parts.length)
     .slice(0, MAX_ROLES);
-  return { asked: String(filters.q || '').trim() !== '', roles, must };
+  const asked = (value) => [].concat(value || []).join('').replace(/[,\s]/g, '') !== '';
+  const unreadable = !roles.length && (asked(filters.q) || (asked(filters.must) && !must.length));
+  return { unreadable, roles, must };
 }
 
 /** A role as an index query: quoted phrases stay quoted. */
@@ -101,9 +103,10 @@ function requirements(parts) {
   });
 }
 
+const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** A word as a pattern that takes both its singular and its plural. */
 function eitherNumber(word) {
-  const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (word.length > 4 && /[^aeiou](y|ies)$/i.test(word)) return `${escape(word.replace(/(y|ies)$/i, ''))}(y|ies)`;
   let stem = word;
   if (/(ch|sh|ss|x)es$/i.test(word)) stem = word.slice(0, -2);
@@ -115,7 +118,7 @@ function eitherNumber(word) {
 function wordPattern(words, notWord) {
   const spaced = !UNSPACED.test(words.join(''));
   const literal = words
-    .map((w, i) => (spaced && i === words.length - 1 ? eitherNumber(w) : w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .map((w) => (spaced ? eitherNumber(w) : escape(w)))
     .join(`${notWord}+`);
   return spaced ? `(^|${notWord})${literal}($|${notWord})` : literal;
 }

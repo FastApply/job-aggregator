@@ -178,7 +178,7 @@ function buildFilters(filters = {}) {
   // Title mode (see jobs-search.js): the fallback must not answer from the description. The
   // words, their limits and the whole-word rule are title-terms.js, as on the index path.
   if (titleReq) {
-    if (titleReq.asked && !titleReq.roles.length) clauses.push('1 = 0');
+    if (titleReq.unreadable) clauses.push('1 = 0');
     const inTitle = (words) => {
       if (isPostgres) {
         params.push(wordPattern(words, '[^[:alnum:]]'));
