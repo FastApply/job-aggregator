@@ -11,9 +11,11 @@
  * Product rule (2026-12-14): boards are a source of employers, not of jobs, and no company we do
  * not automate enters the database. So a posting is used only when its board is on a platform we
  * crawl (src/utils/supported-ats.js). Everything else is skipped: employers' own sites ('direct'),
- * Simplify's internal pages, and platforms with no adapter. Of the company facts an aggregator
- * gives, only the ones our own crawl also finds are kept: the employer's name here, its logo in
- * scripts/logo-review/agg-logos.js. Size, industry, funding and the like are not.
+ * Simplify's internal pages, and platforms with no adapter. The employer's name is set here; its
+ * logo comes from scripts/logo-review/agg-logos.js, and its size, industry, H-1B sponsorship and
+ * funding from scripts/enrich-employers-from-boards.js (owner's decision 2026-12-14, which replaced
+ * the earlier rule of keeping only facts our own crawl finds). Both join board to board with the
+ * ATS_CASE and SLUG_CASE rules below.
  *
  * Runs repeatedly (sprout-cycle.sh, SINCE = the previous run): a board not created now is created
  * by a later run that sees it. promote-missing-to-prod.js SOURCE=boards then ships the new boards
@@ -330,4 +332,4 @@ if (require.main === module) {
   main().then(() => pool.end()).catch(async (e) => { console.error('FATAL', e.message); await pool.end(); process.exit(1); });
 }
 
-module.exports = { FIELDS, EXTERNAL_ID_CASE, URL_KEY, smartRecruitersPostingId, smartRecruitersUrlKeyForm };
+module.exports = { FIELDS, ATS_CASE, SLUG_CASE, EXTERNAL_ID_CASE, URL_KEY, smartRecruitersPostingId, smartRecruitersUrlKeyForm };

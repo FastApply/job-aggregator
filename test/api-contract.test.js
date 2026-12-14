@@ -16,7 +16,10 @@ const EXPECTED_KEYS = ['id', 'external_id', 'title', 'department', 'location', '
   'posted_at', 'ats', 'salary', 'company'];
 const EXPECTED_SALARY_KEYS = ['min', 'max', 'currency', 'interval', 'min_annual', 'max_annual'];
 // employer_id added in Phase 2.5 (additive: the employer behind the board; id stays the board).
-const EXPECTED_COMPANY_KEYS = ['id', 'employer_id', 'name', 'domain', 'ats_slug', 'logo_url'];
+// Company facts added 2026-12-14 (additive; null when unknown): migrations/0029.
+const EXPECTED_COMPANY_KEYS = ['id', 'employer_id', 'name', 'domain', 'ats_slug', 'logo_url',
+  'size', 'headcount', 'industry', 'h1b_sponsor', 'funding_stage', 'funding_total_usd'];
+const NO_FACTS = { size: null, headcount: null, industry: null, h1b_sponsor: null, funding_stage: null, funding_total_usd: null };
 
 const row = {
   id: 42, external_id: 'gh-123', title: 'Senior Data Engineer', department: 'Data',
@@ -56,12 +59,23 @@ test('a hydrated row shows the employer: cleaned name, real website, board logo 
     employer_id: 99, employer_name: 'Woodmans', employer_domain: 'woodmans-food.com', employer_logo_url: 'https://cdn/woodmans.png' };
   const job = formatJob(hydrated);
   assert.deepEqual(job.company, { id: 7, employer_id: 99, name: 'Woodmans', domain: 'woodmans-food.com', ats_slug: 'acme',
-    logo_url: 'https://cdn/woodmans.png' });
+    logo_url: 'https://cdn/woodmans.png', ...NO_FACTS });
   assert.equal(formatJob({ ...hydrated, logo_url: 'https://board/own.png' }).company.logo_url, 'https://board/own.png',
     "the board's own logo wins: it is what that board shows");
   // Not hydrated (lookup failed, SQLite): the board's fields, as before 2.5.
   assert.deepEqual(formatJob(row).company, { id: 7, employer_id: null, name: 'Acme', domain: 'acme.com', ats_slug: 'acme',
-    logo_url: 'https://acme.com/logo.png' });
+    logo_url: 'https://acme.com/logo.png', ...NO_FACTS });
+});
+
+test('a hydrated row carries the employer\'s company facts', () => {
+  const facts = { size_bucket: '1,001-5,000', headcount: 2400, industry: 'Software Development', h1b_sponsor: true,
+    funding_stage: 'Series C', funding_total_usd: 120000000 };
+  const job = formatJob({ ...row, employer_id: 99, employer_facts: facts });
+  assert.deepEqual(
+    { size: job.company.size, headcount: job.company.headcount, industry: job.company.industry, h1b_sponsor: job.company.h1b_sponsor,
+      funding_stage: job.company.funding_stage, funding_total_usd: job.company.funding_total_usd },
+    { size: '1,001-5,000', headcount: 2400, industry: 'Software Development', h1b_sponsor: true, funding_stage: 'Series C', funding_total_usd: 120000000 });
+  assert.strictEqual(formatJob({ ...row, employer_facts: { h1b_sponsor: false } }).company.h1b_sponsor, false, 'false is an answer, not unknown');
 });
 
 test('missing values come back as the documented defaults, never undefined', () => {
