@@ -29,6 +29,8 @@ function norm(v) {
 async function recordSearchDemand(filters, resultCount) {
   try {
     if (!ENABLED || !filters) return;
+    // A required word narrows the count on purpose; that is not unmet demand.
+    if (filters.match === 'title' && filters.must) return;
     // Title mode expands `q` with similar titles; `typed` is what the user asked for.
     const titleMode = filters.match === 'title';
     const q = norm((titleMode && filters.typed) || filters.q);

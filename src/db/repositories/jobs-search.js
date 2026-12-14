@@ -22,6 +22,7 @@ const { cityRegion, otherRegionTerms } = require('../../utils/location-city-regi
 const { parsePostedWindow } = require('../../utils/posted-window');
 const { regionCountries, canonicalSpelling } = require('../../utils/location-regions');
 const { normalizeEmploymentType } = require('../../utils/extract');
+const { isTitleMode, titleRoles, looseJoins } = require('./title-terms');
 
 const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
 
@@ -611,26 +612,20 @@ function buildQuery(filters) {
  * location, and drops words from the END when that finds nothing, so "head of product" in Saudi
  * Arabia answered with "Head of Logistics" and "Head of Corporate" (live, 2026-12-14).
  */
-const isTitleMode = (filters) => filters.match === 'title';
-
-/** Joining words a title may leave out: "Head, Product" is a Head of Product. */
-const JOINING_WORDS = new Set(['of', 'the', 'and', 'a', 'an', 'for']);
-
-/** An unquoted role without its joining words; a quoted phrase stays as typed. */
-function looseJoins(role) {
-  if (role.includes('"')) return role;
-  return role.split(/\s+/).filter((w) => !JOINING_WORDS.has(w.toLowerCase())).join(' ') || role;
-}
 
 /**
- * The role queries of a title-mode search. `must` words ride along with every role, unquoted:
- * a quoted word would refuse the plural ("Head of Digital Products" for must=product).
+ * The role queries of a title-mode search. `must` words ride along with every role, unquoted (a
+ * quoted word would refuse the plural, "Head of Digital Products") and ahead of it: the index
+ * reads only the first ten words of a query, and prefix-matches the last one.
+ *
+ * The index is the coarse cut: it also accepts a longer word starting with the last one, and the
+ * odd typo. The caller reads each title again.
  */
 function titleQueries(filters) {
-  const roles = splitRoles(filters).slice(0, MAX_ROLES).map(looseJoins);
-  const suffix = toList(filters.must).map((w) => w.replace(/["\\]/g, '').trim()).filter(Boolean).join(' ');
-  if (!suffix) return roles;
-  return roles.length ? roles.map((r) => `${r} ${suffix}`) : [suffix];
+  const roles = titleRoles(filters.q).slice(0, MAX_ROLES).map(looseJoins);
+  const must = toList(filters.must).map((w) => w.replace(/["\\]/g, '').trim()).filter(Boolean).join(' ');
+  if (!must) return roles;
+  return roles.length ? roles.map((r) => `${must} ${r}`) : [must];
 }
 
 /**
@@ -653,6 +648,9 @@ const MULTI_ROLE_HIT_BUDGET = 4000;
 
 /** How deep title mode reads each role at the least (bounded by the budget above). */
 const TITLE_MIN_DEPTH = 100;
+
+/** Where it reads again when a role filled that: the total is then what can really be served. */
+const TITLE_FULL_DEPTH = 500;
 
 /** Deepest single-query window read from the top so the page can be deduped by URL. */
 const SINGLE_DEDUPE_DEPTH = 1000;
@@ -785,17 +783,24 @@ async function searchMultiRole(roles, base, { limit, offset, filters }) {
   // the single faceted query it replaces. mergeFacets still merges whatever does come back, so
   // a future reader gets correct numbers rather than the first role's.
   const { facets: _facets, ...roleBase } = base;
-  const queries = roles.map((role) => ({
+  const queriesAt = (hits) => roles.map((role) => ({
     ...roleBase,
     q: role,
-    limit: depth,
+    limit: hits,
     offset: 0,
     matchingStrategy: 'all',
   }));
 
   let results;
   try {
-    results = await meili.multiSearch(queries);
+    results = await meili.multiSearch(queriesAt(depth));
+    // Similar titles overlap heavily, so a sum of per-role counts promises pages that do not
+    // exist. Read further and count what is really there.
+    const full = Math.min(maxDepth, Math.max(offset + limit, TITLE_FULL_DEPTH));
+    if (titleOnly && results && depth < full && results.some((r) => (((r && r.hits) || []).length >= depth))) {
+      depth = full;
+      results = await meili.multiSearch(queriesAt(depth));
+    }
   } catch (err) {
     // An index too old to have /multi-search answers 404, which `call` raises. Let the caller
     // use the single-query path instead of letting this reach search()'s catch, which would
@@ -842,13 +847,7 @@ async function searchMultiRole(roles, base, { limit, offset, filters }) {
     (n, r) => n + ((r && (r.estimatedTotalHits ?? r.totalHits)) || 0),
     0
   );
-  if (titleOnly) {
-    // Similar titles overlap heavily, so a sum of per-role counts promises pages that do not
-    // exist. When every role came back short of the window, or the window is as deep as the
-    // budget allows, the merged list is all there is to serve.
-    const complete = results.every((r) => (((r && r.hits) || []).length < depth));
-    total = complete || depth === maxDepth ? merged.length : Math.max(merged.length, Math.min(total, maxDepth));
-  }
+  if (titleOnly) total = merged.length;
 
   return {
     hits: merged.slice(offset, offset + limit),

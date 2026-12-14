@@ -66,7 +66,7 @@ test('title mode with no multi-search gives up to the database, not to one word 
 test('must words ride on every role, unquoted so a plural still counts', async () => {
   const calls = stubIndex();
   await jobsSearch.search({ q: 'Head of Product,CPO', match: 'title', must: 'product,"b2b"', limit: 20 });
-  assert.deepEqual(calls.multiSearch[0].map((c) => c.q), ['Head Product product b2b', 'CPO product b2b']);
+  assert.deepEqual(calls.multiSearch[0].map((c) => c.q), ['product b2b Head Product', 'product b2b CPO']);
 });
 
 test('joining words are not required, so "Head, Product" is reachable', async () => {
@@ -113,4 +113,22 @@ test('without match=title the search is unchanged: all fields, widened when empt
   assert.equal(calls.search[0].q, 'head of product');
   assert.equal(calls.search[0].attributesToSearchOn, undefined);
   assert.equal(calls.search.at(-1).matchingStrategy, 'last');
+});
+
+test('heavily overlapping roles never report a page that is not there', async () => {
+  const same = Array.from({ length: 150 }, (_, i) => hit(String(i), 'Director of Product'));
+  stubIndex(() => same);
+  const q = 'Director Product,Product Director';
+  for (const offset of [0, 140, 160]) {
+    const res = await jobsSearch.search({ q, match: 'title', limit: 20, offset });
+    assert.equal(res.total, 150, `offset ${offset}`);
+    assert.equal(res.rows.length, Math.max(0, Math.min(20, 150 - offset)), `offset ${offset}`);
+  }
+});
+
+test('a comma or curly quotes inside a phrase do not split it', async () => {
+  const calls = stubIndex();
+  await jobsSearch.search({ q: '“Head, Product”', match: ['title', 'title'], limit: 20 });
+  assert.equal(calls.search[0].q, '"Head, Product"');
+  assert.equal(calls.search[0].matchingStrategy, 'all');
 });
