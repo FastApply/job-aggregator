@@ -69,7 +69,7 @@ async function main() {
     const ids = rows.map((r) => r.id);
     for (let attempt = 1; ; attempt++) {
       try {
-        const r = await q(`DELETE FROM jobs WHERE id = ANY($1::int[]) AND removed_at IS NOT NULL AND index_dirty_at IS NULL`, [ids]);
+        const r = await q(`DELETE FROM jobs WHERE id = ANY($1::bigint[]) AND removed_at IS NOT NULL AND index_dirty_at IS NULL`, [ids]);
         deleted += r.rowCount;
         break;
       } catch (e) {
