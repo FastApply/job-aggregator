@@ -52,7 +52,7 @@ say "=== cycle start ==="
 # The employer map is only needed by SOURCE=simplify, which is not in the default set, so it is
 # rebuilt only when that mode is actually requested. Unconditionally it cost 2+ minutes a cycle
 # casting (raw_data::jsonb)->>'source' across 3.1M unindexed rows for nothing.
-case " ${PROMOTE_SOURCES:-crawled} " in
+case " ${PROMOTE_SOURCES:-crawled boards} " in
   *" simplify "*)
     MAPPED=$(psql "$LOCAL_URL" -X -A -t -c "
       INSERT INTO simplify_employer_map (job_id, ats, slug)
@@ -84,10 +84,14 @@ case " ${PROMOTE_SOURCES:-crawled} " in
     ;;
 esac
 
+# Default sources: 'crawled' (staging companies with live crawled jobs) and 'boards' (the job-less
+# companies map-aggregators-local.js creates from the aggregator pulls; since 2026-12-14 it creates
+# no jobs, so without 'boards' those employers would never reach production's crawler).
+#
 # Fresh checkpoints each cycle so churn at already-promoted employers is picked up — that churn is
 # the entire point of running this repeatedly. OUTBOX_MAX paces against the Meili sync: an unpaced
 # run drove the index 244,562 rows behind and fired a user-facing alert.
-for SRC in ${PROMOTE_SOURCES:-crawled}; do
+for SRC in ${PROMOTE_SOURCES:-crawled boards}; do
   CP="/tmp/promote-cycle-$SRC.checkpoint"
   rm -f "$CP"
   say "--- $SRC ---"

@@ -109,29 +109,8 @@ test('the Meili sync deletes a dirty feed twin from the index instead of indexin
   }
 });
 
-test('the demand crawler does not store a twin of a live ATS row', async () => {
-  const sqls = [];
-  const db = fakeDb([APPLOVIN_ATS]);
-  const query = async (sql, params) => { sqls.push(sql); return db.query(sql, params); };
-  const conn = path.resolve(__dirname, '../src/db/connection.js');
-  const crawl = path.resolve(__dirname, '../src/tasks/demand-crawl.js');
-  const saved = [conn, crawl].map((k) => require.cache[k]);
-  require.cache[conn] = { id: conn, filename: conn, loaded: true, exports: { query, closeDb: async () => {} } };
-  delete require.cache[crawl];
-  try {
-    const { upsertNormalized } = require(crawl);
-    const added = await upsertNormalized({
-      externalId: 'lmcv-123', source: 'liftmycv', atsHint: 'greenhouse', company: 'AppLovin',
-      applyUrl: 'https://job-boards.greenhouse.io/applovin', jobUrl: APPLOVIN_FEED.url,
-      title: 'Business Operations Analyst', location: 'Palo Alto, CA, Toronto',
-    });
-    assert.equal(added, 0);
-    assert.equal(db.calls.length, 1, 'the twin lookup ran (the job was not dropped for another reason)');
-    assert.equal(sqls.filter((s) => /INSERT INTO (jobs|companies)/.test(s)).length, 0, 'nothing written');
-  } finally {
-    [conn, crawl].forEach((k, i) => { if (saved[i]) require.cache[k] = saved[i]; else delete require.cache[k]; });
-  }
-});
+// The demand crawler stores no jobs since 2026-12-14 (employers only), so it cannot store a twin:
+// test/boards-employers-only.test.js covers what it writes.
 
 // Housecall Pro's posting on its own careers page (pref-match loop, 2026-11-30): the feed row
 // #232924217, dated 2026-07-16, was served beside the Greenhouse row #337725973 (2022-06-03).
