@@ -11,7 +11,7 @@ const { parsePostedWindow } = require('../../utils/posted-window');
 const sandboxGuard = require('../../utils/sandbox-guard');
 const { NORDIC_INTERN_SQL } = require('../../utils/nordic-intern');
 const { LATER_TEXT_ATS, NO_TEXT_MARK, hasText, hasTextSql } = require('../../utils/job-text');
-const { isTitleMode, titleTerms, requirements, mustAlternatives, wordPattern } = require('./title-terms');
+const { isTitleMode, titleTerms, requirements, mustAlternatives, stemOf, wordPattern } = require('./title-terms');
 
 // Upper bound on result counts — see countActive. Env-tunable.
 const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
@@ -181,8 +181,12 @@ function buildFilters(filters = {}) {
     if (titleReq.unreadable) clauses.push('1 = 0');
     const inTitle = (words) => {
       if (isPostgres) {
+        // The plain check first: Postgres keeps only 32 compiled patterns and a wide request
+        // has hundreds, so unguarded it recompiled them on every row (13s against 1s on 1.5M
+        // rows). CASE, unlike AND, fixes the order.
+        for (const w of words) params.push(`%${stemOf(w).replace(/[\\%_]/g, '\\$&')}%`);
         params.push(wordPattern(words, '[^[:alnum:]]'));
-        return 'j.title ~* ?';
+        return `CASE WHEN ${words.map(() => 'j.title ILIKE ?').join(' AND ')} THEN j.title ~* ? ELSE false END`;
       }
       params.push(`%${words.join(' ').replace(/[\\%_]/g, '\\$&')}%`);
       return "j.title LIKE ? ESCAPE '\\'";

@@ -174,7 +174,11 @@ prebuilt binding supports. Postgres is unaffected, which is why this went unnoti
 `/api/jobs` takes `q`, `location`, `ats` (comma list), `employment_type`, `experience_level`,
 `work_mode`, `remote`, `remote_worldwide`, `visa`, `company_id`, `posted` (`Nh`/`Nd`/`Nw`/`Nm`),
 `include=description`, and `limit`/`page`/`offset`. `match=title` searches job titles only and
-never drops a word of a role (of, the, and, a, an, for are ignored unless quoted); with it, `must` lists up to three words or phrases the title has to hold. A request reads at most 24 roles, and ten words per role with the `must` words (six at most) counted in. A title search reads at most 1,000 matches per role (fewer past four roles), and `meta.total` counts what that read holds. Counts stop at `SEARCH_COUNT_CAP` (10,000)
+never drops a word of a role (of, the, and, a, an, for are ignored unless quoted); with it, `must` lists up to three words or phrases the title has to hold. A request reads at most 24 roles, and ten words per role with the `must` words (six at most) counted in. A title search reads at most 1,000 matches per role (fewer past four roles), and `meta.total` counts what that read holds. Known limit: when the
+search index cannot answer, the database fallback is rougher: it does not ignore accents
+("developpeur" misses "Développeur"), does not join a title's words ("frontend" misses "Front End")
+and, needing the words as typed for full-text search, can miss a joined spelling.
+`meta.servedBy` says which answered. Counts stop at `SEARCH_COUNT_CAP` (10,000)
 and say so via `meta.totalIsCapped`.
 
 ---

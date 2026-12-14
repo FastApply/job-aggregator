@@ -89,7 +89,8 @@ const queryOf = (parts) => parts.map((p) => (p.quoted ? `"${p.text}"` : p.words.
 /**
  * What a title has to hold for a role. Each requirement lists its alternatives, and each
  * alternative is words in order. Two neighbouring loose words may also be written as one:
- * "front end" is in "Frontend Developer".
+ * "front end" is in "Frontend Developer". That is any neighbours ("headproduct" too), which is
+ * looser than needed and matches nothing real.
  */
 function requirements(parts) {
   return parts.flatMap(({ quoted, words }) => {
@@ -105,13 +106,18 @@ function requirements(parts) {
 
 const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** What every form of a word starts with: the singular and the plural both contain it. */
+function stemOf(word) {
+  if (word.length > 4 && /[^aeiou](y|ies)$/i.test(word)) return word.replace(/(y|ies)$/i, '');
+  if (/(ch|sh|ss|x)es$/i.test(word)) return word.slice(0, -2);
+  if (word.length > 3 && /[^s]s$/i.test(word) && !/^news$/i.test(word)) return word.slice(0, -1);
+  return word;
+}
+
 /** A word as a pattern that takes both its singular and its plural. */
 function eitherNumber(word) {
-  if (word.length > 4 && /[^aeiou](y|ies)$/i.test(word)) return `${escape(word.replace(/(y|ies)$/i, ''))}(y|ies)`;
-  let stem = word;
-  if (/(ch|sh|ss|x)es$/i.test(word)) stem = word.slice(0, -2);
-  else if (word.length > 3 && /[^s]s$/i.test(word) && !/^news$/i.test(word)) stem = word.slice(0, -1);
-  return `${escape(stem)}(e?s)?`;
+  const ies = word.length > 4 && /[^aeiou](y|ies)$/i.test(word);
+  return `${escape(stemOf(word))}${ies ? '(y|ies)' : '(e?s)?'}`;
 }
 
 /** The regular expression for words in order, given the engine's "not part of a word". */
@@ -154,5 +160,5 @@ function titleMatcher({ roles, must }) {
 }
 
 module.exports = {
-  isTitleMode, titleTerms, queryOf, requirements, mustAlternatives, wordPattern, titleMatcher,
+  isTitleMode, titleTerms, queryOf, requirements, mustAlternatives, stemOf, wordPattern, titleMatcher,
 };
