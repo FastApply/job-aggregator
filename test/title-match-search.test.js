@@ -63,13 +63,41 @@ test('title mode with no multi-search gives up to the database, not to one word 
   assert.equal(calls.search.length, 0);
 });
 
-test('must words are required, quoted, on every role', async () => {
+test('must words ride on every role, unquoted so a plural still counts', async () => {
   const calls = stubIndex();
   await jobsSearch.search({ q: 'Head of Product,CPO', match: 'title', must: 'product,"b2b"', limit: 20 });
-  assert.deepEqual(calls.multiSearch[0].map((c) => c.q), [
-    'Head of Product "product" "b2b"',
-    'CPO "product" "b2b"',
-  ]);
+  assert.deepEqual(calls.multiSearch[0].map((c) => c.q), ['Head Product product b2b', 'CPO product b2b']);
+});
+
+test('joining words are not required, so "Head, Product" is reachable', async () => {
+  const calls = stubIndex();
+  await jobsSearch.search({ q: 'head of product', match: 'title', limit: 20 });
+  assert.equal(calls.search[0].q, 'head product');
+  await jobsSearch.search({ q: '"head of product"', match: 'title', limit: 20 });
+  assert.equal(calls.search[1].q, '"head of product"');
+});
+
+test('overlapping roles report only the pages that exist', async () => {
+  const same = Array.from({ length: 30 }, (_, i) => hit(String(i), 'Director of Product'));
+  stubIndex(() => same);
+  const res = await jobsSearch.search({ q: 'Director Product,Product Director', match: 'title', limit: 20 });
+  assert.equal(res.total, 30);
+});
+
+test('past the hit budget every row served is inside the total', async () => {
+  stubIndex((q) => Array.from({ length: 500 }, (_, i) => hit(`${q}-${i}`, q)));
+  const roles = Array.from({ length: 24 }, (_, i) => `role${i}`).join(',');
+  const res = await jobsSearch.search({ q: roles, match: 'title', limit: 200 });
+  assert.equal(res.rows.length, 200);
+  assert.equal(res.total, 24 * Math.floor(4000 / 24));
+});
+
+test('without match=title a search of more than 24 roles still sends them all in its one query', async () => {
+  const calls = stubIndex();
+  meili.multiSearch = async () => { throw new Error('404'); };
+  const roles = Array.from({ length: 30 }, (_, i) => `role${i}`);
+  await jobsSearch.search({ q: roles.join(','), limit: 20 });
+  assert.equal(calls.search[0].q, roles.join(' '));
 });
 
 test('overlapping similar titles are counted once when the whole answer is in hand', async () => {

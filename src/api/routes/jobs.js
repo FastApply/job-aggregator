@@ -86,6 +86,7 @@ function formatJob(row, includeDescription = false) {
  *   match            - title: every word of a role must be in the title, never widened. A role
  *                      in double quotes is an exact phrase.
  *   must ★           - with match=title: words every title must hold, e.g. "product"
+ *   typed            - with match=title: the roles the user typed, for search demand
  *   work_mode ★      - any | remote | hybrid | onsite       (e.g. "remote,hybrid")
  *   employment_type ★ - full-time | part-time | contract | internship | any
  *   location ★       - Free text (e.g. "United States,Canada,United Kingdom")
@@ -128,6 +129,8 @@ router.get('/api/jobs', async (req, res) => {
   // opt-in: the apply paths send neither and search as before.
   if (req.query.match) filters.match = req.query.match;
   if (req.query.must) filters.must = req.query.must;
+  // What the user typed, before the caller added similar titles; search demand records this.
+  if (req.query.typed) filters.typed = req.query.typed;
   if (req.query.work_mode) filters.workMode = req.query.work_mode;
   if (req.query.employment_type) filters.employmentType = req.query.employment_type;
   // Keep postings that state no work mode / employment type when filtering on one (FastApply's

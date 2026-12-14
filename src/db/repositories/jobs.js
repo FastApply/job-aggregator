@@ -115,8 +115,9 @@ function buildFilters(filters = {}) {
     params.push(String(filters.salaryCurrency).toUpperCase());
   }
 
-  // Role / Keywords — use full-text search on Postgres, ILIKE fallback on SQLite
-  if (filters.q) {
+  // Role / Keywords — use full-text search on Postgres, ILIKE fallback on SQLite.
+  // SQLite in title mode is answered by the title clause below alone.
+  if (filters.q && (isPostgres || filters.match !== 'title')) {
     // Support comma-separated role queries: "Senior Developer, technical writer"
     // Each comma-separated term is a separate role query, OR'd together
     const roles = filters.q.split(',').map(r => r.trim()).filter(Boolean);
@@ -171,9 +172,10 @@ function buildFilters(filters = {}) {
   // Title mode (see jobs-search.js): the fallback must not answer from the description. A role in
   // double quotes is one phrase; otherwise every word has to be in the title.
   if (filters.match === 'title') {
+    const joining = /^(of|the|and|a|an|for)$/i;
     const words = (text) => (/^\s*".*"\s*$/.test(text)
       ? [text.replace(/"/g, '').trim()]
-      : text.replace(/"/g, ' ').split(/\s+/)).filter(Boolean);
+      : text.replace(/"/g, ' ').split(/\s+/).filter((w) => !joining.test(w))).filter(Boolean);
     const inTitle = (terms) => terms.map((term) => {
       params.push(`%${term}%`);
       return `j.title ${isPostgres ? 'ILIKE' : 'LIKE'} ?`;
@@ -181,7 +183,16 @@ function buildFilters(filters = {}) {
     const roles = String(filters.q || '').split(',').map(words).filter((t) => t.length);
     if (roles.length) clauses.push(`(${roles.map((t) => `(${inTitle(t)})`).join(' OR ')})`);
     const must = String(filters.must || '').split(',').map((w) => w.replace(/"/g, '').trim()).filter(Boolean);
-    if (must.length) clauses.push(`(${inTitle(must)})`);
+    // A `must` word is a whole word (or its plural): "AI" is not in "Retail".
+    for (const word of must) {
+      if (isPostgres) {
+        const literal = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        params.push(`(^|[^[:alnum:]])${literal}s?($|[^[:alnum:]])`);
+        clauses.push('j.title ~* ?');
+      } else {
+        clauses.push(inTitle([word]));
+      }
+    }
   }
 
   // Helper: normalize a filter that may be string | array | comma-separated string

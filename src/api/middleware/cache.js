@@ -25,7 +25,8 @@ function cacheMiddleware(ttlSeconds = 60) {
     if (path.startsWith('/api/jobs')) {
       const hasFilters = req.query.q || req.query.visa || req.query.remote ||
         req.query.experience_level || req.query.work_mode || req.query.location ||
-        req.query.employment_type || req.query.company_id || req.query.ats;
+        req.query.employment_type || req.query.company_id || req.query.ats ||
+        req.query.must;
       if (hasFilters) return next();
     }
 
