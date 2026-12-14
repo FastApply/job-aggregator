@@ -192,16 +192,13 @@ test('a must entry of two words stays together', async () => {
   assert.deepEqual(res.rows.map((r) => r.title), ['Machine Learning Engineer']);
 });
 
-test('one broad title keeps the index count and pages past the first read', async () => {
+test('one broad title serves a fixed read: same total and order on every page', async () => {
   const all = Array.from({ length: 3000 }, (_, i) => hit(String(i), 'Software Engineer'));
-  stubIndex();
-  meili.multiSearch = async (queries) => queries.map((query) => ({
-    hits: all.slice(0, query.limit), estimatedTotalHits: all.length,
-  }));
-  const first = await jobsSearch.search({ q: 'software engineer', match: 'title', limit: 20 });
-  assert.equal(first.total, 3000);
-  const deep = await jobsSearch.search({ q: 'software engineer', match: 'title', limit: 20, offset: 2500 });
-  assert.equal(deep.rows.length, 20);
+  const calls = stubIndex(() => all);
+  const page = (offset) => jobsSearch.search({ q: 'software engineer', match: 'title', limit: 20, offset });
+  assert.equal((await page(0)).total, 1000);
+  assert.equal((await page(980)).rows.length, 20);
+  assert.equal(calls.multiSearch.length, 2, 'one read per request');
 });
 
 test('a q with no word in it finds nothing', async () => {
@@ -213,15 +210,20 @@ test('a q with no word in it finds nothing', async () => {
   assert.equal(calls.multiSearch.length + calls.search.length, 0);
 });
 
-test('lookalikes do not leave a promised page empty', async () => {
-  const all = [
-    ...Array.from({ length: 100 }, (_, i) => hit(String(i), 'Product Manager')),
-    ...Array.from({ length: 1500 }, (_, i) => hit(String(100 + i), 'Production Operator')),
-  ];
-  stubIndex(() => all);
-  const page = (offset) => jobsSearch.search({ q: 'product', match: 'title', limit: 20, offset });
-  assert.equal((await page(80)).rows.length, 20);
-  assert.equal((await page(80)).total, 100);
+test('every page the total promises is full, with lookalikes and two titles, none repeated', async () => {
+  const many = (title, n, from) => Array.from({ length: n }, (_, i) => hit(`${from + i}`, title));
+  stubIndex((q) => (q === 'product lead'
+    ? [...many('Product Lead', 3, 0), ...many('Product Leader', 600, 100), ...many('Product Lead', 200, 1000)]
+    : [...many('Head of Product', 100, 2000), ...many('Head of Production', 900, 3000)]));
+  const seen = [];
+  const first = await jobsSearch.search({ q: 'head of product,product lead', match: 'title', limit: 50 });
+  for (let offset = 0; offset < first.total; offset += 50) {
+    const res = await jobsSearch.search({ q: 'head of product,product lead', match: 'title', limit: 50, offset });
+    assert.equal(res.total, first.total);
+    seen.push(...res.rows.map((r) => r.id));
+  }
+  assert.equal(seen.length, first.total);
+  assert.equal(new Set(seen).size, seen.length);
 });
 
 test('a must of two words also matches them written as one', async () => {

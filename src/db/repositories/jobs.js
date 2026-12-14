@@ -11,7 +11,7 @@ const { parsePostedWindow } = require('../../utils/posted-window');
 const sandboxGuard = require('../../utils/sandbox-guard');
 const { NORDIC_INTERN_SQL } = require('../../utils/nordic-intern');
 const { LATER_TEXT_ATS, NO_TEXT_MARK, hasText, hasTextSql } = require('../../utils/job-text');
-const { isTitleMode, titleTerms, requirements, wordPattern } = require('./title-terms');
+const { isTitleMode, titleTerms, requirements, mustAlternatives, wordPattern } = require('./title-terms');
 
 // Upper bound on result counts — see countActive. Env-tunable.
 const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
@@ -190,7 +190,7 @@ function buildFilters(filters = {}) {
     const anyOf = (alternatives) => `(${alternatives.map(inTitle).join(' OR ')})`;
     const roles = titleReq.roles.map((parts) => `(${requirements(parts).map(anyOf).join(' AND ')})`);
     if (roles.length) clauses.push(`(${roles.join(' OR ')})`);
-    for (const words of titleReq.must) clauses.push(inTitle(words));
+    for (const words of titleReq.must) clauses.push(anyOf(mustAlternatives(words)));
   }
 
   // Helper: normalize a filter that may be string | array | comma-separated string

@@ -636,16 +636,17 @@ function titleQueries({ roles, must }) {
  * dropped back to seeing one role, which is the symptom this exists to remove.
  *
  * Past the budget the request keeps the old single-query behaviour: imperfect, but exactly what
- * production served before, and never an EMPTY page at a depth the total says exists. Title mode
- * (`match=title`) caps the depth instead: the one-query fallback would drop words.
+ * production served before, and never an EMPTY page at a depth the total says exists.
  */
 const MULTI_ROLE_HIT_BUDGET = 4000;
 
-/** How deep title mode reads each role at the least (bounded by the budget above). */
-const TITLE_MIN_DEPTH = 100;
-
-/** Where it reads again when a role filled that: the total is then what can really be served. */
-const TITLE_FULL_DEPTH = 500;
+/**
+ * Title mode (`match=title`) reads each role this deep on EVERY page, one role or many (less when
+ * the budget above is shared by more than four). Hits are dropped and interleaved after the read,
+ * so a depth that moved with the page would reorder the list between pages. The total is what this
+ * read holds: a title with more matches than this serves only these.
+ */
+const TITLE_DEPTH = 1000;
 
 /** Deepest single-query window read from the top so the page can be deduped by URL. */
 const SINGLE_DEDUPE_DEPTH = 1000;
@@ -762,14 +763,12 @@ function mergeFacets(results) {
  */
 async function searchMultiRole(roles, base, { limit, offset, filters, terms }) {
   const titleOnly = isTitleMode(filters);
-  // Title mode reads at least this far down each role, so the total it reports is usually exact.
-  let depth = titleOnly ? Math.max(offset + limit, TITLE_MIN_DEPTH) : offset + limit;
   // Past the budget the default search falls back to one query holding every word, which drops
-  // words. Title mode may not, so it stops paging at the depth the budget allows instead. One
-  // title has no other to share with, and pages as far as any search does.
-  if (!titleOnly && depth * roles.length > MULTI_ROLE_HIT_BUDGET) return null;
-  const maxDepth = roles.length === 1 ? COUNT_CAP : Math.floor(MULTI_ROLE_HIT_BUDGET / roles.length);
-  if (titleOnly) depth = Math.min(depth, maxDepth);
+  // words. Title mode may not; its depth is fixed (see TITLE_DEPTH).
+  if (!titleOnly && (offset + limit) * roles.length > MULTI_ROLE_HIT_BUDGET) return null;
+  const depth = titleOnly
+    ? Math.min(TITLE_DEPTH, Math.floor(MULTI_ROLE_HIT_BUDGET / roles.length))
+    : offset + limit;
   // No `facets` per sub-query. /api/facets serves the board's facet counts from its own
   // zero-query search (loadFacets -> jobsSearch.facets), and the route reads only rows, total
   // and totalIsCapped off this result — the facetDistribution a search computes is returned and
@@ -789,24 +788,6 @@ async function searchMultiRole(roles, base, { limit, offset, filters, terms }) {
   let results;
   try {
     results = await meili.multiSearch(queriesAt(depth));
-    // Similar titles overlap heavily, so a sum of per-role counts promises pages that do not
-    // exist. Read further and count what is really there. A broad search (a role filling
-    // TITLE_MIN_DEPTH) therefore reads the index twice, which doubles its load for that request.
-    // The margin past the page covers hits the title check will drop.
-    const full = Math.min(maxDepth, Math.max(offset + limit + TITLE_MIN_DEPTH, TITLE_FULL_DEPTH));
-    if (titleOnly && results && depth < full && results.some((r) => (((r && r.hits) || []).length >= depth))) {
-      depth = full;
-      results = await meili.multiSearch(queriesAt(depth));
-    }
-    // Lookalikes ("Production" for "product") are dropped after the read. Keep reading until
-    // this page and one more row are found, so a page the total promised is not empty.
-    const holds = titleOnly ? titleMatcher(terms) : null;
-    const found = () => interleaveByRole(results.map((r) => ((r && r.hits) || []).filter((h) => holds(h.title))));
-    const filled = () => results.some((r) => (((r && r.hits) || []).length >= depth));
-    while (titleOnly && results && depth < maxDepth && filled() && found().length <= offset + limit) {
-      depth = Math.min(maxDepth, depth * 2);
-      results = await meili.multiSearch(queriesAt(depth));
-    }
   } catch (err) {
     // An index too old to have /multi-search answers 404, which `call` raises. Let the caller
     // use the single-query path instead of letting this reach search()'s catch, which would
@@ -858,13 +839,7 @@ async function searchMultiRole(roles, base, { limit, offset, filters, terms }) {
     (n, r) => n + ((r && (r.estimatedTotalHits ?? r.totalHits)) || 0),
     0
   );
-  // What was read is what there is, unless one title filled the read and this page: then the
-  // index knows of more, and its count, cut by the share that held, keeps them reachable.
-  if (titleOnly) {
-    const read = results[0].hits.length;
-    const more = roles.length === 1 && read >= depth && merged.length > offset + limit;
-    total = more ? Math.max(merged.length, Math.floor((total * merged.length) / read)) : merged.length;
-  }
+  if (titleOnly) total = merged.length;
 
   return {
     hits: merged.slice(offset, offset + limit),

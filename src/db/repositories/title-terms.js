@@ -1,9 +1,10 @@
 'use strict';
 /**
  * How a title-mode request (`match=title`) is read, shared by the search index and the database
- * fallback so both ask for the same words, within the same limits: every word of a role is a whole
- * word of the title, plural or not. "product" is not in "Production". Only the index path also
- * ignores accents.
+ * fallback so both ask for the same words within the same limits. On the index path every word of
+ * a role is a whole word of the title, plural or not ("product" is not in "Production"). The
+ * fallback is rougher: it keeps accents, does not join a title's neighbouring words, and on
+ * SQLite matches substrings.
  */
 
 /** Joining words a title may leave out: "Head, Product" is a Head of Product. */
@@ -119,6 +120,9 @@ function wordPattern(words, notWord) {
   return spaced ? `(^|${notWord})${literal}($|${notWord})` : literal;
 }
 
+/** A required word or phrase, and the same written as one: "full stack" is also "fullstack". */
+const mustAlternatives = (words) => (words.length > 1 ? [words, [words.join('')]] : [words]);
+
 /** Latin accents and Arabic vowel and hamza marks off, lower case, as the index reads them. */
 const UNDECOMPOSED = { '\u0142': 'l', '\u00f8': 'o', '\u0111': 'd', '\u00df': 'ss' };
 const fold = (text) => String(text || '').normalize('NFD')
@@ -129,23 +133,23 @@ const fold = (text) => String(text || '').normalize('NFD')
 
 /** A check for one title against the request. */
 function titleMatcher({ roles, must }) {
+  // A phrase is read in the title alone; a single word also in its neighbouring words joined.
   const test = (words) => {
     const re = new RegExp(wordPattern(words.map(fold), '[^\\p{L}\\p{M}\\p{N}]'), 'u');
-    return (title) => re.test(title);
+    return ({ title, joined }) => re.test(words.length > 1 ? title : joined);
   };
-  // "full stack" is also "fullstack".
-  const needed = must.map((words) => (words.length > 1 ? [test(words), test([words.join('')])] : [test(words)]));
+  const needed = must.map((words) => mustAlternatives(words).map(test));
   const anyOf = roles.map((parts) => requirements(parts).map((alternatives) => alternatives.map(test)));
   return (title) => {
     const folded = fold(title);
     // Neighbouring words read as one too: "Front-End" and "Front End" hold "frontend".
     const words = wordsOf(folded);
-    const text = [folded, ...words.slice(1).map((w, i) => words[i] + w)].join(' | ');
+    const text = { title: folded, joined: [folded, ...words.slice(1).map((w, i) => words[i] + w)].join(' | ') };
     const holds = (alternatives) => alternatives.some((t) => t(text));
     return needed.every(holds) && (!anyOf.length || anyOf.some((all) => all.every(holds)));
   };
 }
 
 module.exports = {
-  isTitleMode, titleTerms, queryOf, requirements, wordPattern, titleMatcher,
+  isTitleMode, titleTerms, queryOf, requirements, mustAlternatives, wordPattern, titleMatcher,
 };
