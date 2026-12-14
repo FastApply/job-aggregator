@@ -67,6 +67,14 @@ function formatJob(row, includeDescription = false) {
       domain: row.employer_domain || row.domain,
       ats_slug: row.ats_slug,
       logo_url: row.logo_url || row.employer_logo_url || null,
+      // Company facts from the job boards (owner's decision 2026-12-14; migrations/0029). Null
+      // when unknown or when the response was not hydrated.
+      size: row.employer_facts?.size_bucket ?? null,
+      headcount: row.employer_facts?.headcount ?? null,
+      industry: row.employer_facts?.industry ?? null,
+      h1b_sponsor: row.employer_facts?.h1b_sponsor ?? null,
+      funding_stage: row.employer_facts?.funding_stage ?? null,
+      funding_total_usd: row.employer_facts?.funding_total_usd ?? null,
     },
   };
   if (includeDescription) {

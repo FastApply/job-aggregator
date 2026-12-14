@@ -15,17 +15,24 @@ const logger = require('../../logger');
 
 const TIMEOUT_MS = 2000;
 
-/** company ids -> Map(company_id -> { employer_id, name, domain, logo_url }). */
+// Company facts (migrations/0029, src/utils/company-facts.js). Read out of to_jsonb(e) rather than
+// as columns, so this query works before the migration is applied (they come back null) instead
+// of failing and dropping every employer field from the response.
+const FACTS = ['size_bucket', 'headcount', 'industry', 'h1b_sponsor', 'funding_stage', 'funding_total_usd'];
+
+/** company ids -> Map(company_id -> { employer_id, name, domain, logo_url, facts: {...} }). */
 async function employersForCompanies(companyIds) {
   const ids = [...new Set(companyIds.filter((id) => id != null).map(Number))].filter(Number.isFinite);
   if (!ids.length || !isPostgres) return new Map();
   try {
     const { rows } = await queryWithTimeout(
-      `SELECT c.id AS company_id, e.id AS employer_id, e.display_name, e.domain, e.logo_url
+      `SELECT c.id AS company_id, e.id AS employer_id, e.display_name, e.domain, e.logo_url,
+              jsonb_build_object(${FACTS.map((f) => `'${f}', to_jsonb(e) -> '${f}'`).join(', ')}) AS facts
          FROM companies c JOIN employers e ON e.id = c.employer_id
         WHERE c.id = ANY(?::int[])`, [ids], TIMEOUT_MS);
     return new Map(rows.map((r) => [Number(r.company_id),
-      { employer_id: r.employer_id, name: r.display_name || null, domain: r.domain || null, logo_url: r.logo_url || null }]));
+      { employer_id: r.employer_id, name: r.display_name || null, domain: r.domain || null, logo_url: r.logo_url || null,
+        facts: Object.fromEntries(FACTS.map((f) => [f, r.facts?.[f] ?? null])) }]));
   } catch (e) {
     logger.warn({ err: e.message, boards: ids.length }, 'employer lookup failed; answering with board fields');
     return new Map();
@@ -33,7 +40,7 @@ async function employersForCompanies(companyIds) {
 }
 
 /**
- * Add employer_id / employer_name / employer_domain / employer_logo_url to rows that carry a
+ * Add employer_id / employer_name / employer_domain / employer_logo_url / employer_facts to rows that carry a
  * company id (in `idKey`). Mutates and returns rows. formatJob reads these fields.
  */
 async function withEmployers(rows, { idKey = 'company_id' } = {}) {
@@ -46,8 +53,9 @@ async function withEmployers(rows, { idKey = 'company_id' } = {}) {
     r.employer_name = e.name;
     r.employer_domain = e.domain;
     r.employer_logo_url = e.logo_url;
+    r.employer_facts = e.facts || null;
   }
   return rows;
 }
 
-module.exports = { employersForCompanies, withEmployers };
+module.exports = { employersForCompanies, withEmployers, FACTS };
