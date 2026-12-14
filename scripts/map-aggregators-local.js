@@ -34,6 +34,7 @@ const { Pool } = require('pg');
 const { realCompanyNameSql } = require('../src/utils/aggregator-fields');
 const { SUPPORTED_ATS } = require('../src/utils/supported-ats');
 const { boardFromUrl, HOST_SQL_REGEX } = require('../src/utils/new-ats-urls');
+const { scaleJobsBoard } = require('../src/utils/scalejobs-board');
 
 const DB = process.env.DB || 'postgres://codev@localhost:5432/jobs_local';
 {
@@ -70,6 +71,9 @@ const FIELDS = {
   liftmycv:   { url: "payload->>'jobUrl'", title: "payload->>'role'", company: "payload->>'company'", location: "payload->>'location'", desc: "coalesce(payload->>'description', payload->>'formattedDescription')", posted: TS("payload->>'jobCreatedAt'"), workplace: "lower(payload->>'workplaceType')", etype: 'NULL', smin: 'NULL', smax: 'NULL', scur: 'NULL' },
   wonsulting: { url: "payload->>'apply_url'", title: "payload->>'job_title'", company: "payload->>'company'", location: "payload->>'location'", desc: "payload->>'description'", posted: TS("payload->>'posted_at'"), workplace: "lower(payload->>'work_setting')", etype: "payload->>'job_type'", smin: "payload->>'min_salary'", smax: "payload->>'max_salary'", scur: "'USD'" },
   jobhose:    { url: "payload->>'url'", title: "payload->>'title'", company: "payload->>'organization'", location: "coalesce(payload#>>'{jobLocations,0,city}', payload#>>'{locationsAltRaw,0}')", desc: "coalesce(payload->>'descriptionHtml', payload->>'descriptionText')", posted: TS("payload->>'datePosted'"), workplace: "lower(payload->>'aiWorkArrangement')", etype: "payload->>'employmentType'", smin: "payload->>'aiSalaryAnnualMin'", smax: "payload->>'aiSalaryAnnualMax'", scur: "payload->>'aiSalaryCurrency'" },
+  // scale.jobs (Jobhose's 2026-12 host): the URL is a hiringcafe.com redirect, so the board comes from
+  // the externalId (agg_raw.ext_id) in mapScaleJobs below, not from the URL rules.
+  scalejobs:  { url: "payload->>'url'", title: "payload->>'title'", company: "payload->>'organization'", location: "coalesce(payload#>>'{jobLocations,0,city}', payload#>>'{locationsAltRaw,0}')", desc: "coalesce(payload->>'descriptionHtml', payload->>'descriptionText')", posted: TS("payload->>'datePosted'"), workplace: "lower(payload->>'aiWorkArrangement')", etype: "payload->>'employmentType'", smin: "payload->>'aiSalaryAnnualMin'", smax: "payload->>'aiSalaryAnnualMax'", scur: "payload->>'aiSalaryCurrency'" },
   jobloo:     { url: "coalesce(payload->>'applyUrl', payload->>'hostedUrl')", title: "payload->>'title'", company: "payload->>'company'", location: "payload->>'location'", desc: "coalesce(payload->>'description', payload->>'descriptionBody')", posted: TS("payload->>'createdAt'"), workplace: "lower(payload->>'workplaceType')", etype: "payload->>'commitmentType'", smin: 'NULL', smax: 'NULL', scur: 'NULL' },
   resumly:    { url: "payload->>'url'", title: "payload->>'title'", company: "payload->>'organization'", location: "payload#>>'{locations_derived,0}'", desc: "payload->>'description'", posted: TS("payload->>'date_posted'"), workplace: "lower(payload->>'ai_work_arrangement')", etype: "payload->>'employment_type'", smin: 'NULL', smax: 'NULL', scur: 'NULL' },
   trueup:     { url: "payload->>'url'", title: "payload->>'title'", company: "payload->>'company_name'", location: "payload->>'location'", desc: "payload->>'business_description_short'", posted: TS("payload->>'updated_at_timestamp'"), workplace: 'NULL', etype: 'NULL', smin: "payload->>'salary_range_min'", smax: "payload->>'salary_range_max'", scur: "'USD'" },
@@ -260,6 +264,37 @@ async function mapNewPlatforms() {
   console.log(`  new platforms: ${n(rows.length)} candidate URLs, ${n(up.rowCount)} rows re-pointed to ${n(new Set(hits.map((h) => h[1] + '/' + h[2])).size)} boards`);
 }
 
+/**
+ * scale.jobs rows: each externalId names its board ("ext:ashby___sentradel___<job id>"), while the
+ * URL is a hiringcafe.com redirect the rules above file under 'direct'. Translated once per board
+ * (src/utils/scalejobs-board.js); a row it cannot place stays 'direct' and the gate drops it. The
+ * board's career URL goes into agg_newats for the platforms CAREER_CASE does not know (paycom, ...).
+ */
+async function mapScaleJobs() {
+  // The board part: everything before the last "___" (the job id).
+  const PREFIX = "left(ext_id, length(ext_id) - length(reverse(split_part(reverse(ext_id), '___', 1))) - 3)";
+  const { rows } = await q(`SELECT DISTINCT ${PREFIX} AS prefix FROM agg_mapped WHERE source = 'scalejobs' AND ext_id LIKE 'ext:%\\_\\_\\_%'`);
+  if (!rows.length) return;
+  const hits = [];
+  for (const { prefix } of rows) {
+    const b = scaleJobsBoard(`${prefix}___x`);
+    if (b) hits.push([prefix, b.ats, b.slug, b.careerUrl]);
+  }
+  await q('DROP TABLE IF EXISTS agg_scalejobs');
+  await q('CREATE UNLOGGED TABLE agg_scalejobs (prefix text PRIMARY KEY, ats text, slug text, career_url text)');
+  for (let i = 0; i < hits.length; i += 5000) {
+    const part = hits.slice(i, i + 5000);
+    await q(`INSERT INTO agg_scalejobs SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) ON CONFLICT DO NOTHING`,
+      [part.map((h) => h[0]), part.map((h) => h[1]), part.map((h) => h[2]), part.map((h) => h[3])]);
+    await q(`INSERT INTO agg_newats (url, ats, slug, career_url, board_slug)
+             SELECT 'scalejobs:' || a || '|' || s, a, s, c, s FROM unnest($1::text[], $2::text[], $3::text[]) AS v(a, s, c)
+             ON CONFLICT (url) DO NOTHING`, [part.map((h) => h[1]), part.map((h) => h[2]), part.map((h) => h[3])]);
+  }
+  const up = await q(`UPDATE agg_mapped m SET ats = x.ats, slug = x.slug FROM agg_scalejobs x
+                       WHERE m.source = 'scalejobs' AND ${PREFIX.replace(/ext_id/g, 'm.ext_id')} = x.prefix`);
+  console.log(`  scale.jobs: ${n(rows.length)} board ids, ${n(hits.length)} on platforms we can name, ${n(up.rowCount)} rows placed`);
+}
+
 async function main() {
   const sources = Object.keys(FIELDS).filter((s) => !SOURCES.length || SOURCES.includes(s));
   console.log(`${APPLY ? 'APPLY' : 'SHADOW'} | sources: ${sources.join(', ')} |${SINCE ? ` pulled since ${SINCE} |` : ''} ${STALE_MONTHS ? `skipping postings older than ${STALE_MONTHS} months` : 'keeping every posting'}\n`);
@@ -282,6 +317,7 @@ async function main() {
     SELECT b.*, coalesce(ats_override, ${ATS_CASE}) AS ats, NULL::text AS slug FROM b`);
   await q(`UPDATE agg_mapped SET slug = coalesce(slug_override, ${SLUG_CASE}) WHERE ats IS NOT NULL`);
   await mapNewPlatforms();
+  await mapScaleJobs();
   if (STALE_MONTHS > 0) {
     await q(`DELETE FROM agg_mapped WHERE posted_at IS NOT NULL AND posted_at < now() - interval '${STALE_MONTHS} months'`);
   }
