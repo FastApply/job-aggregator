@@ -23,12 +23,14 @@ test('a sync with no type or date keeps the stored ones; a sync with new ones re
   try {
     await migrate();
     const c = await companiesRepo.createFromCrawl({ ats: 'workday', atsSlug: 'pjtpartners', origin: 'crawl' });
+    // Long enough to count as job text (utils/job-text.js): a shorter stub is stored as none.
+    const description = '<p>Manage enterprise risk for the corporate finance team.</p>';
     const row = (over) => ({
       external_id: 'workday_R0003304',
       title: 'Risk Manager - Corporate',
       url: 'https://pjtpartners.wd1.myworkdayjobs.com/Careers/job/New-York/Risk-Manager---Corporate_R0003304',
       location: 'New York',
-      description: '<p>Risk Manager</p>',
+      description,
       employment_type: 'Full time',
       posted_at: '2026-03-26',
       ...over,
@@ -39,7 +41,7 @@ test('a sync with no type or date keeps the stored ones; a sync with new ones re
     let { rows } = await query('SELECT employment_type, posted_at, description FROM jobs');
     assert.equal(rows[0].employment_type, 'Full-time');
     assert.equal(String(rows[0].posted_at).slice(0, 10), '2026-03-26');
-    assert.equal(rows[0].description, '<p>Risk Manager</p>');
+    assert.equal(rows[0].description, description);
     // A real change still lands.
     await jobsRepo.syncForCompany(c.id, 'workday', [row({ employment_type: 'Part time', posted_at: '2026-11-12' })]);
     ({ rows } = await query('SELECT employment_type, posted_at FROM jobs'));
