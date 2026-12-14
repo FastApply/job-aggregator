@@ -38,6 +38,8 @@ const SUPPORTED_ATS = new Set([
   'trinet', 'hireology', 'hirehive', 'deel', 'join', 'werecruit', 'softgarden', 'firststage', 'gohire',
   'hiringthing', 'trakstar', 'freshteam', 'hirebridge', 'pageup', 'paradox', 'phenompeople', 'applicantpro',
   'isolved', 'hibob', 'paycor', 'dover', 'polymer', 'recooty', 'harri', 'talentreef', 'csod',
+  // 2026-12-14. {tenant}.ripplehire.com career sites (Indian enterprises); crawl only, no apply adapter.
+  'ripplehire',
 ]);
 
 // Labels third-party feeds use for a platform we already have an adapter for. Deliberately
