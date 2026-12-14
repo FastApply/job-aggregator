@@ -84,6 +84,8 @@ async function ensureCompany(companyData) {
   return inserted[0]?.id || null;
 }
 
+const { descriptionSha1 } = require('../enrich/description-hash');
+
 async function upsertJob(job, companyId) {
   const location = buildLocation(job);
   const description = buildDescription(job);
@@ -107,11 +109,11 @@ async function upsertJob(job, companyId) {
       id, external_id, company_id, ats, title, department, location,
       workplace_type, employment_type,
       salary_min, salary_max, salary_currency, salary_interval,
-      description, url, posted_at, raw_data,
+      description, description_sha1, url, posted_at, raw_data,
       visa_sponsorship, experience_level, is_remote, remote_worldwide,
       first_seen_at, last_seen_at
     )
-    VALUES (${ID_SQL}, ?, ?, 'workable', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+    VALUES (${ID_SQL}, ?, ?, 'workable', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
     ON CONFLICT(external_id, company_id) DO UPDATE SET
       title = EXCLUDED.title,
       department = EXCLUDED.department,
@@ -124,6 +126,13 @@ async function upsertJob(job, companyId) {
       description = CASE WHEN EXCLUDED.description IS NOT NULL
                           AND EXCLUDED.description IS DISTINCT FROM jobs.description
                          THEN EXCLUDED.description ELSE jobs.description END,
+      -- The text's hash goes with it: every enrichment lane finds texts by description_sha1,
+      -- so a text stored without one is never enriched (2026-12-14: ~500 a day from here).
+      -- A changed text drops the old enrichment, as in syncForCompany (jobs.js).
+      description_sha1 = COALESCE(EXCLUDED.description_sha1, jobs.description_sha1),
+      enriched_at = CASE WHEN EXCLUDED.description_sha1 IS DISTINCT FROM jobs.description_sha1
+                          AND EXCLUDED.description_sha1 IS NOT NULL AND jobs.description_sha1 IS NOT NULL
+                         THEN NULL ELSE jobs.enriched_at END,
       url = EXCLUDED.url,
       posted_at = EXCLUDED.posted_at,
       raw_data = CASE WHEN EXCLUDED.raw_data IS DISTINCT FROM jobs.raw_data
@@ -141,6 +150,7 @@ async function upsertJob(job, companyId) {
       mapEmploymentType(job.employmentType),
       null, null, null, null, // salary fields — not in marketplace API
       description,
+      description ? descriptionSha1(description) : null,
       job.url,
       job.created || null,
       JSON.stringify(job),

@@ -22,11 +22,31 @@
  *
  * embed(texts) -> Promise<number[][]> (unit vectors not required). Without it, steps 1-2 run and
  * every other name seen at least minSeen times becomes a skill of its own (no merging by meaning).
+ * vectorCache (a Map, optional) keeps unit vectors across calls: the lane builds the vocabulary once
+ * per chunk of texts and must not reload 100k skill vectors each time. Similarity search runs in
+ * worker threads (src/enrich/nearest.js; `threads`, default VOCAB_THREADS or up to 4).
  */
 const { normalize, buildIndex } = require('./skill-map');
+const { pack, nearestMany } = require('./nearest');
 
 const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
 const unit = (v) => { const n = Math.hypot(...v) || 1; return Float32Array.from(v, (x) => x / n); };
+const escoText = (e) => [e.labels?.en || e.label, ...((e.alt_labels?.en) || []).slice(0, 4)].join('; ');
+
+/** Unit vectors for texts, through the cache when one is given (only uncached texts are embedded). */
+async function unitVectors(embed, texts, cache) {
+  if (!cache) return (await embed(texts)).map(unit);
+  const miss = [...new Set(texts.filter((t) => !cache.has(t)))];
+  if (miss.length) (await embed(miss)).forEach((v, i) => cache.set(miss[i], unit(v)));
+  return texts.map((t) => cache.get(t));
+}
+
+/** For each vector in `vecs`, the closest of `against`: { at, sim } arrays (worker threads). */
+async function nearestAll(vecs, against, threads) {
+  const dims = (vecs[0] || against[0] || []).length;
+  return nearestMany(pack(vecs, dims), pack(against, dims), { dims, count: vecs.length, rows: against.length, threads });
+}
+
 function nearest(vec, vecs) {
   let best = -1, at = -1;
   for (let i = 0; i < vecs.length; i++) { const d = dot(vec, vecs[i]); if (d > best) { best = d; at = i; } }
@@ -66,7 +86,7 @@ async function collectNames(q, { batch = 5000, shas = null } = {}) {
 }
 
 async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, mergeSim = 0.92, escoSim = 0.88, occSim = 0.85,
-  shas = null, log = () => {} } = {}) {
+  shas = null, vectorCache = null, threads, log = () => {} } = {}) {
   // shas = an incremental pass over new results only: their counts ADD to the stored ones.
   const incremental = !!shas;
   const names = await collectNames(q, { shas });
@@ -120,32 +140,42 @@ async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, me
 
   if (embed && forEmbedding.length) {
     log(`embedding ${forEmbedding.length} names and ${esco.length} ESCO skills`);
-    const escoVecs = (await embed(esco.map((e) => [e.labels?.en || e.label, ...((e.alt_labels?.en) || []).slice(0, 4)].join('; ')))).map(unit);
+    const escoVecs = await unitVectors(embed, esco.map(escoText), vectorCache);
     const known = [...byKey.values()];
-    const knownVecs = (await embed(known.map((s) => s.name))).map(unit);
-    const nameVecs = (await embed(forEmbedding.map(([, v]) => v.example))).map(unit);
-    forEmbedding.forEach(([key, v], i) => {
-      const near = nearest(nameVecs[i], knownVecs);
-      if (near.at >= 0 && near.sim >= mergeSim) {
+    const knownVecs = await unitVectors(embed, known.map((s) => s.name), vectorCache);
+    const nameVecs = await unitVectors(embed, forEmbedding.map(([, v]) => v.example), vectorCache);
+    // Closest known skill and closest ESCO skill for every name at once (worker threads). Skills
+    // founded during this pass are checked below, so a later variant still merges into them: the
+    // result equals one loop over the growing list (ties keep the earlier skill).
+    const nearKnown = await nearestAll(nameVecs, knownVecs, threads);
+    const nearEsco = await nearestAll(nameVecs, escoVecs, threads);
+    const founded = [], foundedVecs = [];
+    for (let i = 0; i < forEmbedding.length; i++) {
+      if (i % 500 === 499) await new Promise(setImmediate);
+      const [key, v] = forEmbedding[i];
+      let near = { skill: nearKnown.at[i] >= 0 ? known[nearKnown.at[i]] : null, sim: nearKnown.sim[i] };
+      const f = nearest(nameVecs[i], foundedVecs);
+      if (f.at >= 0 && (!near.skill || f.sim > near.sim)) near = { skill: founded[f.at], sim: f.sim };
+      if (near.skill && near.sim >= mergeSim) {
         totals.merged++;
-        if (totals.samples.merged.length < 20) totals.samples.merged.push(`${v.example} -> ${known[near.at].name} (${near.sim.toFixed(2)})`);
-        nameRows.set(key, { ...v, skill: known[near.at], method: 'embedding', similarity: near.sim });
-        return;
+        if (totals.samples.merged.length < 20) totals.samples.merged.push(`${v.example} -> ${near.skill.name} (${near.sim.toFixed(2)})`);
+        nameRows.set(key, { ...v, skill: near.skill, method: 'embedding', similarity: near.sim });
+        continue;
       }
-      const e = nearest(nameVecs[i], escoVecs);
-      const linked = e.sim >= escoSim ? esco[e.at] : null;
+      const e = { at: nearEsco.at[i], sim: nearEsco.sim[i] };
+      const linked = e.at >= 0 && e.sim >= escoSim ? esco[e.at] : null;
       if ((v.total ?? v.seen) < minSeen && !(linked && byEsco.get(linked.id))) {
         totals.rare++;
         nameRows.set(key, { ...v, skill: null, method: null });
-        return;
+        continue;
       }
       // A name close to an ESCO skill another of our skills already links to joins that skill.
       const s = (linked && byEsco.get(linked.id)) || createSkill(v.example, key, linked ? linked.id : null, linked ? e.sim : null, v.seen);
-      if (s.isNew && s.name_key === key) { totals.created++; known.push(s); knownVecs.push(nameVecs[i]); }
+      if (s.isNew && s.name_key === key) { totals.created++; founded.push(s); foundedVecs.push(nameVecs[i]); }
       else totals.merged++;
       if (linked) { totals.escoLinked++; if (totals.samples.linked.length < 20) totals.samples.linked.push(`${v.example} -> ${linked.label} (${e.sim.toFixed(2)})`); }
       nameRows.set(key, { ...v, skill: s, method: 'embedding', similarity: linked ? e.sim : null });
-    });
+    }
   } else {
     // No embeddings: variants cannot be merged by meaning, but a name seen often enough is still
     // a skill of its own (merges can follow when embeddings are available).
@@ -168,11 +198,12 @@ async function buildVocabulary(q, { embed = null, apply = false, minSeen = 2, me
     occPending.push([key, v]);
   }
   if (embed && occPending.length) {
-    const occVecs = (await embed(escoOcc.map((e) => [e.labels?.en || e.label, ...((e.alt_labels?.en) || []).slice(0, 4)].join('; ')))).map(unit);
-    const vecs = (await embed(occPending.map(([, v]) => v.example))).map(unit);
+    const occVecs = await unitVectors(embed, escoOcc.map(escoText), vectorCache);
+    const vecs = await unitVectors(embed, occPending.map(([, v]) => v.example), vectorCache);
+    const near = await nearestAll(vecs, occVecs, threads);
     occPending.forEach(([key, v], i) => {
-      const e = nearest(vecs[i], occVecs);
-      if (e.sim >= occSim) { totals.occEmbedding++; occRows.set(key, { ...v, occupationId: escoOcc[e.at].id, method: 'embedding', similarity: e.sim }); }
+      const e = { at: near.at[i], sim: near.sim[i] };
+      if (e.at >= 0 && e.sim >= occSim) { totals.occEmbedding++; occRows.set(key, { ...v, occupationId: escoOcc[e.at].id, method: 'embedding', similarity: e.sim }); }
       else { totals.occUnresolved++; occRows.set(key, { ...v, occupationId: null, method: null }); }
     });
   }

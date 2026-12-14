@@ -450,6 +450,7 @@ async function runEnrichNewJobs() {
       const r = await require('../src/tasks/enrich-new-jobs').enrichNewJobs(q, {
         llm, embed, model: process.env.ENRICH_MODEL || 'qwen4-35b-a3b', dailyBudgetUsd: budget,
         maxTexts: parseInt(process.env.ENRICH_MAX_TEXTS_PER_RUN || '2000', 10),
+        chunk: parseInt(process.env.ENRICH_CHUNK_TEXTS || '1000', 10),
         log: (m) => logger.info(m),
       });
       logger.info(r, 'enrich-new-jobs pass done');

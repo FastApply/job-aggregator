@@ -17,6 +17,7 @@
  *   BATCH        rows per multi-row upsert. Default 500.
  */
 const { Client } = require('pg');
+const { descriptionSha1 } = require('../src/enrich/description-hash');
 const sqlite3 = require('better-sqlite3');
 const sandboxGuard = require('../src/utils/sandbox-guard');
 
@@ -181,11 +182,13 @@ async function newClient() {
     AND j.id > @lastId ORDER BY j.id LIMIT @lim
   `);
 
-  const JOB_COLS = 20;
-  const COLS_SQL = `external_id,company_id,ats,title,department,location,workplace_type,employment_type,salary_min,salary_max,salary_currency,salary_interval,description,url,posted_at,raw_data,visa_sponsorship,experience_level,is_remote,remote_worldwide,first_seen_at,last_seen_at`;
+  const JOB_COLS = 21;
+  const COLS_SQL = `external_id,company_id,ats,title,department,location,workplace_type,employment_type,salary_min,salary_max,salary_currency,salary_interval,description,url,posted_at,raw_data,visa_sponsorship,experience_level,is_remote,remote_worldwide,description_sha1,first_seen_at,last_seen_at`;
   const UPSERT_TAIL = `ON CONFLICT (external_id, company_id) DO UPDATE SET
         title = EXCLUDED.title,
         description = COALESCE(EXCLUDED.description, jobs.description),
+        -- The text's hash goes with it: every enrichment lane finds texts by description_sha1.
+        description_sha1 = CASE WHEN EXCLUDED.description IS NOT NULL THEN EXCLUDED.description_sha1 ELSE jobs.description_sha1 END,
         url = EXCLUDED.url,
         posted_at = EXCLUDED.posted_at,
         last_seen_at = NOW(),
@@ -195,6 +198,7 @@ async function newClient() {
     r.employment_type, r.salary_min, r.salary_max, r.salary_currency, r.salary_interval,
     r.description, r.url, r.posted_at, r.raw_data, truncBytes(r.visa_sponsorship) || null,
     truncBytes(r.experience_level) || null, r.is_remote === 1, r.remote_worldwide === 1,
+    r.description ? descriptionSha1(r.description) : null,
   ];
 
   async function upsertRows(rows) {

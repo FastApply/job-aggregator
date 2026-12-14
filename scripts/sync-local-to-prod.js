@@ -335,17 +335,23 @@ async function main() {
   await prod.end();
 }
 
+// The text's hash is written with the text: every enrichment lane finds texts by
+// description_sha1, so a text stored without one is never enriched.
+const { descriptionSha1 } = require('../src/enrich/description-hash');
+const INSERT_COLS = [...COLS, 'description_sha1'];
+const shaOf = (d) => (d ? descriptionSha1(d) : null);
+
 async function insertBatch(prod, rows) {
   const params = [];
   const tuples = rows.map((r, i) => {
-    const base = i * COLS.length;
-    params.push(...COLS.map((c) => r[c]));
-    return '(' + COLS.map((_, k) => `$${base + k + 1}`).join(',') + ')';
+    const base = i * INSERT_COLS.length;
+    params.push(...COLS.map((c) => r[c]), shaOf(r.description));
+    return '(' + INSERT_COLS.map((_, k) => `$${base + k + 1}`).join(',') + ')';
   });
   // DO NOTHING, not DO UPDATE: a conflict means prod gained the row between our read and this
   // write, so prod's copy is the newer one. Updates are handled below, where the guards live.
   await prod.query(
-    `INSERT INTO jobs (${COLS.join(',')}) VALUES ${tuples.join(',')}
+    `INSERT INTO jobs (${INSERT_COLS.join(',')}) VALUES ${tuples.join(',')}
      ON CONFLICT (external_id, company_id) DO NOTHING`,
     params
   );
@@ -359,9 +365,10 @@ async function updateBatch(prod, items) {
     await prod.query(
       `UPDATE jobs
           SET last_seen_at = GREATEST(last_seen_at, $3::timestamptz),
-              description  = CASE WHEN $4 AND coalesce(description,'') = '' THEN $5 ELSE description END
+              description  = CASE WHEN $4 AND coalesce(description,'') = '' THEN $5 ELSE description END,
+              description_sha1 = CASE WHEN $4 AND coalesce(description,'') = '' THEN $6 ELSE description_sha1 END
         WHERE external_id = $1 AND company_id = $2`,
-      [r.external_id, r.company_id, r.last_seen_at, fillsDesc, r.description]
+      [r.external_id, r.company_id, r.last_seen_at, fillsDesc, r.description, shaOf(r.description)]
     );
   }
 }
