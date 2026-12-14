@@ -27,9 +27,10 @@ const hit = (id, title) => ({ id, title, url: `https://x.test/${id}` });
 test('title mode searches the title only and never drops a word', async () => {
   const calls = stubIndex();
   const res = await jobsSearch.search({ q: 'head of product', match: 'title', limit: 20 });
-  assert.equal(calls.search.length, 1, 'nothing found must not be retried loosely');
-  assert.equal(calls.search[0].matchingStrategy, 'all');
-  assert.deepEqual(calls.search[0].attributesToSearchOn, ['title']);
+  assert.equal(calls.multiSearch.length, 1, 'nothing found must not be retried loosely');
+  assert.equal(calls.search.length, 0);
+  assert.equal(calls.multiSearch[0][0].matchingStrategy, 'all');
+  assert.deepEqual(calls.multiSearch[0][0].attributesToSearchOn, ['title']);
   assert.equal(res.widened, false);
   assert.deepEqual(res.rows, []);
 });
@@ -72,13 +73,13 @@ test('must words ride on every role, unquoted so a plural still counts', async (
 test('joining words are not required, so "Head, Product" is reachable', async () => {
   const calls = stubIndex();
   await jobsSearch.search({ q: 'head of product', match: 'title', limit: 20 });
-  assert.equal(calls.search[0].q, 'head product');
+  assert.equal(calls.multiSearch[0][0].q, 'head product');
   await jobsSearch.search({ q: '"head of product"', match: 'title', limit: 20 });
-  assert.equal(calls.search[1].q, '"head of product"');
+  assert.equal(calls.multiSearch[1][0].q, '"head of product"');
 });
 
 test('overlapping roles report only the pages that exist', async () => {
-  const same = Array.from({ length: 30 }, (_, i) => hit(String(i), 'Director of Product'));
+  const same = Array.from({ length: 30 }, (_, i) => hit(String(i), 'Product Director'));
   stubIndex(() => same);
   const res = await jobsSearch.search({ q: 'Director Product,Product Director', match: 'title', limit: 20 });
   assert.equal(res.total, 30);
@@ -116,7 +117,7 @@ test('without match=title the search is unchanged: all fields, widened when empt
 });
 
 test('heavily overlapping roles never report a page that is not there', async () => {
-  const same = Array.from({ length: 150 }, (_, i) => hit(String(i), 'Director of Product'));
+  const same = Array.from({ length: 150 }, (_, i) => hit(String(i), 'Product Director'));
   stubIndex(() => same);
   const q = 'Director Product,Product Director';
   for (const offset of [0, 140, 160]) {
@@ -129,6 +130,28 @@ test('heavily overlapping roles never report a page that is not there', async ()
 test('a comma or curly quotes inside a phrase do not split it', async () => {
   const calls = stubIndex();
   await jobsSearch.search({ q: '“Head, Product”', match: ['title', 'title'], limit: 20 });
-  assert.equal(calls.search[0].q, '"Head, Product"');
-  assert.equal(calls.search[0].matchingStrategy, 'all');
+  assert.equal(calls.multiSearch[0].length, 1);
+  assert.equal(calls.multiSearch[0][0].q, '"Head, Product"');
+});
+
+test('the index answer is checked word by word: no lookalikes, plurals kept', async () => {
+  const titles = ['Head of Product', 'Head of Production', 'Head of Digital Products', 'Head, Product',
+    'Head of Produce', 'Head of Logistics', 'Développeur Full Stack', 'Retail Lead'];
+  stubIndex(() => titles.map((t, i) => hit(String(i), t)));
+  const found = async (filters) => (await jobsSearch.search({ match: 'title', limit: 20, ...filters })).rows.map((r) => r.title);
+  assert.deepEqual(await found({ q: 'head of product' }), ['Head of Product', 'Head of Digital Products', 'Head, Product']);
+  assert.deepEqual(await found({ q: '"head, product"' }), ['Head, Product']);
+  assert.deepEqual(await found({ q: 'developpeur' }), ['Développeur Full Stack']);
+  assert.deepEqual(await found({ must: 'AI' }), []);
+  assert.equal((await jobsSearch.search({ q: 'head of product', match: 'title', limit: 20 })).total, 3);
+});
+
+test('a long request is cut to the limits, and each query to ten words', async () => {
+  const calls = stubIndex();
+  const long = Array.from({ length: 30 }, (_, i) => `w${i}`).join(' ');
+  const q = [long, ...Array.from({ length: 40 }, (_, i) => `role${i}`)].join(',');
+  await jobsSearch.search({ q, must: 'a1,b2,c3,d4,e5', match: 'title', limit: 20 });
+  assert.equal(calls.multiSearch[0].length, 24);
+  assert.equal(calls.multiSearch[0][0].q.split(' ').length, 10);
+  assert.ok(calls.multiSearch[0][0].q.startsWith('a1 b2 c3 w0 '));
 });

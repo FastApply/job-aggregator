@@ -11,6 +11,7 @@
  */
 const { query } = require('../db/connection');
 const logger = require('../logger');
+const { isTitleMode } = require('../db/repositories/title-terms');
 
 const ENABLED = process.env.DEMAND_CAPTURE !== '0';
 
@@ -30,9 +31,9 @@ async function recordSearchDemand(filters, resultCount) {
   try {
     if (!ENABLED || !filters) return;
     // A required word narrows the count on purpose; that is not unmet demand.
-    if (filters.match === 'title' && filters.must) return;
+    const titleMode = isTitleMode(filters);
+    if (titleMode && filters.must) return;
     // Title mode expands `q` with similar titles; `typed` is what the user asked for.
-    const titleMode = filters.match === 'title';
     const q = norm((titleMode && filters.typed) || filters.q);
     const location = norm(filters.location);
     const employment = norm(filters.employmentType);
