@@ -239,3 +239,19 @@ test('a must phrase takes the plural on each of its words', async () => {
   const res = await jobsSearch.search({ must: 'developers advocate', match: 'title', limit: 20 });
   assert.equal(res.rows.length, 1);
 });
+
+test('a title read asks the index for row fields only', async () => {
+  const calls = stubIndex();
+  await jobsSearch.search({ q: 'head of product', match: 'title', limit: 20 });
+  const fields = calls.multiSearch[0][0].attributesToRetrieve;
+  assert.ok(['id', 'title', 'url', 'company_name'].every((f) => fields.includes(f)));
+  assert.ok(!fields.includes('location_tokens') && !fields.includes('description'));
+  await jobsSearch.search({ q: 'head of product', limit: 20 });
+  assert.equal(calls.search[0].attributesToRetrieve, undefined);
+});
+
+test('two neighbouring words also match written as one', async () => {
+  stubIndex(() => [hit('1', 'Headproduct')]);
+  const res = await jobsSearch.search({ q: 'head product', match: 'title', limit: 20 });
+  assert.equal(res.rows.length, 1);
+});

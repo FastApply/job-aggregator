@@ -648,6 +648,18 @@ const MULTI_ROLE_HIT_BUDGET = 4000;
  */
 const TITLE_DEPTH = 1000;
 
+/**
+ * The stored fields a result row is built from. A title read is deep, so it asks for these only,
+ * not the filter-only ones (location tokens, skills, credentials...). Descriptions are not indexed.
+ */
+const ROW_FIELDS = [
+  'id', 'external_id', 'title', 'department', 'location', 'workplace_type', 'employment_type',
+  'experience_level', 'visa_sponsorship', 'is_remote', 'remote_worldwide', 'ats', 'url',
+  'posted_at', 'salary_min', 'salary_max', 'salary_min_annual', 'salary_max_annual',
+  'salary_currency', 'salary_interval', 'company_id', 'company_name', 'company_domain',
+  'company_ats_slug', 'company_logo_url',
+];
+
 /** Deepest single-query window read from the top so the page can be deduped by URL. */
 const SINGLE_DEDUPE_DEPTH = 1000;
 
@@ -954,6 +966,7 @@ async function search(filters = {}) {
     facets,
     ...(q ? {} : { sort: ['first_seen_ts:desc'] }),
     ...(titleOnly && q ? { attributesToSearchOn: ['title'] } : {}),
+    ...(titleOnly ? { attributesToRetrieve: ROW_FIELDS } : {}),
   };
 
   try {
