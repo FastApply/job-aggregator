@@ -83,6 +83,9 @@ function formatJob(row, includeDescription = false) {
  * within the field, AND-semantics across fields):
  *
  *   q ★              - Role / keywords (comma-separated for "role A, role B, role C")
+ *   match            - title: every word of a role must be in the title, never widened. A role
+ *                      in double quotes is an exact phrase.
+ *   must ★           - with match=title: words every title must hold, e.g. "product"
  *   work_mode ★      - any | remote | hybrid | onsite       (e.g. "remote,hybrid")
  *   employment_type ★ - full-time | part-time | contract | internship | any
  *   location ★       - Free text (e.g. "United States,Canada,United Kingdom")
@@ -120,6 +123,11 @@ router.get('/api/jobs', async (req, res) => {
   const filters = { limit, offset };
 
   if (req.query.q) filters.q = req.query.q;
+  // `match=title` (Browse & Apply): the words of a role must all be in the TITLE, and nothing is
+  // ever relaxed to "some of the words". `must` lists words every title has to hold. Both are
+  // opt-in: the apply paths send neither and search as before.
+  if (req.query.match) filters.match = req.query.match;
+  if (req.query.must) filters.must = req.query.must;
   if (req.query.work_mode) filters.workMode = req.query.work_mode;
   if (req.query.employment_type) filters.employmentType = req.query.employment_type;
   // Keep postings that state no work mode / employment type when filtering on one (FastApply's

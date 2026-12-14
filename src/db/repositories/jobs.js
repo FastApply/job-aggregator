@@ -168,6 +168,22 @@ function buildFilters(filters = {}) {
     }
   }
 
+  // Title mode (see jobs-search.js): the fallback must not answer from the description. A role in
+  // double quotes is one phrase; otherwise every word has to be in the title.
+  if (filters.match === 'title') {
+    const words = (text) => (/^\s*".*"\s*$/.test(text)
+      ? [text.replace(/"/g, '').trim()]
+      : text.replace(/"/g, ' ').split(/\s+/)).filter(Boolean);
+    const inTitle = (terms) => terms.map((term) => {
+      params.push(`%${term}%`);
+      return `j.title ${isPostgres ? 'ILIKE' : 'LIKE'} ?`;
+    }).join(' AND ');
+    const roles = String(filters.q || '').split(',').map(words).filter((t) => t.length);
+    if (roles.length) clauses.push(`(${roles.map((t) => `(${inTitle(t)})`).join(' OR ')})`);
+    const must = String(filters.must || '').split(',').map((w) => w.replace(/"/g, '').trim()).filter(Boolean);
+    if (must.length) clauses.push(`(${inTitle(must)})`);
+  }
+
   // Helper: normalize a filter that may be string | array | comma-separated string
   // into a deduped array of trimmed non-empty values, lowercased for
   // case-insensitive callers. Returns [] if nothing usable.
