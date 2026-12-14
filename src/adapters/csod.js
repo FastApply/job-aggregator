@@ -30,6 +30,8 @@
 // So a board costs 1 request for the page, one per 50 jobs, and one per job for its advert.
 // The site has no employer name in its HTML or search answer, so meta.companyName is left null.
 const { decodeEntities } = require('./html-entities');
+const { describedSet, stopIfAborted } = require('./stored-state');
+const { hasText } = require('../utils/job-text');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const PAGE_SIZE = 50;
@@ -222,7 +224,9 @@ function rowLocation(row) {
  */
 function toJob(row, ad, board) {
   const plain = text(row.externalDescription);
-  const description = (ad && (ad.ad || ad.description)) || (plain ? `<p>${escapeHtml(plain)}</p>` : null);
+  // The list's plain text stands in only when it is real text: often it is a stub ("See next page.")
+  // that, stored, would read as described and keep the advert from ever being read.
+  const description = (ad && (ad.ad || ad.description)) || (plain && hasText(plain) && plain.length >= 200 ? `<p>${escapeHtml(plain)}</p>` : null);
   // Employers post home-based roles under a place whose city is "Remote" (cornerstone/2: "Remote, US").
   const remote = (Array.isArray(row.locations) ? row.locations : []).some((l) => /^remote$/i.test(text(l && l.city)));
   return {
@@ -252,7 +256,7 @@ function toJob(row, ad, board) {
 
 const adUrl = (tenant, site, reqId, cultureId) => `${baseOf(tenant)}/Services/API/ATS/CareerSite/${site}/JobRequisitions/${reqId}?useMobileAd=false&cultureId=${cultureId}`;
 
-async function fetchJobs(rawSlug) {
+async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
   const { tenant, site } = parts(slug);
   let ctx = await openSite(slug);
@@ -262,6 +266,7 @@ async function fetchJobs(rawSlug) {
   const seen = new Set();
   let total = 0;
   for (let page = 1; page <= MAX_PAGES; page++) {
+    stopIfAborted(opts, 'CSOD');
     let r = await api(`${ctx.cloud}rec-job-search/external/jobs`, ctx, searchBody(site, ctx, page));
     if (r.status === 401) { // a kept token that ran out: take a new one once
       ctx = await openSite(slug, true);
@@ -275,10 +280,16 @@ async function fetchJobs(rawSlug) {
     if (!fresh.length || got.rows.length < PAGE_SIZE || rows.length >= total) break;
   }
 
+  // A posting already stored with text is not read again; it comes back seen-only.
+  const described = describedSet(opts);
   const jobs = [];
+  let read = 0;
   for (let i = 0; i < rows.length; i++) {
+    stopIfAborted(opts, 'CSOD');
+    const key = `csod_${tenant}_${rows[i].requisitionId}`;
+    if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let ad = null;
-    if (i < MAX_DETAILS) {
+    if (read++ < MAX_DETAILS) {
       const r = await api(adUrl(tenant, site, rows[i].requisitionId, ctx.cultureId), ctx).catch(() => null);
       if (r && r.status === 200) ad = parseAd(r.json);
     }
@@ -303,8 +314,14 @@ async function fetchDescription(url) {
   if (r.status === 404 || r.status === 410) return 'SKIP';
   if (r.status !== 200) throw passing('advert', r.status);
   const ad = parseAd(r.json);
-  const d = ad && (ad.ad || ad.description);
+  // A closed or unknown requisition answers data: [] and is gone ('SKIP' retires the job); an
+  // answer that is not this shape at all is retried instead.
+  if (!ad) {
+    if (r.json && Array.isArray(r.json.data)) return 'SKIP';
+    throw new Error('CSOD unexpected advert answer (retry)');
+  }
+  const d = ad.ad || ad.description;
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseContext, searchBody, parseSearch, parseAd, rowLocation, usDate, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseContext, searchBody, parseSearch, parseAd, rowLocation, usDate, fetchTimeoutMs, wantsStoredState: true };

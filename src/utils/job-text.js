@@ -20,6 +20,7 @@ const LATER_TEXT_ATS = new Set([
   'bamboohr', 'jazzhr', 'personio', 'rippling', 'zoho', 'workday', 'comeet', 'paylocity',
   'eightfold', 'avature', 'careerplug', 'ukg', 'adp_workforcenow', 'silkroad', 'jobylon',
   'dover', 'deel', 'trinet', 'polymer', 'gohire', 'hiringthing', 'phenompeople', 'join', 'werecruit',
+  'softgarden', 'csod', 'applicantpro', 'isolved', 'paycor', 'pageup', 'firststage',
   'taleo', 'successfactors', 'oracle', 'oraclecloud', 'icims',
   'simplify',
 ]);
