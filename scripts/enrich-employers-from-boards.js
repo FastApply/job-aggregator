@@ -150,6 +150,14 @@ async function main() {
   }
   console.log(`  of those, boards we hold with an employer: ${n(employerOf.size)}`);
 
+  // LinkedIn's industry names, as the sources that use them (Resumly, aiapply) wrote them this run.
+  // Sprout's industry counts only when it is one of these (company-facts.js industry()).
+  const linkedInIndustries = new Set();
+  for (const list of byBoard.values()) for (const r of list) {
+    if (r.source === 'resumly' || r.source === 'aiapply') { const v = facts.industry(r.industry); if (v) linkedInIndustries.add(v); }
+  }
+  console.log(`  LinkedIn industry names seen: ${n(linkedInIndustries.size)}`);
+
   // 3. One value per field per employer, over all its boards' sources.
   const cand = new Map();   // employer_id -> { field: [{source, value, n}] , h1b: {company:[], yes:0} }
   for (const [k, emp] of employerOf) {
@@ -158,7 +166,7 @@ async function main() {
       const push = (field, value) => { if (value !== null && value !== undefined) (c.fields[field] = c.fields[field] || []).push({ source: r.source, value, n: Number(r.n) }); };
       push('size_bucket', facts.sizeBucket(r.size));
       push('headcount', r.source === 'resumly' ? facts.headcount(r.headcount) : r.source === 'sprout' ? facts.headcount(r.headcount, { bucketFloorsAreNotCounts: true }) : null);
-      push('industry', facts.industry(r.industry));
+      push('industry', facts.industry(r.industry, r.source === 'sprout' ? linkedInIndustries : null));
       push('funding_stage', facts.fundingStage(r.funding_stage));
       push('funding_total_usd', facts.fundingTotal(r.funding_total));
       const host = facts.websiteHost(r.website);
