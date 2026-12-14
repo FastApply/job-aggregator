@@ -33,7 +33,7 @@ const SCAN_SQL = `
          c.id AS company_id, c.ats AS company_ats, c.ats_slug, c.career_url
     FROM jobs j
     JOIN companies c ON c.id = j.company_id
-   WHERE (j.first_seen_at, j.id) > ($1::timestamp, $2::int)
+   WHERE (j.first_seen_at, j.id) > ($1::timestamp, $2::bigint)   -- job ids: bigint-safe (docs/design/jobs-id-bigint.md)
    ORDER BY j.first_seen_at, j.id
    LIMIT $3`;
 
