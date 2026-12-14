@@ -19,13 +19,14 @@
  * backfill: paced UPDATEs in primary-key order, resumable (it only touches rows still NULL). It sets
  * session_replication_role = replica per batch when the role may (superuser), which skips the
  * per-row search_vector and index-dirty triggers; id_big is no indexed field, so search is
- * unaffected either way. Env: BATCH (5000), PAUSE_MS (50).
+ * unaffected either way. A batch that deadlocks with a crawl is retried (up to 8 tries).
+ * Env: BATCH (1000), PAUSE_MS (50).
  */
 const { Pool } = require('pg');
 
 const PHASES = ['status', 'backfill', 'indexes', 'validate', 'swap', 'cleanup'];
 const USAGE = `usage: jobs-id-bigint.js <${PHASES.join('|')}> [--confirm=<db-host>]`;
-const BATCH = parseInt(process.env.BATCH || '5000', 10);
+const BATCH = parseInt(process.env.BATCH || '1000', 10);   // small: fewer rows to collide with a crawl
 const PAUSE_MS = parseInt(process.env.PAUSE_MS || '50', 10);
 const n = (v) => Number(v).toLocaleString();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -116,23 +117,36 @@ async function main() {
     if (!swapped && !prepared) throw new Error('not prepared: apply migrations/0028_jobs_id_bigint_prepare.sql first.');
 
     if (phase === 'backfill') {
-      let last = 0, done = 0, replica = true;
+      let last = 0, done = 0, replica = true, retries = 0;
       const t0 = Date.now();
       for (;;) {
         const { rows } = await q('SELECT id FROM jobs WHERE id > $1 AND id_big IS NULL ORDER BY id LIMIT $2', [last, BATCH]);
         if (!rows.length) break;
         const ids = rows.map((r) => r.id);
-        await q('BEGIN');
-        if (replica) {
-          try { await q('SET LOCAL session_replication_role = replica'); } catch {
-            replica = false; await q('ROLLBACK'); await q('BEGIN');
-            console.log('  (not allowed to skip triggers: running with them)');
+        let r;
+        // A crawl updating the same rows can deadlock with a batch (2026-12-14 17:40, 1.7M rows in):
+        // Postgres cancels one side. Roll back and retry the batch; give up only after several tries.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await q('BEGIN');
+            if (replica) {
+              try { await q('SET LOCAL session_replication_role = replica'); } catch {
+                replica = false; await q('ROLLBACK'); await q('BEGIN');
+                console.log('  (not allowed to skip triggers: running with them)');
+              }
+            }
+            r = await q('UPDATE jobs SET id_big = id WHERE id = ANY($1::bigint[]) AND id_big IS NULL', [ids]);
+            await q('COMMIT');
+            break;
+          } catch (e) {
+            await q('ROLLBACK').catch(() => {});
+            if (attempt >= 8 || !/deadlock|lock timeout|could not serialize|canceling statement/i.test(e.message)) throw e;
+            retries++;
+            await sleep(1000 * attempt);
           }
         }
-        const r = await q('UPDATE jobs SET id_big = id WHERE id = ANY($1::bigint[]) AND id_big IS NULL', [ids]);
-        await q('COMMIT');
         done += r.rowCount; last = ids[ids.length - 1];
-        process.stdout.write(`\r  backfilled ${n(done)}   at id ${n(last)}   ${n(Math.round(done / ((Date.now() - t0) / 1000 || 1)))}/s   `);
+        process.stdout.write(`\r  backfilled ${n(done)}   at id ${n(last)}   ${n(Math.round(done / ((Date.now() - t0) / 1000 || 1)))}/s   retries ${retries}   `);
         if (PAUSE_MS) await sleep(PAUSE_MS);
       }
       console.log(`\nBackfill done: ${n(done)} rows. Left without id_big: ${n(await nullsLeft(q))}. Next: indexes.`);
