@@ -70,4 +70,6 @@ test('the enrichment joins board to board with the mapper\'s own rules', () => {
   assert.ok(sql.includes(ATS_CASE) && sql.includes(SLUG_CASE));
   assert.match(sql, /WHERE ats <> 'direct'/);
   assert.match(boardSql('resumly', { newPlatforms: true }), /GROUP BY url/);
+  // A jsonb path expression is bracketed before the cast (hirelayer's company.domain failed without).
+  assert.match(boardSql('hirelayer'), /\(payload#>>'\{company,domain\}'\)::text AS website/);
 });

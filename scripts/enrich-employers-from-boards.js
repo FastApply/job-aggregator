@@ -20,7 +20,8 @@
  * employers.domain only where it is empty or still the board's guess (domain_source 'board'), and
  * only with a host isEmployerHost accepts, as board-page-facts does.
  *
- * Env: APPLY, SOURCES (default all below), LOCAL_URL (staging), DATABASE_URL or ~/.fastapply-database-url (prod).
+ * Env: APPLY, SOURCES (default all below), REUSE_CACHE (1: reuse each source's cached board rows),
+ *      LOCAL_URL (staging), DATABASE_URL or ~/.fastapply-database-url (prod).
  */
 const fs = require('fs');
 const path = require('path');
@@ -66,10 +67,11 @@ const wanted = (process.env.SOURCES || [...Object.keys(SOURCES), 'simplify'].joi
  */
 function boardSql(src, { newPlatforms = false } = {}) {
   const f = SOURCES[src];
-  const cols = FACT_COLS.map((c) => `${f[c] || 'NULL'}::text AS ${c}`).join(', ');
+  // Brackets: a bare `payload#>>'{a,b}'::text` casts the path literal, not the result.
+  const cols = FACT_COLS.map((c) => `(${f[c] || 'NULL'})::text AS ${c}`).join(', ');
   const modes = FACT_COLS.map((c) => `mode() WITHIN GROUP (ORDER BY ${c}) FILTER (WHERE ${c} IS NOT NULL AND ${c} <> '') AS ${c}`).join(', ');
   return `
-    WITH r AS (SELECT ${f.url} AS url, NULL::text AS company_name, ${cols}, ${f.h1b_yes || 'false'} AS h1b_yes
+    WITH r AS (SELECT ${f.url} AS url, NULL::text AS company_name, ${cols}, (${f.h1b_yes || 'false'}) AS h1b_yes
                  FROM agg_raw WHERE source = '${src}'),
     b AS (SELECT r.*, lower(split_part(regexp_replace(url,'^https?://(www\\.)?','','i'),'/',1)) AS host,
                  regexp_replace(split_part(split_part(url,'?',1),'#',1),'^https?://(www\\.)?','','i') AS bare
@@ -93,8 +95,19 @@ async function main() {
   const byBoard = new Map();   // "ats|slug" -> [{ source, size, headcount, industry, website, funding_total, n, h1b_yes, ... }]
   for (const src of wanted.filter((s) => SOURCES[s])) {
     const t = Date.now();
-    const { rows } = await local.query(boardSql(src));
-    const { rows: newRows } = await local.query(boardSql(src, { newPlatforms: true }), [HOST_SQL_REGEX]);
+    // A source's per-board rows are cached (data/company-facts/cache-<source>.json): the big sources take
+    // half an hour each, and REUSE_CACHE=1 lets a rerun after a fix skip the ones already read.
+    const cacheFile = path.join(path.dirname(OUT), `cache-${src}.json`);
+    let rows, newRows;
+    if (process.env.REUSE_CACHE === '1' && fs.existsSync(cacheFile)) {
+      ({ rows, newRows } = JSON.parse(fs.readFileSync(cacheFile, 'utf8')));
+      console.log(`  ${src.padEnd(9)} (from cache ${cacheFile})`);
+    } else {
+      ({ rows } = await local.query(boardSql(src)));
+      ({ rows: newRows } = await local.query(boardSql(src, { newPlatforms: true }), [HOST_SQL_REGEX]));
+      fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+      fs.writeFileSync(cacheFile, JSON.stringify({ rows, newRows }));
+    }
     let boards = 0;
     for (const r of rows) { add(byBoard, `${r.ats}|${String(r.slug).toLowerCase()}`, { source: src, ...r }); boards++; }
     // A 2026-12-08 platform: the URL parser names the board; postings of one board are summed here.
