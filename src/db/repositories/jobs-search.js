@@ -22,7 +22,7 @@ const { cityRegion, otherRegionTerms } = require('../../utils/location-city-regi
 const { parsePostedWindow } = require('../../utils/posted-window');
 const { regionCountries, canonicalSpelling } = require('../../utils/location-regions');
 const { normalizeEmploymentType } = require('../../utils/extract');
-const { isTitleMode, titleTerms, titleMatcher } = require('./title-terms');
+const { isTitleMode, titleTerms, queryOf, titleMatcher } = require('./title-terms');
 
 const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
 
@@ -618,12 +618,9 @@ function buildQuery(filters) {
  * last one and the odd typo, so every hit is then checked by titleMatcher.
  */
 function titleQueries({ roles, must }) {
-  const suffix = must.join(' ');
-  if (!roles.length) return suffix ? [suffix] : [];
-  return roles.map(({ quoted, words, phrase }) => {
-    const role = quoted ? `"${phrase}"` : words.join(' ');
-    return suffix ? `${suffix} ${role}` : role;
-  });
+  const required = must.map((words) => words.join(' ')).join(' ');
+  if (!roles.length) return required ? [required] : [];
+  return roles.map((parts) => (required ? `${required} ${queryOf(parts)}` : queryOf(parts)));
 }
 
 /**
@@ -763,16 +760,16 @@ function mergeFacets(results) {
  *
  * Returns null when the index has no multi-search (or it failed), so the caller falls back.
  */
-async function searchMultiRole(roles, base, { limit, offset, filters }) {
+async function searchMultiRole(roles, base, { limit, offset, filters, terms }) {
   const titleOnly = isTitleMode(filters);
   // Title mode reads at least this far down each role, so the total it reports is usually exact.
   let depth = titleOnly ? Math.max(offset + limit, TITLE_MIN_DEPTH) : offset + limit;
-  const overBudget = depth * roles.length > MULTI_ROLE_HIT_BUDGET;
   // Past the budget the default search falls back to one query holding every word, which drops
-  // words. Title mode may not, so it stops paging at the depth the budget allows instead.
-  if (overBudget && !titleOnly) return null;
-  const maxDepth = Math.floor(MULTI_ROLE_HIT_BUDGET / roles.length);
-  if (overBudget) depth = Math.min(depth, maxDepth);
+  // words. Title mode may not, so it stops paging at the depth the budget allows instead. One
+  // title has no other to share with, and pages as far as any search does.
+  if (!titleOnly && depth * roles.length > MULTI_ROLE_HIT_BUDGET) return null;
+  const maxDepth = roles.length === 1 ? COUNT_CAP : Math.floor(MULTI_ROLE_HIT_BUDGET / roles.length);
+  if (titleOnly) depth = Math.min(depth, maxDepth);
   // No `facets` per sub-query. /api/facets serves the board's facet counts from its own
   // zero-query search (loadFacets -> jobsSearch.facets), and the route reads only rows, total
   // and totalIsCapped off this result — the facetDistribution a search computes is returned and
@@ -795,7 +792,8 @@ async function searchMultiRole(roles, base, { limit, offset, filters }) {
     // Similar titles overlap heavily, so a sum of per-role counts promises pages that do not
     // exist. Read further and count what is really there. A broad search (a role filling
     // TITLE_MIN_DEPTH) therefore reads the index twice, which doubles its load for that request.
-    const full = Math.min(maxDepth, Math.max(offset + limit, TITLE_FULL_DEPTH));
+    // The margin past the page covers hits the title check will drop.
+    const full = Math.min(maxDepth, Math.max(offset + limit + TITLE_MIN_DEPTH, TITLE_FULL_DEPTH));
     if (titleOnly && results && depth < full && results.some((r) => (((r && r.hits) || []).length >= depth))) {
       depth = full;
       results = await meili.multiSearch(queriesAt(depth));
@@ -838,7 +836,7 @@ async function searchMultiRole(roles, base, { limit, offset, filters }) {
   }
 
   // Title mode checks each title itself (see titleQueries).
-  const holds = titleOnly ? titleMatcher(titleTerms(filters)) : null;
+  const holds = titleOnly ? titleMatcher(terms) : null;
   const merged = interleaveByRole(results.map((r) => {
     const hits = (r && r.hits) || [];
     return holds ? hits.filter((h) => holds(h.title)) : hits;
@@ -851,7 +849,12 @@ async function searchMultiRole(roles, base, { limit, offset, filters }) {
     (n, r) => n + ((r && (r.estimatedTotalHits ?? r.totalHits)) || 0),
     0
   );
-  if (titleOnly) total = merged.length;
+  // What was read is what there is, unless one title filled the read: then the index knows of
+  // more, and its count stands so that the later pages can still be reached.
+  if (titleOnly) {
+    const more = roles.length === 1 && results[0].hits.length >= depth;
+    total = more ? Math.max(total, merged.length) : merged.length;
+  }
 
   return {
     hits: merged.slice(offset, offset + limit),
@@ -935,7 +938,12 @@ async function search(filters = {}) {
   const offset = parseInt(filters.offset, 10) || 0;
 
   const titleOnly = isTitleMode(filters);
-  const queries = titleOnly ? titleQueries(titleTerms(filters)) : splitRoles(filters).slice(0, MAX_ROLES);
+  const terms = titleOnly ? titleTerms(filters) : null;
+  // A `q` with no word in it ("&") must not turn into a search for everything.
+  if (terms && terms.asked && !terms.roles.length) {
+    return { rows: [], total: 0, totalIsCapped: false, facets: null, widened: false };
+  }
+  const queries = titleOnly ? titleQueries(terms) : splitRoles(filters).slice(0, MAX_ROLES);
   const q = titleOnly ? queries.join(' ').trim() : buildQuery(filters);
   const facets = ['employment_type', 'experience_level', 'ats', 'workplace_type', 'role_category'];
 
@@ -973,7 +981,7 @@ async function search(filters = {}) {
       // `base` carries the caller's page window; each sub-query needs its own, so strip it here
       // rather than letting searchMultiRole override two keys it did not set.
       const { limit: _l, offset: _o, ...roleBase } = base;
-      res = await searchMultiRole(queries, roleBase, { limit, offset, filters });
+      res = await searchMultiRole(queries, roleBase, { limit, offset, filters, terms });
     }
 
     // matchingStrategy defaults to 'last', which DROPS query words from the end until it finds

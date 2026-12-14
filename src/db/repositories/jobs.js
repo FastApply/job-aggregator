@@ -119,9 +119,11 @@ function buildFilters(filters = {}) {
   // Role / Keywords — use full-text search on Postgres, ILIKE fallback on SQLite.
   // SQLite in title mode is answered by the title clause below alone.
   // Title mode searches the same bounded words here as in the clause further down.
-  const terms = isTitleMode(filters) ? titleTerms(filters) : null;
-  const searchText = terms ? terms.roles.map((r) => r.words.join(' ')).join(',') : filters.q;
-  if (searchText && (isPostgres || !terms)) {
+  const titleReq = isTitleMode(filters) ? titleTerms(filters) : null;
+  const searchText = titleReq
+    ? titleReq.roles.map((parts) => parts.flatMap((p) => p.words).join(' ')).join(',')
+    : filters.q;
+  if (searchText && (isPostgres || !titleReq)) {
     // Support comma-separated role queries: "Senior Developer, technical writer"
     // Each comma-separated term is a separate role query, OR'd together
     const roles = searchText.split(',').map(r => r.trim()).filter(Boolean);
@@ -175,7 +177,8 @@ function buildFilters(filters = {}) {
 
   // Title mode (see jobs-search.js): the fallback must not answer from the description. The
   // words, their limits and the whole-word rule are title-terms.js, as on the index path.
-  if (terms) {
+  if (titleReq) {
+    if (titleReq.asked && !titleReq.roles.length) clauses.push('1 = 0');
     const inTitle = (words) => {
       if (isPostgres) {
         params.push(wordPattern(words, '[^[:alnum:]]'));
@@ -184,9 +187,10 @@ function buildFilters(filters = {}) {
       params.push(`%${words.join(' ').replace(/[\\%_]/g, '\\$&')}%`);
       return "j.title LIKE ? ESCAPE '\\'";
     };
-    const roles = terms.roles.map((r) => `(${requirements(r).map(inTitle).join(' AND ')})`);
+    const anyOf = (alternatives) => `(${alternatives.map(inTitle).join(' OR ')})`;
+    const roles = titleReq.roles.map((parts) => `(${requirements(parts).map(anyOf).join(' AND ')})`);
     if (roles.length) clauses.push(`(${roles.join(' OR ')})`);
-    for (const word of terms.must) clauses.push(inTitle([word]));
+    for (const words of titleReq.must) clauses.push(inTitle(words));
   }
 
   // Helper: normalize a filter that may be string | array | comma-separated string

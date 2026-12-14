@@ -134,7 +134,7 @@ test('a comma or curly quotes inside a phrase do not split it', async () => {
   assert.equal(calls.multiSearch[0][0].q, '"Head, Product"');
 });
 
-test('the index answer is checked word by word: no lookalikes, plurals kept', async () => {
+test('the index answer is checked word by word: no lookalikes, plural titles kept', async () => {
   const titles = ['Head of Product', 'Head of Production', 'Head of Digital Products', 'Head, Product',
     'Head of Produce', 'Head of Logistics', 'Développeur Full Stack', 'Retail Lead'];
   stubIndex(() => titles.map((t, i) => hit(String(i), t)));
@@ -153,5 +153,58 @@ test('a long request is cut to the limits, and each query to ten words', async (
   await jobsSearch.search({ q, must: 'a1,b2,c3,d4,e5', match: 'title', limit: 20 });
   assert.equal(calls.multiSearch[0].length, 24);
   assert.equal(calls.multiSearch[0][0].q.split(' ').length, 10);
-  assert.ok(calls.multiSearch[0][0].q.startsWith('a1 b2 c3 w0 '));
+  assert.ok(calls.multiSearch[0][0].q.startsWith('a1 b2 c3 w0 '), 'the fourth must entry is not read');
+});
+
+test('plurals typed, joined spellings, other alphabets, quotes and symbols', async () => {
+  const cases = [
+    ['software engineers', 'Software Engineer', true],
+    ['head of products', 'Head of Product', true],
+    ['developers', 'Senior Developer', true],
+    ['coach', 'Head Coaches', true],
+    ['front end developer', 'Frontend Developer', true],
+    ['full-stack developer', 'Fullstack Developer', true],
+    ['e-commerce manager', 'Ecommerce Manager', true],
+    ['glowny ksiegowy', 'Główny Księgowy', true],
+    ['مدير انتاج', 'مدير إنتاج', true],
+    ['ит', 'Кредитный специалист', false],
+    ['senior "product manager"', 'Senior Manager, Product Marketing', false],
+    ['senior "product manager"', 'Senior Product Manager', true],
+    ['sales + marketing', 'Sales and Marketing Manager', true],
+    ['a&r manager', 'A&R Manager', true],
+    ['a&r manager', 'R Manager', false],
+    ['intern', 'International Sales Manager', false],
+  ];
+  for (const [q, title, expected] of cases) {
+    stubIndex(() => [hit('1', title)]);
+    const res = await jobsSearch.search({ q, match: 'title', limit: 20 });
+    assert.equal(res.rows.length, expected ? 1 : 0, `${q} vs ${title}`);
+  }
+});
+
+test('a must entry of two words stays together', async () => {
+  stubIndex(() => ['Machine Learning Engineer', 'Learning Machine Operator'].map((t, i) => hit(String(i), t)));
+  const res = await jobsSearch.search({ must: 'machine learning', match: 'title', limit: 20 });
+  assert.deepEqual(res.rows.map((r) => r.title), ['Machine Learning Engineer']);
+});
+
+test('one broad title keeps the index count and pages past the first read', async () => {
+  const all = Array.from({ length: 3000 }, (_, i) => hit(String(i), 'Software Engineer'));
+  stubIndex();
+  meili.multiSearch = async (queries) => queries.map((query) => ({
+    hits: all.slice(0, query.limit), estimatedTotalHits: all.length,
+  }));
+  const first = await jobsSearch.search({ q: 'software engineer', match: 'title', limit: 20 });
+  assert.equal(first.total, 3000);
+  const deep = await jobsSearch.search({ q: 'software engineer', match: 'title', limit: 20, offset: 2500 });
+  assert.equal(deep.rows.length, 20);
+});
+
+test('a q with no word in it finds nothing', async () => {
+  const calls = stubIndex(() => [hit('1', 'Anything')]);
+  for (const q of ['&', '-', '""']) {
+    const res = await jobsSearch.search({ q, match: 'title', limit: 20 });
+    assert.equal(res.total, 0, q);
+  }
+  assert.equal(calls.multiSearch.length + calls.search.length, 0);
 });
