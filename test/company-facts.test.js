@@ -33,6 +33,10 @@ test('industry, funding, website', () => {
   assert.equal(f.fundingStage('Series B'), 'Series B');
   assert.equal(f.fundingTotal('2918920000'), 2918920000);
   assert.equal(f.fundingTotal(0), null, "Resumly's 0 means unknown");
+  assert.equal(f.fundingTotal(329668886740), null, 'over $100B is a debt facility, not money raised');
+  const names = new Set(['Software Development', 'Retail']);
+  assert.equal(f.industry('Retail', names), 'Retail');
+  assert.equal(f.industry('Customer Service & Support', names), null, 'a job category is not an industry');
   assert.equal(f.websiteHost('https://www.Acme.com/careers?x=1'), 'acme.com');
   assert.equal(f.websiteHost('dollargeneral.com'), 'dollargeneral.com');
   assert.equal(f.websiteHost('not a url'), null);

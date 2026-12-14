@@ -60,11 +60,17 @@ function headcount(v, { bucketFloorsAreNotCounts = false } = {}) {
 }
 
 const JUNK_TEXT = /^(?:n\/?a|none|null|unknown|other|others|-|\.|undefined|not specified)$/i;
-/** A LinkedIn-style industry name, trimmed; null for placeholders. */
-function industry(v) {
+/**
+ * A LinkedIn-style industry name, trimmed; null for placeholders. With `names` (the LinkedIn industry
+ * names seen this run), a value outside them is dropped: Sprout's industry is a LinkedIn name only
+ * about half the time, the rest are job categories ("Sales", "Customer Service & Support",
+ * "Administrative"), which are not what the company does (2026-12-14 plan: 13k of 24.8k Sprout values).
+ */
+function industry(v, names = null) {
   if (typeof v !== 'string') return null;
   const s = v.replace(/\s+/g, ' ').trim();
   if (!s || s.length > 100 || JUNK_TEXT.test(s)) return null;
+  if (names && !names.has(s)) return null;
   return s;
 }
 
@@ -76,10 +82,14 @@ function fundingStage(v) {
   return s;
 }
 
-/** Total raised in USD as a whole number; 0 and absurd values are unknown. */
+/**
+ * Total raised in USD as a whole number; 0 and absurd values are unknown. Above $100B is treated as
+ * unknown too: the 2026-12-14 plan had four such totals (up to $330B), debt facilities counted as
+ * funding, not money raised.
+ */
 function fundingTotal(v) {
   const n = num(v);
-  if (n === null || n <= 0 || n >= 1e13) return null;
+  if (n === null || n <= 0 || n > 1e11) return null;
   return Math.round(n);
 }
 
