@@ -39,7 +39,7 @@ test('Postgres: groups by board and requisition, retires the extras, keeps other
       await q(`CREATE SCHEMA ${schema}`);
       await q(`SET search_path = ${schema}`);
       await q('CREATE TABLE companies (id int PRIMARY KEY, ats text)');
-      await q(`CREATE TABLE jobs (id bigserial PRIMARY KEY, company_id int, external_id text, url text, description text,
+      await q(`CREATE TABLE jobs (id bigserial PRIMARY KEY, company_id int, external_id text, url text, description text, description_sha1 text,
                 last_seen_at timestamp, removed_at timestamp, removed_reason text, index_dirty_at timestamp)`);
       await q("INSERT INTO companies VALUES (1, 'workday'), (2, 'workday'), (3, 'greenhouse')");
       const jj = 'https://jj.wd5.myworkdayjobs.com';
@@ -55,6 +55,7 @@ test('Postgres: groups by board and requisition, retires the extras, keeps other
       for (const [cid, eid, url, d, seen] of rows) {
         await q('INSERT INTO jobs (company_id, external_id, url, description, last_seen_at) VALUES ($1,$2,$3,$4,$5)', [cid, eid, url, d, seen]);
       }
+      await q("UPDATE jobs SET description_sha1 = 'sha-of-text' WHERE external_id = 'liftmycv_1'");
       const dry = await retireRequisitionDups(q, { apply: false });
       assert.equal(dry.postings, 2);
       assert.equal(dry.retire, 2);
@@ -66,6 +67,8 @@ test('Postgres: groups by board and requisition, retires the extras, keeps other
       assert.deepEqual(live.map((r) => r.external_id),
         ['aiapply_1', 'greenhouse_5', 'sprout_9', 'workday_R-1', 'workday_R-107221'], 'feeds only: the fresher row stays');
       assert.equal(live.find((r) => r.external_id === 'aiapply_1').description, 'text', 'and takes the text it lacked');
+      assert.equal((await q("SELECT description_sha1 FROM jobs WHERE external_id = 'aiapply_1'")).rows[0].description_sha1,
+        'sha-of-text', 'with its hash, so it is enriched');
       const reasons = (await q('SELECT external_id, removed_reason FROM jobs WHERE removed_at IS NOT NULL ORDER BY 1')).rows;
       assert.match(reasons[0].removed_reason, /^same posting as #\d+$/);
       assert.equal((await retireRequisitionDups(q, { apply: false })).postings, 0, 'a rerun finds nothing');

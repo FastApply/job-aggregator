@@ -30,6 +30,7 @@
  */
 const { query, closeDb } = require('../src/db/connection');
 const { fetchPosting } = require('../src/adapters/ukg');
+const { descriptionSha1 } = require('../src/enrich/description-hash');
 
 const DRY = process.env.DRY === '1';
 const BATCH = parseInt(process.env.BATCH || '20', 10);
@@ -106,9 +107,9 @@ async function fillDescriptions() {
       filled++;
       if (!DRY) {
         await query(
-          `UPDATE jobs SET description = $1, index_dirty_at = COALESCE(index_dirty_at, NOW())
+          `UPDATE jobs SET description = $1, description_sha1 = $3, index_dirty_at = COALESCE(index_dirty_at, NOW())
             WHERE id = $2 AND description IS NULL`,
-          [page.description, job.id]
+          [page.description, job.id, descriptionSha1(page.description)]
         );
       }
     }

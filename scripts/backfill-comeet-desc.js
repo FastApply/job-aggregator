@@ -12,6 +12,7 @@
  * Env: CONCURRENCY (default 5), BATCH (default 200), LOOP=1 (re-check every RECHECK_S).
  */
 const { query, closeDb } = require('../src/db/connection');
+const { descriptionSha1 } = require('../src/enrich/description-hash');
 
 const env = (() => {
   const fs = require('fs'); const e = {};
@@ -107,7 +108,7 @@ async function fetchDesc(url) {
         while (i < rows.length) {
           const job = rows[i++];
           const desc = await fetchDesc(job.url);
-          if (desc && desc.length > 20) { await q('UPDATE jobs SET description = ? WHERE id = ?', [desc, job.id]); filled++; passFill++; }
+          if (desc && desc.length > 20) { await q('UPDATE jobs SET description = ?, description_sha1 = ? WHERE id = ?', [desc, descriptionSha1(desc), job.id]); filled++; passFill++; }
           else { empty++; passEmpty++; }
         }
       }));
