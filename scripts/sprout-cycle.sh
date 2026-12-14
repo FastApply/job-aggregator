@@ -23,7 +23,7 @@ trap 'rmdir "$LOCK"' EXIT
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 SINCE=$(cat "$STATE" 2>/dev/null || echo "1970-01-01T00:00:00Z")
 echo "$START mapping sprout rows pulled since $SINCE" >>"$LOG"
-if SOURCES="${SOURCES:-sprout,aiapply,liftmycv,wonsulting,jobhose,jobloo,resumly,trueup,trulyremotework,thehub,allscm}" SINCE="$SINCE" APPLY=1 "$NODE" scripts/map-aggregators-local.js >>"$LOG" 2>&1; then
+if SOURCES="${SOURCES:-sprout,aiapply,liftmycv,wonsulting,jobloo,resumly,trueup,trulyremotework,thehub,allscm}" SINCE="$SINCE" APPLY=1 "$NODE" scripts/map-aggregators-local.js >>"$LOG" 2>&1; then
   echo "$START" >"$STATE"
   echo "$(date -u +%FT%TZ) done" >>"$LOG"
 else
