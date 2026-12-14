@@ -798,6 +798,15 @@ async function searchMultiRole(roles, base, { limit, offset, filters, terms }) {
       depth = full;
       results = await meili.multiSearch(queriesAt(depth));
     }
+    // Lookalikes ("Production" for "product") are dropped after the read. Keep reading until
+    // this page and one more row are found, so a page the total promised is not empty.
+    const holds = titleOnly ? titleMatcher(terms) : null;
+    const found = () => interleaveByRole(results.map((r) => ((r && r.hits) || []).filter((h) => holds(h.title))));
+    const filled = () => results.some((r) => (((r && r.hits) || []).length >= depth));
+    while (titleOnly && results && depth < maxDepth && filled() && found().length <= offset + limit) {
+      depth = Math.min(maxDepth, depth * 2);
+      results = await meili.multiSearch(queriesAt(depth));
+    }
   } catch (err) {
     // An index too old to have /multi-search answers 404, which `call` raises. Let the caller
     // use the single-query path instead of letting this reach search()'s catch, which would
@@ -849,11 +858,12 @@ async function searchMultiRole(roles, base, { limit, offset, filters, terms }) {
     (n, r) => n + ((r && (r.estimatedTotalHits ?? r.totalHits)) || 0),
     0
   );
-  // What was read is what there is, unless one title filled the read: then the index knows of
-  // more, and its count stands so that the later pages can still be reached.
+  // What was read is what there is, unless one title filled the read and this page: then the
+  // index knows of more, and its count, cut by the share that held, keeps them reachable.
   if (titleOnly) {
-    const more = roles.length === 1 && results[0].hits.length >= depth;
-    total = more ? Math.max(total, merged.length) : merged.length;
+    const read = results[0].hits.length;
+    const more = roles.length === 1 && read >= depth && merged.length > offset + limit;
+    total = more ? Math.max(merged.length, Math.floor((total * merged.length) / read)) : merged.length;
   }
 
   return {

@@ -174,6 +174,10 @@ test('plurals typed, joined spellings, other alphabets, quotes and symbols', asy
     ['a&r manager', 'A&R Manager', true],
     ['a&r manager', 'R Manager', false],
     ['intern', 'International Sales Manager', false],
+    ['frontend developer', 'Front-End Developer', true],
+    ['fullstack developer', 'Full Stack Developer', true],
+    ['facility manager', 'Facilities Manager', true],
+    ['facilities manager', 'Facility Manager', true],
   ];
   for (const [q, title, expected] of cases) {
     stubIndex(() => [hit('1', title)]);
@@ -207,4 +211,21 @@ test('a q with no word in it finds nothing', async () => {
     assert.equal(res.total, 0, q);
   }
   assert.equal(calls.multiSearch.length + calls.search.length, 0);
+});
+
+test('lookalikes do not leave a promised page empty', async () => {
+  const all = [
+    ...Array.from({ length: 100 }, (_, i) => hit(String(i), 'Product Manager')),
+    ...Array.from({ length: 1500 }, (_, i) => hit(String(100 + i), 'Production Operator')),
+  ];
+  stubIndex(() => all);
+  const page = (offset) => jobsSearch.search({ q: 'product', match: 'title', limit: 20, offset });
+  assert.equal((await page(80)).rows.length, 20);
+  assert.equal((await page(80)).total, 100);
+});
+
+test('a must of two words also matches them written as one', async () => {
+  stubIndex(() => [hit('1', 'Fullstack Developer')]);
+  const res = await jobsSearch.search({ must: 'full-stack', match: 'title', limit: 20 });
+  assert.equal(res.rows.length, 1);
 });

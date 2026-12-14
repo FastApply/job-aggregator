@@ -23,7 +23,7 @@ const UNSPACED = /[\p{Script=Arabic}\p{Script=Han}\p{Script=Hiragana}\p{Script=K
 const isTitleMode = (filters) => [].concat(filters.match || []).includes('title');
 
 /** Phone and Mac keyboards type curly quotes. */
-const straightQuotes = (text) => String(text || '').replace(/[“”]/g, '"');
+const straightQuotes = (text) => String(text || '').replace(/[\u201c\u201d]/g, '"');
 
 /** The comma-separated roles of `q`; a comma inside quotes belongs to the phrase. */
 function splitTitleRoles(q) {
@@ -100,29 +100,32 @@ function requirements(parts) {
   });
 }
 
-/** A plural cut back to what both forms start with; the pattern adds the ending again. */
-function singular(word) {
-  if (/(ch|sh|ss|x)es$/i.test(word)) return word.slice(0, -2);
-  return word.length > 3 && /[^s]s$/i.test(word) ? word.slice(0, -1) : word;
+/** A word as a pattern that takes both its singular and its plural. */
+function eitherNumber(word) {
+  const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (word.length > 4 && /[^aeiou](y|ies)$/i.test(word)) return `${escape(word.replace(/(y|ies)$/i, ''))}(y|ies)`;
+  let stem = word;
+  if (/(ch|sh|ss|x)es$/i.test(word)) stem = word.slice(0, -2);
+  else if (word.length > 3 && /[^s]s$/i.test(word) && !/^news$/i.test(word)) stem = word.slice(0, -1);
+  return `${escape(stem)}(e?s)?`;
 }
 
 /** The regular expression for words in order, given the engine's "not part of a word". */
 function wordPattern(words, notWord) {
   const spaced = !UNSPACED.test(words.join(''));
   const literal = words
-    .map((w, i) => (spaced && i === words.length - 1 ? singular(w) : w))
-    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .map((w, i) => (spaced && i === words.length - 1 ? eitherNumber(w) : w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
     .join(`${notWord}+`);
-  return spaced ? `(^|${notWord})${literal}(e?s)?($|${notWord})` : literal;
+  return spaced ? `(^|${notWord})${literal}($|${notWord})` : literal;
 }
 
 /** Latin accents and Arabic vowel and hamza marks off, lower case, as the index reads them. */
-const UNDECOMPOSED = { 'ł': 'l', 'ø': 'o', 'đ': 'd', 'ß': 'ss' };
+const UNDECOMPOSED = { '\u0142': 'l', '\u00f8': 'o', '\u0111': 'd', '\u00df': 'ss' };
 const fold = (text) => String(text || '').normalize('NFD')
-  .replace(/[̀-ًͯ-ٰٟ]/g, '')
+  .replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, '')
   .normalize('NFC')
   .toLowerCase()
-  .replace(/[łøđß]/g, (c) => UNDECOMPOSED[c]);
+  .replace(/[\u0142\u00f8\u0111\u00df]/g, (c) => UNDECOMPOSED[c]);
 
 /** A check for one title against the request. */
 function titleMatcher({ roles, must }) {
@@ -130,12 +133,16 @@ function titleMatcher({ roles, must }) {
     const re = new RegExp(wordPattern(words.map(fold), '[^\\p{L}\\p{M}\\p{N}]'), 'u');
     return (title) => re.test(title);
   };
-  const needed = must.map(test);
+  // "full stack" is also "fullstack".
+  const needed = must.map((words) => (words.length > 1 ? [test(words), test([words.join('')])] : [test(words)]));
   const anyOf = roles.map((parts) => requirements(parts).map((alternatives) => alternatives.map(test)));
   return (title) => {
     const folded = fold(title);
-    const holds = (alternatives) => alternatives.some((t) => t(folded));
-    return needed.every((t) => t(folded)) && (!anyOf.length || anyOf.some((all) => all.every(holds)));
+    // Neighbouring words read as one too: "Front-End" and "Front End" hold "frontend".
+    const words = wordsOf(folded);
+    const text = [folded, ...words.slice(1).map((w, i) => words[i] + w)].join(' | ');
+    const holds = (alternatives) => alternatives.some((t) => t(text));
+    return needed.every(holds) && (!anyOf.length || anyOf.some((all) => all.every(holds)));
   };
 }
 
