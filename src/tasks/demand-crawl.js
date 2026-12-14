@@ -4,13 +4,16 @@
  *
  * Reads the top UNMET demand from search_demand (searched a lot, few results — the
  * unsatisfied customers Phase 0 surfaced), splits the OR-lists into (title × location)
- * queries, and fetches those exact jobs from every ENABLED source, upserting into Postgres.
+ * queries, and asks every ENABLED source for matching jobs. Each posting names an employer: on a
+ * platform we crawl, that employer's board is added as a company, and the crawler fetches its jobs
+ * (crawl-companies-local.js takes never-synced rows first). The feed's copy of a job is never stored
+ * (product rule, 2026-12-14); search_demand.jobs_added now counts the boards added.
  *
  * Source: liftmycv — public keyword+location API, free, no token. The token-based sources
  * (wonsulting, jobhose, googledork) were removed 2026-10-04; see SOURCES below.
  *
- * Jobs are stored per-source (company keyed by career_url, external_id = source job id) so
- * they merge with existing rows rather than duplicating. origin = demand_<source>.
+ * Companies are keyed by (ats, slug) and career_url, so a held board is never added twice.
+ * origin = demand_<source>.
  *
  * Run:  DATABASE_URL=... node src/tasks/demand-crawl.js          # one drain of due demand
  *       DATABASE_URL=... LOOP=1 node src/tasks/demand-crawl.js   # keep re-checking
@@ -33,10 +36,7 @@
 const https = require('https');
 const { query, closeDb } = require('../db/connection');
 const logger = require('../logger');
-const { classifyJob } = require('../utils/classify');
-const { feedRemoteTags } = require('../utils/feed-workplace');
 const { isSupportedAts, normalizeAts, SUPPORTED_ATS } = require('../utils/supported-ats');
-const { findFeedTwins } = require('../utils/feed-twins');
 const { workableFeedCompany } = require('../utils/workable-feed-company');
 const sandboxGuard = require('../utils/sandbox-guard');
 const { boardFromUrl } = require('../utils/new-ats-urls');
@@ -205,65 +205,40 @@ const liftmycv = {
 const SOURCES = [liftmycv];
 
 // ---------- storage ----------
+/**
+ * The employer behind one feed posting, as a company row our crawler will sync. Returns 1 when a new
+ * board was created, else 0.
+ *
+ * Product rule (2026-12-14): a job board is a source of EMPLOYERS, not of jobs. The feed's copy of
+ * the posting is never stored; the crawler fetches the board itself (a new row has last_synced_at
+ * NULL, which crawl-companies-local.js takes first), and only a platform we crawl gets a row.
+ */
 async function upsertNormalized(n) {
-  if (!n.externalId || !n.company || !n.applyUrl) return 0;
+  if (!n.company || !n.applyUrl) return 0;
   const c = deriveCompany(n.applyUrl, n.atsHint, n.company, n.source);
   if (!c.slug || !c.careerUrl) return 0;
-  // Only store jobs on ATS platforms we can crawl AND apply to — otherwise we re-fill the DB with
-  // jobs users can't apply to (the exact cruft the one-time cleanup removed).
+  // No company we do not automate enters the database.
   if (!isSupportedAts(c.ats)) return 0;
-  // ATS demo/sandbox boards are not employers (FA-053). This path inserts the company and the job
-  // itself instead of going through syncForCompany, so it has to ask for itself. Both URLs are
-  // judged: the one stored on the job and the one an applicant is sent to.
+  // ATS demo/sandbox boards are not employers (FA-053). Both URLs are judged: the board's and the
+  // one an applicant would be sent to.
   if ([n.applyUrl, n.jobUrl].some((url) => sandboxGuard.judgePosting(
     { ats: c.ats, slug: c.slug, careerUrl: c.careerUrl, url }, { source: 'demand-crawl' }).reject)) return 0;
-  // The ATS crawl already has this posting: a second row would carry the feed's labels and
-  // location instead of the ATS's (utils/feed-twins.js) — and would undo retire-feed-twins.js,
-  // since the upsert below clears removed_at.
-  if ((await findFeedTwins([{ id: 0, ats: c.ats, external_id: String(n.externalId), url: n.jobUrl }], query)).size) {
-    return 0;
-  }
   if (DRY) return 0;
-  // Reuse the board we already hold under this (ats, slug), whatever its career_url spelling.
-  // career_url alone is not an identity: other importers store acme.bamboohr.com/careers and
-  // acme.wd5.myworkdayjobs.com/External where this path derives acme.bamboohr.com and
-  // acme.myworkdayjobs.com, so the ON CONFLICT below never fired and every demand hit on a held
-  // board minted a second row. On 2026-09-30 the VPS held thousands of such duplicate active rows
-  // (demand_liftmycv 2,739 on workday alone), each re-crawling its board and re-inserting its jobs.
-  // Only an ACTIVE row is reused: a demand hit on a retired board means it may be live again, and
-  // a fresh active row gets it crawled. Oldest active row wins; served by idx_companies_ats_lower_slug.
+  // A board we already hold under this (ats, slug), whatever its career_url spelling, is left to its
+  // normal crawl. career_url alone is not an identity: other importers store acme.bamboohr.com/careers
+  // and acme.wd5.myworkdayjobs.com/External where this path derives acme.bamboohr.com and
+  // acme.myworkdayjobs.com (2026-09-30: thousands of duplicate rows from that). Only an ACTIVE row
+  // counts: a hit on a retired board means it may be live again, and a fresh row gets it crawled.
   const held = await query(
-    `SELECT id FROM companies WHERE ats = ? AND LOWER(ats_slug) = LOWER(?) AND status = 'active'
-      ORDER BY id LIMIT 1`, [c.ats, c.slug]);
-  const cRes = held.rows.length ? held : await query(
+    `SELECT id FROM companies WHERE ats = ? AND LOWER(ats_slug) = LOWER(?) AND status = 'active' LIMIT 1`, [c.ats, c.slug]);
+  if (held.rows.length) return 0;
+  const ins = await query(
     `INSERT INTO companies (company_name, domain, ats, ats_slug, career_url, status, origin, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'active', ?, NOW(), NOW())
-     ON CONFLICT (career_url) DO UPDATE SET company_name = COALESCE(companies.company_name, EXCLUDED.company_name), updated_at = NOW()
+     ON CONFLICT (career_url) DO NOTHING
      RETURNING id`,
     [n.company, c.domain, c.ats, c.slug, c.careerUrl, `demand_${n.source}`]);
-  const companyId = cRes.rows[0]?.id;
-  if (!companyId) return 0;
-  // The feed's "remote" stands only when the posting's own words say remote (feed-workplace.js):
-  // feeds call on-site postings remote, and classifyJob takes a stated "remote" as given.
-  const workplaceType = n.workplaceType === 'remote' ? feedRemoteTags(n).workplace_type : n.workplaceType;
-  const tags = classifyJob({ title: n.title, location: n.location, description: n.description || '', workplace_type: workplaceType }) || {};
-  const raw = JSON.stringify({ source: `demand_${n.source}`, applyUrl: n.jobUrl });
-  // The stored row's id, or nextval() only when there is none: INSERT ... ON CONFLICT draws the id
-  // default before it sees the conflict, so every re-found posting burned a jobs.id (32-bit; see
-  // syncForCompany in src/db/repositories/jobs.js). COALESCE evaluates nextval() lazily.
-  const jRes = await query(
-    `INSERT INTO jobs (id, external_id, company_id, ats, title, location, workplace_type, description, url,
-        posted_at, is_remote, remote_worldwide, experience_level, raw_data, first_seen_at, last_seen_at, created_at)
-       VALUES (COALESCE((SELECT id FROM jobs WHERE external_id = ? AND company_id = ?), nextval('jobs_id_seq')),
-               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
-     ON CONFLICT (external_id, company_id) DO UPDATE SET
-       location = EXCLUDED.location, description = COALESCE(EXCLUDED.description, jobs.description),
-       url = EXCLUDED.url, last_seen_at = NOW(), removed_at = NULL
-     RETURNING (xmax = 0) AS inserted`,
-    [String(n.externalId), companyId,
-      String(n.externalId), companyId, c.ats, n.title, n.location, workplaceType, n.description, n.jobUrl,
-      n.postedAt, workplaceType === 'remote' || !!tags.is_remote, !!tags.remote_worldwide, tags.experience_level || null, raw]);
-  return jRes.rows[0]?.inserted ? 1 : 0;
+  return ins.rows.length ? 1 : 0;
 }
 
 function splitList(s, cap) { return String(s || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, cap); }

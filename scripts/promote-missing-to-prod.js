@@ -45,6 +45,7 @@ const path = require('path');
 const { Pool } = require('pg');
 const sandboxGuard = require('../src/utils/sandbox-guard');
 const { atsPostingKey } = require('../src/utils/feed-twins');
+const { isSupportedAts } = require('../src/utils/supported-ats');
 
 const LOCAL_URL = process.env.LOCAL_URL || 'postgres://codev@localhost:5432/jobs_local';
 const PROD_URL = process.env.PROD_URL || (() => {
@@ -331,7 +332,15 @@ async function pinHostToIp(url) {
      GROUP BY c.ats, lower(c.ats_slug)
      ORDER BY count(j.id) DESC
      ${LIMIT_COMPANIES ? `LIMIT ${LIMIT_COMPANIES}` : ''}`, [MAX_AGE_H])).rows;
-  const work = cands.filter((c) => !done.has(c.local_id));
+  // No company we do not crawl reaches production (product rule, 2026-12-14). Every source above
+  // used to pass 'direct' and other unsupported boards through: their jobs were skipped further
+  // down, but the company row was created first, which is how ~213k 'direct' companies got there.
+  const unsupported = cands.filter((c) => !isSupportedAts(c.ats));
+  if (unsupported.length) {
+    const byAts = unsupported.reduce((o, c) => ((o[c.ats] = (o[c.ats] || 0) + 1), o), {});
+    console.log(`skipped, not a platform we crawl: ${n(unsupported.length)} companies ${JSON.stringify(byAts)}`);
+  }
+  const work = cands.filter((c) => isSupportedAts(c.ats) && !done.has(c.local_id));
   console.log(`candidate companies: ${n(work.length)}\n`);
 
   const stats = { companies: 0, companiesCreated: 0, companiesMatched: 0,
