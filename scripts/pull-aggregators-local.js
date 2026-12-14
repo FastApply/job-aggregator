@@ -20,6 +20,7 @@
  * Rows already pulled from it stay in agg_raw and are still mapped.)
  *   liftmycv   public keyword API              roles x (locations when a role exceeds 10k)
  *   wonsulting JobBoardAI, WONSULTING_COOKIE   roles x (US states when a role exceeds 10k)
+ *   scalejobs  jobhose-sj.scale.jobs public API roles, last SCALEJOBS_DAYS days; board from each externalId
  *   workable   jobs.workable.com marketplace   one cursor walk over the whole marketplace
  *   allscm     portal.allscmjobs.com feed      one XML document
  *   jobloo     api.jobloo.co, JOBLOO_TOKEN     15 category shards, 10k rows a request
@@ -54,7 +55,7 @@ const DB = process.env.DATABASE_URL || 'postgres://codev@localhost:5432/jobs_loc
     process.exit(1);
   }
 }
-const SOURCES = (process.env.SOURCES || 'liftmycv,wonsulting,workable,allscm,jobloo,resumly').split(',').map((s) => s.trim()).filter(Boolean);
+const SOURCES = (process.env.SOURCES || 'liftmycv,wonsulting,scalejobs,workable,allscm,jobloo,resumly').split(',').map((s) => s.trim()).filter(Boolean);
 const LIMIT_SHARDS = parseInt(process.env.LIMIT_SHARDS || '0', 10);
 const MAX_PAGES = parseInt(process.env.MAX_PAGES || '0', 10);
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
@@ -336,6 +337,32 @@ function takeFeedJobs(buf) {
     from = close + '</job>'.length;
   }
 }
+
+// scale.jobs (the Jobhose API on its 2026-12 host). Removed earlier the same day while its old host
+// (jobhose-prod) failed upstream; jobhose-sj answers 100 jobs in ~7 s. No account: the generic userId
+// is enough (none at all answers 400). Every posting URL is a hiringcafe.com redirect, so the board
+// comes from the externalId ("ext:ashby___sentradel___<id>"): src/utils/scalejobs-board.js, read by
+// map-aggregators-local.js. Walked per role over the last SCALEJOBS_DAYS days; a role stops once
+// its pages stop adding new rows (staleStop) or at SCALEJOBS_MAX_PAGES pages.
+const SCALEJOBS_DAYS = parseInt(process.env.SCALEJOBS_DAYS || '30', 10);
+const SCALEJOBS_MAX_PAGES = parseInt(process.env.SCALEJOBS_MAX_PAGES || '30', 10);
+const scalejobs = {
+  name: 'scalejobs', conc: 2, delayMs: 1000, staleStop: { pages: 3, newShare: 0.1 },
+  seed: () => ALL_ROLES.map((r) => `role:${r}`),
+  async page(shard, cursor) {
+    const skip = Number(cursor || 0);
+    const role = shard.slice('role:'.length);
+    const p = new URLSearchParams({ userId: process.env.SCALEJOBS_USER_ID || 'user_demandcrawl', skip: String(skip), take: '100',
+      jobTitles: JSON.stringify([role]), source: 'live', hcFetch: 'classic',
+      dateFrom: new Date(Date.now() - SCALEJOBS_DAYS * 86400000).toISOString() });
+    const d = await request(`https://jobhose-sj.scale.jobs/api/search-jobs?${p}`,
+      { headers: { origin: 'https://scale.jobs', referer: 'https://scale.jobs/' } }, { timeoutMs: 120000, attempts: 3 });
+    const jobs = d?.jobs || [];
+    const nextSkip = skip + jobs.length;
+    return { items: jobs.map((j) => ({ id: j.externalId || j.id || md5(j.url), payload: j })), total: d?.totalCount || 0,
+      next: d?.hasMore && jobs.length && nextSkip < SCALEJOBS_MAX_PAGES * 100 ? String(nextSkip) : null };
+  },
+};
 
 // AllSCM publishes its whole catalogue as one XML document. Since 2026-12 it is larger than the
 // longest string Node can hold (~512 MB: "Cannot create a string longer than 0x1fffffe8
@@ -753,7 +780,7 @@ const aiapply = {
   },
 };
 
-const ALL = { liftmycv, wonsulting, workable, allscm, jobloo, resumly, trueup, trulyremotework, thehub, platsbanken, platsbanken_remote, sprout, aiapply };
+const ALL = { liftmycv, wonsulting, scalejobs, workable, allscm, jobloo, resumly, trueup, trulyremotework, thehub, platsbanken, platsbanken_remote, sprout, aiapply };
 
 // ---------------------------------------------------------------- storage
 
