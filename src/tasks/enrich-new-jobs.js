@@ -6,6 +6,9 @@
  *   2. extracts each text with the LLM (src/enrich/llm-extract.js, validated) and stores it;
  *   3. adds the new skill and occupation names to the vocabulary (incremental build-skills);
  *   4. writes the results to every live job carrying those texts (apply-enrichments, paced).
+ * Steps 2-4 run per chunk of texts (`chunk`, default 1000): each chunk is stored, added to the
+ * vocabulary and written before the next is extracted, so a restart mid-run (a redeploy) loses at
+ * most one chunk of paid extractions instead of the whole run.
  *
  * Spends money, so it runs only with ENRICH_NEW_JOBS=1 (scripts/render-worker.js) and stops at a
  * daily budget counted from the database (description_enrichments.cost_usd since 00:00 UTC), not
@@ -69,37 +72,54 @@ async function enrichNewJobs(q, opts = {}) {
   return totals;
 }
 
+/** Adds the numbers in `from` into `into`, nested objects too (per-chunk totals into the run's). */
+function addCounts(into, from) {
+  for (const [k, v] of Object.entries(from || {})) {
+    if (typeof v === 'number') into[k] = (into[k] || 0) + v;
+    else if (v && typeof v === 'object' && !Array.isArray(v)) addCounts(into[k] ??= {}, v);
+    else into[k] = v;
+  }
+  return into;
+}
+
 async function enrichNewTexts(q, { llm, model, embed = null, maxTexts = 2000, dailyBudgetUsd = 20, concurrency = 8,
-  maxOutbox = 40000, log = () => {} } = {}) {
+  maxOutbox = 40000, chunk = 1000, vocabThreads, log = () => {} } = {}) {
   const spent = await spentToday(q);
-  const totals = { spentBefore: spent, texts: 0, stored: 0, failed: 0, costUsd: 0, stoppedAtBudget: false };
+  const totals = { spentBefore: spent, texts: 0, stored: 0, failed: 0, costUsd: 0, stoppedAtBudget: false, chunks: 0 };
   if (spent >= dailyBudgetUsd) { totals.stoppedAtBudget = true; return totals; }
   const jobs = await pickNewTexts(q, { limit: maxTexts });
   totals.texts = jobs.length;
-  const rows = [];
-  let i = 0;
-  const worker = async () => {
-    while (i < jobs.length) {
-      if (spent + totals.costUsd >= dailyBudgetUsd) { totals.stoppedAtBudget = true; return; }
-      const job = jobs[i++];
-      try {
-        const r = await extractJob(llm, { ...job, company_name: job.company }, { model });
-        totals.costUsd += r.costUsd || 0;
-        if (r.fields) rows.push({ sha1: job.description_sha1, model, promptVersion: PROMPT_VERSION, fields: r.fields, issues: r.issues, cost: r.costUsd ?? null });
-      } catch (err) {
-        totals.failed++;
-        log(`extract failed for job ${job.id}: ${err.message}`);
+  const vectorCache = new Map(); // skill/ESCO vectors, loaded once per run instead of once per chunk
+  for (let from = 0; from < jobs.length && !totals.stoppedAtBudget; from += chunk) {
+    const part = jobs.slice(from, from + chunk);
+    const rows = [];
+    let i = 0;
+    const worker = async () => {
+      while (i < part.length) {
+        if (spent + totals.costUsd >= dailyBudgetUsd) { totals.stoppedAtBudget = true; return; }
+        const job = part[i++];
+        try {
+          const r = await extractJob(llm, { ...job, company_name: job.company }, { model });
+          totals.costUsd += r.costUsd || 0;
+          if (r.fields) rows.push({ sha1: job.description_sha1, model, promptVersion: PROMPT_VERSION, fields: r.fields, issues: r.issues, cost: r.costUsd ?? null });
+        } catch (err) {
+          totals.failed++;
+          log(`extract failed for job ${job.id}: ${err.message}`);
+        }
       }
-    }
-  };
-  await Promise.all(Array.from({ length: concurrency }, worker));
-  if (!rows.length) return totals;
-  await storeEnrichments(q, rows, { costOf: (r) => r.cost });
-  totals.stored = rows.length;
-  const shas = rows.map((r) => r.sha1);
-  totals.vocabulary = await buildVocabulary(q, { embed, apply: true, shas });
-  delete totals.vocabulary.samples;
-  totals.applied = await applyEnrichments(q, { apply: true, shas, maxOutbox });
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    if (!rows.length) continue;
+    await storeEnrichments(q, rows, { costOf: (r) => r.cost });
+    totals.stored += rows.length;
+    totals.chunks++;
+    const shas = rows.map((r) => r.sha1);
+    const vocab = await buildVocabulary(q, { embed, apply: true, shas, vectorCache, threads: vocabThreads });
+    delete vocab.samples;
+    totals.vocabulary = addCounts(totals.vocabulary || {}, vocab);
+    totals.applied = addCounts(totals.applied || {}, await applyEnrichments(q, { apply: true, shas, maxOutbox }));
+    log(`enrich-new-jobs: chunk ${totals.chunks} stored ${rows.length} (${totals.stored}/${jobs.length} texts, $${totals.costUsd.toFixed(2)})`);
+  }
   return totals;
 }
 

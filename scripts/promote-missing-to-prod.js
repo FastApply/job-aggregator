@@ -94,6 +94,12 @@ const COLS = ['external_id', 'company_id', 'ats', 'title', 'department', 'locati
   'last_seen_at', 'created_at', 'visa_sponsorship', 'experience_level', 'is_remote',
   'remote_worldwide', 'role_category'];
 
+// The text's hash, written on insert next to COLS (computed here, not read from the local
+// database): every enrichment lane finds texts by description_sha1, so a text stored without
+// one is never enriched (2026-12-14: ~2,200 Workday jobs a day arrived here without one).
+const { descriptionSha1 } = require('../src/enrich/description-hash');
+const INSERT_COLS = [...COLS, 'description_sha1'];
+
 /** Canonical board URL, used when creating a company derived from an enriched job URL. */
 function canonicalUrl(ats, slug) {
   const m = {
@@ -490,12 +496,13 @@ async function pinHostToIp(url) {
             const chunk = missing.slice(i, i + INSERT_BATCH);
             const params = []; const tuples = [];
             chunk.forEach((j, k2) => {
-              const base = k2 * COLS.length;
+              const base = k2 * INSERT_COLS.length;
               for (const col of COLS) params.push(col === 'company_id' ? prodCompanyId : j[col]);
-              tuples.push('(' + COLS.map((_, x) => `$${base + x + 1}`).join(',') + ')');
+              params.push(j.description ? descriptionSha1(j.description) : null);
+              tuples.push('(' + INSERT_COLS.map((_, x) => `$${base + x + 1}`).join(',') + ')');
             });
             const res = await prod.query(
-              `INSERT INTO jobs (${COLS.join(',')}) VALUES ${tuples.join(',')}
+              `INSERT INTO jobs (${INSERT_COLS.join(',')}) VALUES ${tuples.join(',')}
                ON CONFLICT (external_id, company_id) DO NOTHING`, params);
             stats.jobsInserted += res.rowCount;
           }

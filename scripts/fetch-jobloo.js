@@ -40,6 +40,7 @@
  *   node scripts/fetch-jobloo.js --concurrency=4 --pageSize=10000
  */
 const { query } = require('../src/db/connection');
+const { descriptionSha1 } = require('../src/enrich/description-hash');
 const sandboxGuard = require('../src/utils/sandbox-guard');
 const { classifyRemote, classifyRemoteWorldwide, classifyVisa, classifyRoleCategory, classifyExperienceLevel } = require('../src/utils/classify');
 
@@ -275,6 +276,8 @@ function mapJob(job, companyId, ats) {
     salary_currency: salary.currency || null,
     salary_interval: salary.interval || null,
     description,
+    // The text's hash goes with it: every enrichment lane finds texts by description_sha1.
+    description_sha1: description ? descriptionSha1(description) : null,
     url: job.applyUrl || job.hostedUrl || null,
     posted_at: job.createdAt ? new Date(Number(job.createdAt)).toISOString() : null,
     raw_data: JSON.stringify({
@@ -364,7 +367,7 @@ async function insertCompany(c, companyName, key) {
 const COLS = ['external_id', 'company_id', 'ats', 'title', 'department', 'location', 'workplace_type',
   'employment_type', 'salary_min', 'salary_max', 'salary_currency', 'salary_interval', 'description',
   'url', 'posted_at', 'raw_data', 'visa_sponsorship', 'experience_level', 'is_remote',
-  'remote_worldwide', 'role_category'];
+  'remote_worldwide', 'role_category', 'description_sha1'];
 
 // Mirrors the ON CONFLICT clause in src/db/repositories/jobs.js — COALESCE on description and
 // salary so a jobloo re-run never erases what the backfill pipelines recovered.
@@ -417,6 +420,7 @@ async function writeJobs(rows) {
        -- role_category, url, posted_at, raw_data, is_remote, remote_worldwide. Ours are
        -- derived from the authoritative source and must not regress to an older snapshot.
        description = COALESCE(jobs.description, EXCLUDED.description),
+       description_sha1 = CASE WHEN jobs.description IS NULL THEN EXCLUDED.description_sha1 ELSE jobs.description_sha1 END,
        salary_min = COALESCE(jobs.salary_min, EXCLUDED.salary_min),
        salary_max = COALESCE(jobs.salary_max, EXCLUDED.salary_max),
        salary_currency = COALESCE(jobs.salary_currency, EXCLUDED.salary_currency),
