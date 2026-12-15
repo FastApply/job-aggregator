@@ -11,7 +11,13 @@
  * and comes back if its source re-posts it. A caller's narrower window (24h, 7d) is kept; a wider or
  * missing one becomes the cap. Single job lookups (/api/jobs/:id) are not capped: old links work.
  *
- * BOARD_MAX_POSTED_DAYS=0 turns the cap off.
+ * Crawls keep to it too (owner, 2026-12-15: "crawl fresh jobs and keep fresh jobs"): a posting first
+ * met when it is already older than the cap is not stored (postedTooOld; a posting already stored is
+ * still updated, so its last_seen_at stays true), Workday reads no detail page for a posting listed
+ * "Posted 30+ Days Ago" (workdayMinAgeDays), and the description backfill and the enrichment lane
+ * spend only on jobs within the cap. Old rows are kept, never deleted: they are simply not shown.
+ *
+ * BOARD_MAX_POSTED_DAYS=0 turns the cap off everywhere.
  */
 const { parsePostedWindow } = require('./posted-window');
 
@@ -45,4 +51,34 @@ function postedWithinFilter(nowSec = Math.floor(Date.now() / 1000), env = proces
   return days ? `posted_ts >= ${nowSec - days * DAY}` : null;
 }
 
-module.exports = { maxPostedDays, capPosted, postedWithinSql, postedWithinFilter };
+/** True when a posting's own date is older than the cap. A posting with no readable date never is. */
+function postedTooOld(postedAt, now = Date.now(), env = process.env) {
+  const days = maxPostedDays(env);
+  if (!days || !postedAt) return false;
+  const t = new Date(postedAt).getTime();
+  return Number.isFinite(t) && t < now - days * DAY * 1000;
+}
+
+/**
+ * The least age in days a Workday list label allows: "Posted Today" 0, "Posted Yesterday" 1,
+ * "Posted 5 Days Ago" 5, "Posted 30+ Days Ago" 31 (more than 30). null for anything else (another
+ * language, a missing label), which is then read as before.
+ */
+function workdayMinAgeDays(postedOn) {
+  const s = String(postedOn || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (s === 'posted today') return 0;
+  if (s === 'posted yesterday') return 1;
+  const m = s.match(/^posted (\d+)(\+)? days? ago$/);
+  return m ? Number(m[1]) + (m[2] ? 1 : 0) : null;
+}
+
+/** True when a Workday listing is older than the cap by its label alone. */
+function workdayListingTooOld(postedOn, env = process.env) {
+  const days = maxPostedDays(env);
+  const age = workdayMinAgeDays(postedOn);
+  return !!days && age != null && age > days;
+}
+
+module.exports = {
+  maxPostedDays, capPosted, postedWithinSql, postedWithinFilter, postedTooOld, workdayMinAgeDays, workdayListingTooOld,
+};

@@ -4,7 +4,8 @@
  * Runs independently from the sync queue to avoid blocking.
  * Processes each ATS separately with per-ATS rate limits.
  */
-const { query } = require('../db/connection');
+const { query, isPostgres } = require('../db/connection');
+const { postedWithinSql } = require('../utils/board-age');
 const { discoverConfig } = require('../adapters/workday');
 const { breezyPageDescription } = require('../adapters/breezy');
 const { parseWorkdayUrl, workdayCxsUrl } = require('../utils/workday-url');
@@ -1758,6 +1759,9 @@ async function scanCandidates(ats, batchSize) {
     const pRem = ((parseInt(process.env.DESC_PARTITION_REMAINDER, 10) || 0) % pMod + pMod) % pMod;
     const partClause = pMod > 1 ? 'AND j.id % ? = ?' : '';
     const partParams = pMod > 1 ? [pMod, pRem] : [];
+    // Only jobs the board can show (posted within 30 days, utils/board-age.js): text for an older
+    // one would never be read, and each fetch is a request to the employer's site.
+    const fresh = postedWithinSql('j', isPostgres);
     ({ rows: jobs } = await query(
       `SELECT j.id, j.ats, j.external_id, j.url, j.raw_data, j.company_id, j.title, j.location, j.workplace_type,
               c.ats_slug, c.company_name, c.domain
@@ -1766,6 +1770,7 @@ async function scanCandidates(ats, batchSize) {
        AND j.description IS NULL
        AND j.ats = ?
        AND j.id > ?
+       ${fresh ? `AND ${fresh}` : ''}
        ${partClause}
        ORDER BY j.id
        LIMIT ?`,

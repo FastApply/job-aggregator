@@ -8,6 +8,7 @@ const { classifyRoleCategory } = require('../../utils/classify');
 const { annualiseSalary } = require('../../utils/salary');
 const { descriptionSha1 } = require('../../enrich/description-hash');
 const { parsePostedWindow } = require('../../utils/posted-window');
+const { postedTooOld } = require('../../utils/board-age');
 const sandboxGuard = require('../../utils/sandbox-guard');
 const { NORDIC_INTERN_SQL } = require('../../utils/nordic-intern');
 const { LATER_TEXT_ATS, NO_TEXT_MARK, hasText, hasTextSql } = require('../../utils/job-text');
@@ -694,6 +695,7 @@ const jobsRepo = {
     // skips all of it.
     let rejected = 0;
     let noText = 0; // postings left out because they can never show text (noTextSkip)
+    let tooOld = 0; // new postings left out because their own date is past the board's cap
     if (sandboxGuard.sandboxMode() !== 'off') {
       let board = company;
       if (!board) {
@@ -733,11 +735,11 @@ const jobsRepo = {
       }
     }
 
-    // NOTE: posting age is a query-time concern (the API/UI filters by posted_at),
-    // NOT an ingest-time one. We used to drop >30-day-old postings from the incoming
-    // set before upserting, which meant any company whose live inventory skewed old
-    // never got those rows' last_seen_at refreshed. Always upsert everything the
-    // adapter returns.
+    // NOTE: posting age is mostly a query-time concern (the board shows 30 days, utils/board-age.js).
+    // We used to drop >30-day-old postings from the incoming set before upserting, which meant any
+    // company whose live inventory skewed old never got those rows' last_seen_at refreshed. So a
+    // posting already STORED is always upserted. Only a posting met for the first time when its own
+    // date is already past the cap is left out (tooOld, 2026-12-15): it would never be shown.
     //
     // Removal no longer happens here at all. It used to be list-diff based (mark
     // removed_at on any stored external_id missing from this sync's incoming set),
@@ -805,6 +807,7 @@ const jobsRepo = {
       // backfill fetches the posting's text and search does not show the stub (utils/job-text.js).
       const deduped = [...new Map(fullJobs.map(j => [j.external_id, j])).values()]
         .filter((j) => !noTextSkip(j, ats, storedText.get(j.external_id)) || (noText++, false))
+        .filter((j) => storedIds.has(j.external_id) || !postedTooOld(j.posted_at) || (tooOld++, false))
         .map((j) => (j.description && !hasText(j.description) ? { ...j, description: null } : j));
 
       for (const job of deduped) {
@@ -1081,8 +1084,8 @@ const jobsRepo = {
       }
     }
 
-    logger.info({ companyId, owner: owner === companyId ? undefined : owner, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, noText, countable, held }, 'Job sync diff complete');
-    return { added, updated, seen, removed, rejected, noText, held };
+    logger.info({ companyId, owner: owner === companyId ? undefined : owner, added, updated, seen, seenOnly: seenOnlyIds.size, removed, rejected, noText, tooOld, countable, held }, 'Job sync diff complete');
+    return { added, updated, seen, removed, rejected, noText, tooOld, held };
   },
 };
 

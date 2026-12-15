@@ -46,3 +46,28 @@ test('posted_ts: the posted date, else first seen; a future date counts as unkno
   const future = new Date(Date.now() + 10 * 86400000).toISOString();
   assert.equal(toDocument({ id: 3, posted_at: future, first_seen_at: seen }).posted_ts, ts(seen));
 });
+
+const { postedTooOld, workdayMinAgeDays, workdayListingTooOld } = require('../src/utils/board-age');
+
+test('postedTooOld: only a readable date past the cap; no date is never too old', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  assert.equal(postedTooOld('2026-11-01', now, {}), true);
+  assert.equal(postedTooOld('2026-11-20', now, {}), false);
+  assert.equal(postedTooOld(null, now, {}), false);
+  assert.equal(postedTooOld('not a date', now, {}), false);
+  assert.equal(postedTooOld('2020-01-01', now, { BOARD_MAX_POSTED_DAYS: '0' }), false);
+});
+
+test('Workday list labels: least age in days; 30+ means more than 30', () => {
+  assert.equal(workdayMinAgeDays('Posted Today'), 0);
+  assert.equal(workdayMinAgeDays('Posted Yesterday'), 1);
+  assert.equal(workdayMinAgeDays('Posted 1 Day Ago'), 1);
+  assert.equal(workdayMinAgeDays('Posted 12 Days Ago'), 12);
+  assert.equal(workdayMinAgeDays('Posted 30+ Days Ago'), 31);
+  assert.equal(workdayMinAgeDays('Publié il y a plus de 30 jours'), null);
+  assert.equal(workdayMinAgeDays(undefined), null);
+  assert.equal(workdayListingTooOld('Posted 30+ Days Ago', {}), true);
+  assert.equal(workdayListingTooOld('Posted 29 Days Ago', {}), false);
+  assert.equal(workdayListingTooOld('Posted 30+ Days Ago', { BOARD_MAX_POSTED_DAYS: '60' }), false, 'a label cannot prove 60 days');
+  assert.equal(workdayListingTooOld('Posted 30+ Days Ago', { BOARD_MAX_POSTED_DAYS: '0' }), false);
+});

@@ -8,6 +8,7 @@ const { query, isPostgres } = require('../db/connection');
 const { classifyJob } = require('../utils/classify');
 const logger = require('../logger');
 const sandboxGuard = require('../utils/sandbox-guard');
+const { postedTooOld } = require('../utils/board-age');
 
 const API_BASE = 'https://jobs.workable.com/api/v1';
 const JOBS_PER_PAGE = 20; // API returns 20 per page
@@ -229,6 +230,12 @@ async function crawlWorkableMarketplace({ maxPages = MAX_PAGES_PER_CYCLE } = {})
           }
           if (!companyId) continue;
 
+          // Fresh jobs only (utils/board-age.js): a posting past the board's 30 days is stored only
+          // if it already is, so its row stays seen; a new one would never be shown.
+          if (postedTooOld(job.created)) {
+            const { rows: had } = await query('SELECT 1 FROM jobs WHERE external_id = ? LIMIT 1', [`workable_mkt_${job.id}`]);
+            if (!had.length) { totalProcessed++; continue; }
+          }
           await upsertJob(job, companyId);
           totalAdded++;
         } catch (err) {
