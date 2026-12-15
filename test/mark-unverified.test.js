@@ -34,11 +34,11 @@ function fake({ boards, jobs, outbox = [0] }) {
 
 const D = (n) => Date.now() - n * 86400000;
 
-test('marks only stale live jobs on boards that are not being confirmed; Workday is exempt by default', async () => {
+test('marks only stale live jobs on boards that are not being confirmed; no platform is exempt by default', async () => {
   const boards = [
     { id: 1, ats: 'smartrecruiters', okAt: D(10) },             // crawls failing for 10 days
     { id: 2, ats: 'greenhouse', okAt: D(0) },                   // crawled fine today: absence rule covers it
-    { id: 3, ats: 'workday', okAt: null },                      // exempt
+    { id: 3, ats: 'workday', okAt: null },                      // never crawled OK: stale jobs hidden
     { id: 4, ats: 'teamtailor', okAt: D(0), outcome: 'partial' }, // capped crawl
   ];
   const jobs = [
@@ -51,8 +51,8 @@ test('marks only stale live jobs on boards that are not being confirmed; Workday
   ];
   const f = fake({ boards, jobs });
   const r = await markUnverified(f.q, { env: {}, sleep: async () => {} });
-  assert.deepEqual(jobs.map((j) => !!j.unverified), [true, false, false, false, false, true]);
-  assert.equal(r.marked, 2);
+  assert.deepEqual(jobs.map((j) => !!j.unverified), [true, false, false, false, true, true]);
+  assert.equal(r.marked, 3);
   assert.ok(jobs.filter((j) => j.unverified).every((j) => j.dirty), 'every marked job is queued for the index');
 });
 
@@ -71,7 +71,7 @@ test('the un-mark pass releases marks that no longer apply: exempt platform, or 
     { board: 1, ats: 'lever', seen: D(20), unverified: true },
   ];
   const f = fake({ boards: [], jobs });
-  const r = await markUnverified(f.q, { env: {}, sleep: async () => {} });
+  const r = await markUnverified(f.q, { env: { UNVERIFIED_EXEMPT_ATS: 'workday' }, sleep: async () => {} });
   assert.equal(r.unmarked, 2);
   assert.deepEqual(jobs.map((j) => !!j.unverified), [false, false, true]);
   assert.ok(jobs[0].dirty && jobs[1].dirty, 'released jobs go back to the index');
@@ -101,9 +101,10 @@ test('a board chunk with more stale jobs than one batch is marked in capped stat
   assert.ok(marks.every((i) => f.calls[i - 1] === 'outbox'), 'the outbox is checked before every statement');
 });
 
-test('config: 7 days and Workday exempt by default', () => {
-  assert.deepEqual(config({}), { days: 7, exempt: ['workday'], always: [] });
-  assert.deepEqual(config({ ABSENCE_REMOVAL_SKIP_ATS: 'Workday, taleo' }).always, ['taleo']);
+test('config: 7 days and no platform exempt by default; an exempt platform is never always-scanned', () => {
+  assert.deepEqual(config({}), { days: 7, exempt: [], always: [] });
+  assert.deepEqual(config({ ABSENCE_REMOVAL_SKIP_ATS: 'Workday, taleo' }).always, ['workday', 'taleo']);
+  assert.deepEqual(config({ ABSENCE_REMOVAL_SKIP_ATS: 'Workday, taleo', UNVERIFIED_EXEMPT_ATS: 'workday' }).always, ['taleo']);
 });
 
 test('the SQL: marks set index_dirty_at themselves and never touch removed or exempt rows', () => {

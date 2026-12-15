@@ -586,8 +586,9 @@ const jobsRepo = {
         j.is_remote, j.remote_worldwide, j.visa_sponsorship, j.experience_level,
         c.domain, c.ats_slug, c.company_name, c.logo_url${descCol}`;
 
-    // With ORDER BY first_seen_at DESC + LIMIT the planner walks idx_jobs_active_firstseen in
-    // date order and filters each row, ignoring the GIN index, because it assumes it will hit
+    // Newest posted first, like the index path (posted_ts). With ORDER BY <date> DESC + LIMIT the
+    // planner walks a date index (now idx_jobs_active_posted_ats, which leads with the same
+    // COALESCE) in date order and filters each row, ignoring the GIN index, because it assumes it will hit
     // the LIMIT quickly. Add a location/ats filter and it must walk far deeper — that is the
     // shape that ran 100-240s on 2026-08-05 and exhausted the pool.
     //
@@ -606,7 +607,7 @@ const jobsRepo = {
     let sql;
     if (isPostgres && filters.q && narrowed) {
       sql = `WITH matched AS MATERIALIZED (
-          SELECT j.id, j.first_seen_at, j.random_rank
+          SELECT j.id, COALESCE(j.posted_at, j.first_seen_at) AS posted, j.random_rank
             FROM jobs j JOIN companies c ON j.company_id = c.id
            WHERE ${clauses.join(' AND ')}
         )
@@ -614,12 +615,12 @@ const jobsRepo = {
           FROM matched m
           JOIN jobs j ON j.id = m.id
           JOIN companies c ON j.company_id = c.id
-         ORDER BY m.first_seen_at DESC, m.random_rank`;
+         ORDER BY m.posted DESC, m.random_rank`;
     } else {
       sql = `${cols}
       FROM jobs j JOIN companies c ON j.company_id = c.id
       WHERE ${clauses.join(' AND ')}
-      ORDER BY j.first_seen_at DESC, j.random_rank`;
+      ORDER BY COALESCE(j.posted_at, j.first_seen_at) DESC, j.random_rank`;
     }
 
     if (filters.limit) {

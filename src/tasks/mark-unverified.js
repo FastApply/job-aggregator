@@ -6,9 +6,10 @@
  * index; the API's Postgres paths filter it too. It stays live in the table. When a crawl sees it
  * again, a trigger clears the mark and re-queues it, so it returns within one sync tick.
  *
- * Owner's decision 2026-12-06: 7 days, Workday exempt while its crawls are throttled
- * (UNVERIFIED_EXEMPT_ATS, default 'workday'; set it to '' once Workday crawls work again and the
- * next pass hides its stale jobs too).
+ * Owner's decision 2026-12-06: 7 days. Workday was exempt while its crawls were throttled; owner's
+ * decision 2026-12-15: no platform is exempt, so every job on the board is one a crawl confirmed
+ * open within the window (that day 1.1M of 1.28M Workday jobs shown had not been seen in 7 days).
+ * UNVERIFIED_EXEMPT_ATS (default '') can still exempt platforms.
  *
  * Which boards are scanned. Scanning every live job daily would read the whole table; instead a pass
  * walks the boards where a stale job can exist, through the company_id index:
@@ -22,7 +23,7 @@
  *
  * Paced on the search outbox like every bulk writer here: each marked job is an index delete.
  *
- * Env: UNVERIFIED_AFTER_DAYS (7), UNVERIFIED_EXEMPT_ATS ('workday'), UNVERIFIED_CHUNK (300 boards),
+ * Env: UNVERIFIED_AFTER_DAYS (7), UNVERIFIED_EXEMPT_ATS (''), UNVERIFIED_CHUNK (300 boards),
  *      UNVERIFIED_BATCH (5000 jobs per statement), MAX_OUTBOX (40000), POLL_MS (20000).
  */
 const MAX_OUTBOX = parseInt(process.env.MAX_OUTBOX || '40000', 10);
@@ -37,7 +38,7 @@ const MARK_BATCH = parseInt(process.env.UNVERIFIED_BATCH || '5000', 10);
 const list = (v) => String(v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
 function config(env = process.env) {
-  const exempt = list(env.UNVERIFIED_EXEMPT_ATS ?? 'workday');
+  const exempt = list(env.UNVERIFIED_EXEMPT_ATS ?? '');
   const always = list(env.ABSENCE_REMOVAL_SKIP_ATS).filter((a) => !exempt.includes(a));
   return { days: parseInt(env.UNVERIFIED_AFTER_DAYS || '7', 10), exempt, always };
 }

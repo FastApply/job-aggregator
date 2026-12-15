@@ -20,6 +20,7 @@ const { placeVariants, usStateCode } = require('../../utils/location-places');
 const { subdivisionCode } = require('../../utils/location-subdivisions');
 const { cityRegion, otherRegionTerms } = require('../../utils/location-city-region');
 const { parsePostedWindow } = require('../../utils/posted-window');
+const { postedWithinFilter } = require('../../utils/board-age');
 const { regionCountries, canonicalSpelling } = require('../../utils/location-regions');
 const { normalizeEmploymentType } = require('../../utils/extract');
 const { isTitleMode, titleTerms, queryOf, titleMatcher } = require('./title-terms');
@@ -957,14 +958,18 @@ async function search(filters = {}) {
   // Passing an explicit `sort` activates the `sort` ranking rule, which sits at position 5 of
   // ['words','typo','proximity','attribute','sort','exactness', ...] — ahead of `exactness`. So on
   // a text query it demoted an exact title match below a fresher loose one. With no `sort`, the
-  // trailing `first_seen_ts:desc` ranking rule still breaks ties by recency, which is the
+  // trailing `posted_ts:desc` ranking rule still breaks ties by recency, which is the
   // behaviour we actually wanted: relevance first, newest among equals.
+  //
+  // Newest means newest POSTED (posted_at, else first_seen_at), not newest found: sorting on
+  // first_seen_ts put a newly added board's back catalogue at the top as "new" (2026-12-15:
+  // 91k jobs found that week had been posted over a year earlier).
   const base = {
     filter: built.filter,
     limit,
     offset,
     facets,
-    ...(q ? {} : { sort: ['first_seen_ts:desc'] }),
+    ...(q ? {} : { sort: ['posted_ts:desc'] }),
     ...(titleOnly && q ? { attributesToSearchOn: ['title'] } : {}),
     ...(titleOnly ? { attributesToRetrieve: ROW_FIELDS } : {}),
   };
@@ -1135,9 +1140,12 @@ function summariseFilters(filters = {}) {
 async function facets() {
   if (!meili.enabled) return null;
   try {
+    // Count only the jobs the board lists (utils/board-age.js).
+    const fresh = postedWithinFilter();
     const res = await meili.search({
       q: '',
       limit: 0,
+      ...(fresh ? { filter: fresh } : {}),
       facets: ['employment_type', 'experience_level', 'ats', 'workplace_type', 'role_category'],
     });
     return (res && res.facetDistribution) || null;
