@@ -31,6 +31,8 @@ const CASES = [
   ['https://apply.jobappnetwork.com/clients/21655/posting/9870171/en', 'talentreef', '21655'],
   ['https://utdgohcm.csod.com/ux/ats/careersite/4/home/requisition/3415?c=utdgohcm', 'csod', 'utdgohcm/4'],
   ['https://axisfinance.ripplehire.com/candidate/?token=CfEL0ZX1PsWbRd5YeUE1&lang=en&source=DIRECTCHANNEL&ref=DIRECTCHANNEL#apply/job/769450', 'ripplehire', 'axisfinance/CfEL0ZX1PsWbRd5YeUE1'],
+  ['https://renner.gupy.io/jobs/12851053?jobBoardSource=gupy_public_page', 'gupy', 'renner'],
+  ['https://gobik.factorialhr.com/job_posting/persona-tecnica-de-soporte-it-n1-n2-338681', 'factorial', 'gobik'],
 ];
 
 test('new platforms: a posting URL names its board, and the board URL reads back to the same slug', () => {
@@ -47,6 +49,7 @@ test('new platforms: vendor pages, sign-in pages, other platforms and parked rec
   for (const url of ['https://www.hiringthing.com/', 'https://www.harri.com/login', 'https://app.trinethire.com/',
     'https://utdgohcm.csod.com/client/login.aspx', 'https://jobs.lever.co/acme/123',
     'https://axisfinance.ripplehire.com/candidate/', 'https://docs.ripplehire.com/help',
+    'https://portal.gupy.io/job-search/term=analista', 'https://help.factorialhr.com/en_US/how-to-display-job-openings', 'https://app.factorialhr.com/',
     'https://jobs.recooty.com/gururo-private-limited/cloud-solutions-gu285', 'not a url', '']) {
     assert.equal(boardFromUrl(url), null, url);
   }

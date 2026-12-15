@@ -40,6 +40,8 @@ const SUPPORTED_ATS = new Set([
   'isolved', 'hibob', 'paycor', 'dover', 'polymer', 'recooty', 'harri', 'talentreef', 'csod',
   // 2026-12-14. {tenant}.ripplehire.com career sites (Indian enterprises); crawl only, no apply adapter.
   'ripplehire',
+  // 2026-12-15. {slug}.gupy.io (Brazil) and {slug}.factorial.com career pages; crawl only, no apply adapter.
+  'gupy', 'factorial',
 ]);
 
 // Labels third-party feeds use for a platform we already have an adapter for. Deliberately
