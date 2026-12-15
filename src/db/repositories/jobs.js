@@ -11,7 +11,7 @@ const { parsePostedWindow } = require('../../utils/posted-window');
 const sandboxGuard = require('../../utils/sandbox-guard');
 const { NORDIC_INTERN_SQL } = require('../../utils/nordic-intern');
 const { LATER_TEXT_ATS, NO_TEXT_MARK, hasText, hasTextSql } = require('../../utils/job-text');
-const { isTitleMode, titleRoles, looseJoins } = require('./title-terms');
+const { isTitleMode, titleTerms, requirements, mustAlternatives, stemOf, wordPattern } = require('./title-terms');
 
 // Upper bound on result counts — see countActive. Env-tunable.
 const COUNT_CAP = parseInt(process.env.SEARCH_COUNT_CAP, 10) || 10000;
@@ -118,10 +118,15 @@ function buildFilters(filters = {}) {
 
   // Role / Keywords — use full-text search on Postgres, ILIKE fallback on SQLite.
   // SQLite in title mode is answered by the title clause below alone.
-  if (filters.q && (isPostgres || !isTitleMode(filters))) {
+  // Title mode searches the same bounded words here as in the clause further down.
+  const titleReq = isTitleMode(filters) ? titleTerms(filters) : null;
+  const searchText = titleReq
+    ? titleReq.roles.map((parts) => parts.flatMap((p) => p.words).join(' ')).join(',')
+    : filters.q;
+  if (searchText && (isPostgres || !titleReq)) {
     // Support comma-separated role queries: "Senior Developer, technical writer"
     // Each comma-separated term is a separate role query, OR'd together
-    const roles = filters.q.split(',').map(r => r.trim()).filter(Boolean);
+    const roles = searchText.split(',').map(r => r.trim()).filter(Boolean);
 
     if (isPostgres) {
       // ONE tsquery, not one per role. Words within a role are AND'd, roles are OR'd:
@@ -170,27 +175,26 @@ function buildFilters(filters = {}) {
     }
   }
 
-  // Title mode (see jobs-search.js): the fallback must not answer from the description. A role in
-  // double quotes is one phrase; otherwise every word has to be in the title. On Postgres each is
-  // a whole word or its plural ("it" is not in "Recruiting", nor "product" in "Production").
-  if (isTitleMode(filters)) {
-    const inTitle = (term) => {
+  // Title mode (see jobs-search.js): the fallback must not answer from the description. The
+  // words, their limits and the whole-word rule are title-terms.js, as on the index path.
+  if (titleReq) {
+    if (titleReq.unreadable) clauses.push('1 = 0');
+    const inTitle = (words) => {
       if (isPostgres) {
-        const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        params.push(`(^|[^[:alnum:]])${literal}s?($|[^[:alnum:]])`);
-        return 'j.title ~* ?';
+        // The plain check first: Postgres keeps only 32 compiled patterns and a wide request
+        // has hundreds, so unguarded it recompiled them on every row (13s against 1s on 1.5M
+        // rows). CASE, unlike AND, fixes the order.
+        for (const w of words) params.push(`%${stemOf(w).replace(/[\\%_]/g, '\\$&')}%`);
+        params.push(wordPattern(words, '[^[:alnum:]]'));
+        return `CASE WHEN ${words.map(() => 'j.title ILIKE ?').join(' AND ')} THEN j.title ~* ? ELSE false END`;
       }
-      params.push(`%${term.replace(/[\\%_]/g, '\\$&')}%`);
+      params.push(`%${words.join(' ').replace(/[\\%_]/g, '\\$&')}%`);
       return "j.title LIKE ? ESCAPE '\\'";
     };
-    const words = (role) => (/^".*"$/.test(role)
-      ? [role.replace(/"/g, '').trim()]
-      : looseJoins(role).replace(/"/g, ' ').split(/\s+/)).filter(Boolean);
-    const roles = titleRoles(filters.q).map(words).filter((t) => t.length);
-    if (roles.length) clauses.push(`(${roles.map((t) => `(${t.map(inTitle).join(' AND ')})`).join(' OR ')})`);
-    for (const word of String(filters.must || '').split(',').map((w) => w.replace(/"/g, '').trim()).filter(Boolean)) {
-      clauses.push(inTitle(word));
-    }
+    const anyOf = (alternatives) => `(${alternatives.map(inTitle).join(' OR ')})`;
+    const roles = titleReq.roles.map((parts) => `(${requirements(parts).map(anyOf).join(' AND ')})`);
+    if (roles.length) clauses.push(`(${roles.join(' OR ')})`);
+    for (const words of titleReq.must) clauses.push(anyOf(mustAlternatives(words)));
   }
 
   // Helper: normalize a filter that may be string | array | comma-separated string
