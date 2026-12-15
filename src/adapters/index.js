@@ -74,6 +74,7 @@ const csod = require('./csod');
 const ripplehire = require('./ripplehire');
 const gupy = require('./gupy');
 const factorial = require('./factorial');
+const onlyfy = require('./onlyfy');
 
 const adapters = {
   greenhouse,
@@ -150,6 +151,7 @@ const adapters = {
   ripplehire,
   gupy,
   factorial,
+  onlyfy,
 };
 
 function getAdapter(atsName) {
