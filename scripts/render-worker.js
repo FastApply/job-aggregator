@@ -358,7 +358,7 @@ async function runQualityReport() {
 if (process.env.QUALITY_REPORT_HOUR) setTimeout(runQualityReport, 10 * 60 * 1000);
 
 // Freshness, Phase 1.6 (src/tasks/mark-unverified.js): hide from search the live jobs no crawl has
-// confirmed for UNVERIFIED_AFTER_DAYS, Workday exempt by default. One pass, then the next an hour
+// confirmed for UNVERIFIED_AFTER_DAYS, every platform (UNVERIFIED_EXEMPT_ATS exempts some). One pass, then the next an hour
 // after it ends. Off unless UNVERIFIED_MARK=1, and a no-op until migration 0013 is applied. Its own
 // connection without a statement timeout: a pass waits on the search outbox between chunks.
 async function runMarkUnverified() {

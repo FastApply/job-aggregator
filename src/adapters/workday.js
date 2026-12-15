@@ -1,6 +1,7 @@
 const logger = require('../logger');
 const { WORKDAY_SITES } = require('./workday-sites');
 const { withCountry } = require('../utils/place-country');
+const { workdayListingTooOld } = require('../utils/board-age');
 
 // Common Workday instances first (covers ~80% of tenants), then the higher-numbered
 // pods (wd10x/wd50x) seen across the company set. discoverConfig() tries these in
@@ -621,7 +622,10 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug, signal, described = nu
   // read, so a board with nothing new costs no detail request and no sleep. Without `described`
   // every posting is read, in the same batches as before.
   const isKnown = (p) => !!described && described.has(externalIdOf(p));
-  const toRead = postings.filter((p) => !isKnown(p));
+  // Nor for a posting listed "Posted 30+ Days Ago": the board shows 30 days (utils/board-age.js), so
+  // its text would never be shown. It comes back presence-only like a known one, which keeps a
+  // stored row's last_seen_at true and stores nothing new.
+  const toRead = postings.filter((p) => !isKnown(p) && !workdayListingTooOld(p.postedOn));
   const detailOf = new Map(); // posting -> detail JSON (or null when the call failed)
   for (let i = 0; i < toRead.length; i += DETAIL_BATCH_SIZE) {
     if (signal && signal.aborted) throw abortedError();
@@ -673,7 +677,8 @@ async function fetchSiteJobs(clientname, wdNum, siteSlug, signal, described = nu
     });
   }
 
-  logger.info({ slug: clientname, wdNum, siteSlug, fetched: jobs.length - seenOnly, seenOnly, depts: deptMap.size }, 'Workday fetch complete');
+  const tooOld = postings.filter((p) => !isKnown(p) && workdayListingTooOld(p.postedOn)).length;
+  logger.info({ slug: clientname, wdNum, siteSlug, fetched: jobs.length - seenOnly, seenOnly, tooOld, depts: deptMap.size }, 'Workday fetch complete');
 
   const logoUrl = `https://${clientname}.wd${wdNum}.myworkdayjobs.com/${siteSlug}/assets/logo`;
 

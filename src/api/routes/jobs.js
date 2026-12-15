@@ -10,6 +10,8 @@ const retire = require('../../db/repositories/jobs-retire');
 const { withEmployers } = require('../../db/repositories/employers');
 const { withEnrichment, resolveSkills } = require('../../db/repositories/job-enrichment');
 const meili = require('../../utils/meili');
+const { capPosted, postedWithinSql } = require('../../utils/board-age');
+const { isPostgres } = require('../../db/connection');
 // Live and confirmed by a crawl within the window (migration 0013); SEARCHABLE_BARE for unaliased jobs.
 const { SEARCHABLE } = require('../../db/repositories/jobs');
 const SEARCHABLE_BARE = SEARCHABLE.replace(/j\./g, '');
@@ -100,9 +102,10 @@ function formatJob(row, includeDescription = false) {
  *   location ★       - Free text (e.g. "United States,Canada,United Kingdom")
  *   experience_level ★ - internship | entry | mid | senior | lead | executive
  *   ats ★            - ATS platform (e.g. "ashby,greenhouse,breezy")
- *   posted           - Nh | Nd | Nw | Nm (e.g. 2h, 6h, 12h, 24h, 7d, 30d, 90d, 3m).
- *                      Filters on first_seen_at (listing freshness) — source posted_at is
- *                      date-only/null for ~half the jobs, so it can't do hour-level windows.
+ *   posted           - Nh | Nd | Nw | Nm (e.g. 2h, 6h, 12h, 24h, 7d, 30d).
+ *                      Filters on posted_at, else first_seen_at. Never wider than the board's
+ *                      age cap (BOARD_MAX_POSTED_DAYS, 30 days, utils/board-age.js): a missing
+ *                      or wider window becomes the cap.
  *   remote           - true (only fully remote jobs, indexed)
  *   remote_worldwide - true (remote jobs open to any location globally)
  *   visa             - yes | no (H1B/visa sponsorship filter)
@@ -160,9 +163,13 @@ router.get('/api/jobs', async (req, res) => {
     // offending value is identifiable instead of being inferred from a stack trace.
     if (!parsePostedWindow(filters.posted)) {
       logger.warn({ posted: String(filters.posted).slice(0, 40), path: req.path },
-        'unparseable posted window — filter dropped, query will run unfiltered');
+        'unparseable posted window — the board age cap applies instead');
     }
   }
+  // The board shows jobs posted within the last 30 days (utils/board-age.js); a narrower window
+  // the caller asked for is kept.
+  const posted = capPosted(filters.posted);
+  if (posted) filters.posted = posted;
   if (req.query.remote) filters.remote = req.query.remote;
   if (req.query.remote_worldwide) filters.remoteWorldwide = req.query.remote_worldwide;
   if (req.query.visa) filters.visa = req.query.visa;
@@ -279,6 +286,9 @@ router.get('/api/companies', async (req, res) => {
   const offset = (page - 1) * limit;
 
   const clauses = [SEARCHABLE];
+  // Count only the jobs the board lists (utils/board-age.js).
+  const fresh = postedWithinSql('j', isPostgres);
+  if (fresh) clauses.push(fresh);
   const params = [];
 
   if (req.query.q) {
@@ -340,7 +350,7 @@ router.get('/api/companies/:id', async (req, res) => {
       COUNT(j.id) as job_count,
       COUNT(j.id) FILTER (WHERE j.is_remote = true) as remote_job_count,
       COUNT(j.id) FILTER (WHERE j.visa_sponsorship = 'yes') as visa_job_count
-    FROM companies c LEFT JOIN jobs j ON j.company_id = c.id AND ${SEARCHABLE}
+    FROM companies c LEFT JOIN jobs j ON j.company_id = c.id AND ${SEARCHABLE}${postedWithinSql('j', isPostgres) ? ` AND ${postedWithinSql('j', isPostgres)}` : ''}
     WHERE c.id = ?
     GROUP BY c.id`,
     [req.params.id]
@@ -386,18 +396,21 @@ async function loadFacets() {
     };
   }
 
+  // Only the jobs the board lists (utils/board-age.js), like the index path.
+  const freshBare = postedWithinSql('jobs', isPostgres);
+  const FACET_WHERE = freshBare ? `${SEARCHABLE_BARE} AND ${freshBare}` : SEARCHABLE_BARE;
   const [empTypes, expLevels, atsPlatforms, workModes] = await Promise.all([
     query(`SELECT employment_type, COUNT(*) as count FROM jobs
-      WHERE ${SEARCHABLE_BARE} AND employment_type IS NOT NULL
+      WHERE ${FACET_WHERE} AND employment_type IS NOT NULL
       GROUP BY employment_type ORDER BY count DESC`),
     query(`SELECT experience_level, COUNT(*) as count FROM jobs
-      WHERE ${SEARCHABLE_BARE} AND experience_level IS NOT NULL
+      WHERE ${FACET_WHERE} AND experience_level IS NOT NULL
       GROUP BY experience_level ORDER BY count DESC`),
     query(`SELECT ats, COUNT(*) as count FROM jobs
-      WHERE ${SEARCHABLE_BARE}
+      WHERE ${FACET_WHERE}
       GROUP BY ats ORDER BY count DESC`),
     query(`SELECT workplace_type, COUNT(*) as count FROM jobs
-      WHERE ${SEARCHABLE_BARE} AND workplace_type IS NOT NULL
+      WHERE ${FACET_WHERE} AND workplace_type IS NOT NULL
       GROUP BY workplace_type ORDER BY count DESC`),
   ]);
   return {

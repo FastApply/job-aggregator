@@ -94,9 +94,11 @@ async function ensureIndex() {
       ...(enrichmentFilters ? ENRICHMENT_FILTERABLE : []),
     ],
     sortableAttributes: ['posted_ts', 'first_seen_ts'],
-    // Match the board's ordering: freshness first. Meilisearch still applies its relevance
-    // ranking above this, which is the point — Postgres could only sort by date.
-    rankingRules: ['words', 'typo', 'proximity', 'attribute', 'sort', 'exactness', 'first_seen_ts:desc'],
+    // Match the board's ordering: newest posted first (posted_ts: posted_at, else first_seen_at;
+    // first_seen_ts ranked a newly added board's old postings as new, 2026-12-15). Meilisearch
+    // still applies its relevance ranking above this, which is the point — Postgres could only
+    // sort by date.
+    rankingRules: ['words', 'typo', 'proximity', 'attribute', 'sort', 'exactness', 'posted_ts:desc'],
     pagination: { maxTotalHits: 10000 },
   });
 }
@@ -175,6 +177,7 @@ function indexEmploymentType(row) {
  */
 function toDocument(row) {
   const ts = (v) => (v ? Math.floor(new Date(v).getTime() / 1000) : null);
+  const DAY_MS = 86400000;
   const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
   return {
     id: row.id,
@@ -229,7 +232,10 @@ function toDocument(row) {
     posted_at: row.posted_at || null,
     // The board sorts and filters on "posted", which falls back to first_seen_at when the
     // source gave no date — same COALESCE the SQL path uses.
-    posted_ts: ts(row.posted_at || row.first_seen_at),
+    // A date in the future (392 rows, 2026-12-15) would pin a job to the top of a newest-first
+    // board, so it counts as unknown.
+    posted_ts: ts((row.posted_at && new Date(row.posted_at).getTime() <= Date.now() + DAY_MS ? row.posted_at : null)
+      || row.first_seen_at),
     first_seen_ts: ts(row.first_seen_at),
     company_id: row.company_id,
     company_name: row.company_name || null,

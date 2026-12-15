@@ -18,9 +18,13 @@ const { extractJob, PROMPT_VERSION } = require('../enrich/llm-extract');
 const { storeEnrichments } = require('../enrich/enrichment-store');
 const { buildVocabulary } = require('../enrich/build-skills');
 const { applyEnrichments } = require('./apply-enrichments');
+const { postedWithinSql } = require('../utils/board-age');
 
 /** Newest jobs whose text has no enrichment, one per text, at most `limit` texts. */
 async function pickNewTexts(q, { limit = 2000, confirmedDays = 3, minChars = 300 } = {}) {
+  // Only jobs the board can show (posted within 30 days, utils/board-age.js): an older one's fields
+  // would never be seen, so it is not paid for.
+  const fresh = postedWithinSql('j', true);
   const { rows } = await q(`
     SELECT j.id, j.description_sha1, j.title, j.location, j.description,
            coalesce(nullif(e.display_name, ''), c.company_name) AS company
@@ -30,6 +34,7 @@ async function pickNewTexts(q, { limit = 2000, confirmedDays = 3, minChars = 300
      WHERE j.removed_at IS NULL AND j.unverified_at IS NULL AND j.enriched_at IS NULL
        AND j.description_sha1 IS NOT NULL AND length(j.description) >= $2
        AND j.last_seen_at > now() - make_interval(days => $3)
+       ${fresh ? `AND ${fresh}` : ''}
        AND NOT EXISTS (SELECT 1 FROM description_enrichments d WHERE d.description_sha1 = j.description_sha1)
      ORDER BY j.first_seen_at DESC
      LIMIT $1`, [limit * 3, minChars, confirmedDays]);

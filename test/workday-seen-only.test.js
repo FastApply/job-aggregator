@@ -312,3 +312,17 @@ test('crawlCompany passes Workday the stored set and leaves seen-only records un
   assert.deepEqual({ jobs: r.jobs, fetched: r.fetched, seenOnly: r.seenOnly, outcome: r.outcome },
     { jobs: 2, fetched: 1, seenOnly: 1, outcome: 'ok' });
 });
+
+test('a posting listed "Posted 30+ Days Ago" gets no detail request and comes back presence-only', async (t) => {
+  const postings = [
+    { ...POSTINGS[0], postedOn: 'Posted 3 Days Ago' },
+    { ...POSTINGS[1], postedOn: 'Posted 30+ Days Ago' },
+    { ...POSTINGS[2] }, // no label: read as before
+  ];
+  const s = stubWorkday(t, postings);
+  const r = await wd.fetchJobs('acme', { careerUrl: CAREER_URL });
+  assert.equal(s.details.length, 2, 'the 30+ day posting is not read');
+  assert.ok(!s.details.some((u) => u.endsWith(POSTINGS[1].externalPath)));
+  assert.deepEqual(r.jobs[1], { external_id: EXPECTED_IDS[1], seenOnly: true });
+  assert.ok(r.jobs[0].description && r.jobs[2].description);
+});
