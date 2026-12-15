@@ -33,7 +33,8 @@ const MAX_DETAILS = 300;
 const MIN_GAP_MS = Number(process.env.GOHIRE_GAP_MS || 5000);
 // The host limits requests per IP: 429 "User <ip> limit exceeded so please wait for 24 hours." (2026-12-11,
 // after some 120 requests in an hour at 600 ms). Every request stops until the wait is over; asking again sooner
-// is what the host asked us not to do. Do not put this platform in CRAWL_LIST until a safe daily count is known.
+// is what the host asked us not to do. In CRAWL_LIST since 2026-12-15 on the owner's decision, as its own
+// entry (gohire:384) with GOHIRE_GAP_MS=45000 and one board at a time (maxConcurrency below).
 const BLOCK_MS = 24 * 60 * 60 * 1000;
 const BLOCKED_MSG = 'GoHire rate limited: the host asked for a 24 hour wait (retry)';
 let blockedUntil = 0;
@@ -336,4 +337,9 @@ async function fetchDescription(url) {
   return d && text(d).length >= 20 ? d : 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, hashOf, parseListPage, pageCount, parsePosting, pageDetails, parseSalary, parseDate, rowPlace, boardMeta, isBoardPage, isEmptyBoard, fetchTimeoutMs, wantsStoredState: true };
+// One board at a time, two per claim (scripts/crawl-companies-local.js reads these): every request
+// already waits its turn in one queue above, so more boards at once only time each other out.
+const maxConcurrency = 1;
+const maxBatch = 2;
+
+module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, hashOf, parseListPage, pageCount, parsePosting, pageDetails, parseSalary, parseDate, rowPlace, boardMeta, isBoardPage, isEmptyBoard, fetchTimeoutMs, wantsStoredState: true, maxConcurrency, maxBatch };

@@ -36,8 +36,15 @@ const DEFAULT_ATS = ['greenhouse', 'ashby', 'breezy', 'smartrecruiters', 'bamboo
 const ATS = (process.env.ATS ? process.env.ATS.split(',') : DEFAULT_ATS).map(s => s.trim()).filter(Boolean);
 const ORIGIN = process.env.ORIGIN || '';
 const CLAIM_IDS_FROM = process.env.CLAIM_IDS_FROM || '';
-const CONCURRENCY = parseInt(process.env.CONCURRENCY || '8');
-const BATCH = parseInt(process.env.BATCH || '40');
+// A platform can cap how many of its boards run at once, and how many one claim takes
+// (adapter.maxConcurrency / maxBatch). GoHire is one host that rate-limits per IP: its adapter sends
+// every request through one 45 s queue, so 20 boards at once only made each wait ~15 min per
+// request and time out (2026-12-15: two GoHire processes, 273 boards, a 24 h block). The smallest
+// cap among this process's platforms applies, so give a capped platform its own CRAWL_LIST entry.
+const ADAPTER_CAPS = ATS.map((a) => { try { return require('../src/adapters').getAdapter(a); } catch { return null; } }).filter(Boolean);
+const capOf = (key) => Math.min(...ADAPTER_CAPS.map((a) => (Number.isFinite(a[key]) && a[key] > 0 ? a[key] : Infinity)));
+const CONCURRENCY = Math.min(parseInt(process.env.CONCURRENCY || '8'), capOf('maxConcurrency'));
+const BATCH = Math.min(parseInt(process.env.BATCH || '40'), capOf('maxBatch'));
 const STALE_MIN = parseInt(process.env.STALE_MIN || '60');
 const SKIP_SLUG_LIKE = process.env.SKIP_SLUG_LIKE || ''; // SQL LIKE pattern of slugs to never claim
 const FETCH_TIMEOUT = parseInt(process.env.FETCH_TIMEOUT || '60000');
