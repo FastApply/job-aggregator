@@ -575,7 +575,11 @@ function buildFilter(filters = {}) {
     // could not parse it either, dropped the filter, and ran unfiltered until it timed out.
     const parsed = parsePostedWindow(filters.posted);
     if (!parsed) return null;
-    parts.push(`posted_ts >= ${Math.floor(Date.now() / 1000) - parsed.seconds}`);
+    const now = Math.floor(Date.now() / 1000);
+    // And not in the future: a source's future "posted" date (9999-01-16, 2028-11-30; 2026-12-15)
+    // would pin a job to the top of a newest-first board. toDocument now sends such a date as
+    // unknown, but a document indexed before that still carries it.
+    parts.push(`posted_ts >= ${now - parsed.seconds}`, `posted_ts <= ${now + 86400}`);
   }
 
   return { filter: parts.length ? parts.join(' AND ') : undefined };

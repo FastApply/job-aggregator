@@ -59,6 +59,13 @@ function postedTooOld(postedAt, now = Date.now(), env = process.env) {
   return Number.isFinite(t) && t < now - days * DAY * 1000;
 }
 
+/** True when a posted date is more than a day in the future: a source error, not a date. */
+function postedInFuture(postedAt, now = Date.now()) {
+  if (!postedAt) return false;
+  const t = new Date(postedAt).getTime();
+  return Number.isFinite(t) && t > now + DAY * 1000;
+}
+
 /**
  * The least age in days a Workday list label allows: "Posted Today" 0, "Posted Yesterday" 1,
  * "Posted 5 Days Ago" 5, "Posted 30+ Days Ago" 31 (more than 30). null for anything else (another
@@ -80,5 +87,5 @@ function workdayListingTooOld(postedOn, env = process.env) {
 }
 
 module.exports = {
-  maxPostedDays, capPosted, postedWithinSql, postedWithinFilter, postedTooOld, workdayMinAgeDays, workdayListingTooOld,
+  maxPostedDays, capPosted, postedWithinSql, postedWithinFilter, postedTooOld, postedInFuture, workdayMinAgeDays, workdayListingTooOld,
 };
