@@ -72,6 +72,8 @@ const harri = require('./harri');
 const talentreef = require('./talentreef');
 const csod = require('./csod');
 const ripplehire = require('./ripplehire');
+const gupy = require('./gupy');
+const factorial = require('./factorial');
 const onlyfy = require('./onlyfy');
 
 const adapters = {
@@ -147,6 +149,8 @@ const adapters = {
   talentreef,
   csod,
   ripplehire,
+  gupy,
+  factorial,
   onlyfy,
 };
 

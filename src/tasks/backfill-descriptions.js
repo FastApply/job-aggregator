@@ -93,6 +93,9 @@ const ATS_CONFIG = {
   firststage:      { batchSize: 40, concurrency: 1 },
   // 2026-12-14. RippleHire reads 400 postings' text a crawl; Axis Bank alone lists ~9,200.
   ripplehire:      { batchSize: 40, concurrency: 1 },
+  // 2026-12-15. Both read 400 postings' text a crawl; one page per posting.
+  gupy:            { batchSize: 40, concurrency: 1 },
+  factorial:       { batchSize: 40, concurrency: 1 },
   // 2026-12-15. Onlyfy reads 300 postings' text a crawl; robots.txt asks for 1 request a second.
   onlyfy:          { batchSize: 40, concurrency: 1 },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
@@ -1455,6 +1458,8 @@ async function fetchDescription(job) {
     case 'pageup':
     case 'firststage':
     case 'ripplehire':
+    case 'gupy':
+    case 'factorial':
     case 'onlyfy':
       description = await require('../adapters').getAdapter(job.ats).fetchDescription(job.url); break;
   }
