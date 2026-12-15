@@ -8,7 +8,7 @@ const { classifyRoleCategory } = require('../../utils/classify');
 const { annualiseSalary } = require('../../utils/salary');
 const { descriptionSha1 } = require('../../enrich/description-hash');
 const { parsePostedWindow } = require('../../utils/posted-window');
-const { postedTooOld } = require('../../utils/board-age');
+const { postedTooOld, postedInFuture } = require('../../utils/board-age');
 const sandboxGuard = require('../../utils/sandbox-guard');
 const { NORDIC_INTERN_SQL } = require('../../utils/nordic-intern');
 const { LATER_TEXT_ATS, NO_TEXT_MARK, hasText, hasTextSql } = require('../../utils/job-text');
@@ -808,6 +808,9 @@ const jobsRepo = {
       const deduped = [...new Map(fullJobs.map(j => [j.external_id, j])).values()]
         .filter((j) => !noTextSkip(j, ats, storedText.get(j.external_id)) || (noText++, false))
         .filter((j) => storedIds.has(j.external_id) || !postedTooOld(j.posted_at) || (tooOld++, false))
+        // A "posted" date more than a day in the future is not a date (9999-01-16 from Avature,
+        // 2028 from Zoho; 2026-12-15): stored as unknown, so first_seen_at stands in for it.
+        .map((j) => (postedInFuture(j.posted_at) ? { ...j, posted_at: null } : j))
         .map((j) => (j.description && !hasText(j.description) ? { ...j, description: null } : j));
 
       for (const job of deduped) {

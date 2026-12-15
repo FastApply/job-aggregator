@@ -71,3 +71,16 @@ test('Workday list labels: least age in days; 30+ means more than 30', () => {
   assert.equal(workdayListingTooOld('Posted 30+ Days Ago', { BOARD_MAX_POSTED_DAYS: '60' }), false, 'a label cannot prove 60 days');
   assert.equal(workdayListingTooOld('Posted 30+ Days Ago', { BOARD_MAX_POSTED_DAYS: '0' }), false);
 });
+
+test('a posted date more than a day ahead is not a date; the index filter never returns one', () => {
+  const { postedInFuture } = require('../src/utils/board-age');
+  const now = Date.parse('2026-12-15T12:00:00Z');
+  assert.equal(postedInFuture('9999-01-16', now), true);
+  assert.equal(postedInFuture('2028-11-30', now), true);
+  assert.equal(postedInFuture('2026-12-16T00:00:00Z', now), false, 'within a day: time zones');
+  assert.equal(postedInFuture(null, now), false);
+  const built = buildFilter({ posted: '30d' });
+  const hi = /posted_ts <= (\d+)/.exec(built.filter);
+  assert.ok(hi, built.filter);
+  assert.ok(Math.abs(Number(hi[1]) - (Math.floor(Date.now() / 1000) + 86400)) < 5);
+});
