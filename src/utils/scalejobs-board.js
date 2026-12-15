@@ -9,6 +9,8 @@
  *   smartrecruiters, breezy, jobvite, zoho, rippling 93-100%; eightfold 80%, isolved 73%;
  *   paycom, paylocity, careerplug, paycor, teamtailor, pinpoint 42-63% (the rest new boards).
  * Left out: workable (8%: scale.jobs keys it by company name, not account), talentreef (0 of 3),
+ * hiringthing (the id has the board name but not its host, often white-label: 6% bare, 23% as
+ * x.prismhr-hire.com), dover (a GUID where we store a name), csod and pageup (the site is missing),
  * icims (the portal prefix, careers-/jobs-/none, is not in the id), and labels whose key needs more
  * than the id gives (ukg host, oracle site, avature/pageup/csod locale or site, successfactors).
  */
@@ -34,6 +36,14 @@ const PATH_SLUG = {   // label -> [our ats, careerUrl(slug)]
   adp: ['adp_workforcenow', (s) => `https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=${s}`],
   hirebridge: ['hirebridge', (s) => `https://recruit.hirebridge.com/v3/CareerCenter/v2/?cid=${s}`],
   eightfold: ['eightfold', (s) => `https://${s}.eightfold.ai/careers`],
+  // Added 2026-12-15, checked on 2,202 pulled scale.jobs boards: applicantpro 86%, gem 96%, hibob 90%,
+  // trakstar 96% already ours; hireology 17% (118 exact matches prove the form; we only began holding
+  // Hireology boards that week). softgarden gives its host, read below.
+  applicantpro: ['applicantpro', (s) => `https://${s}.applicantpro.com/jobs/`],
+  gem: ['gem', (s) => `https://jobs.gem.com/${s}`],
+  hibob: ['hibob', (s) => `https://${s}.careers.hibob.com/`],
+  trakstar: ['trakstar', (s) => `https://${s}.hire.trakstar.com/`],
+  hireology: ['hireology', (s) => `https://careers.hireology.com/${s}`],
 };
 const SLUG_OK = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 
@@ -54,6 +64,12 @@ function scaleJobsBoard(externalId) {
     if (!tenant || !SLUG_OK.test(tenant)) return null;
     const slug = !b || b === 'candidateportal' ? tenant : `${tenant}/${b}`;
     return { ats: 'dayforce', slug, careerUrl: `https://jobs.dayforcehcm.com/en-US/${tenant}/${(b || 'candidateportal').toUpperCase()}` };
+  }
+  if (label === 'softgarden') {
+    // "kyoceraavx-us.softgarden.io": our slug is the subdomain.
+    const host = board[0].toLowerCase();
+    const m2 = host.match(/^([a-z0-9-]+)\.softgarden\.io$/);
+    return m2 ? { ats: 'softgarden', slug: m2[1], careerUrl: `https://${m2[1]}.softgarden.io/` } : null;
   }
   if (label === 'teamtailor') {
     const host = board[0].toLowerCase();

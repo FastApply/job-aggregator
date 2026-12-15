@@ -23,6 +23,12 @@ test('labels whose board is fully named', () => {
     ['ext:zohorecruit___alliedbuildings___3', 'zoho', 'alliedbuildings', 'https://alliedbuildings.zohorecruit.com'],
     ['ext:isolvedhire___nhclv___4', 'isolved', 'nhclv', null],
     ['ext:eightfold___lockheedmartin___6', 'eightfold', 'lockheedmartin', 'https://lockheedmartin.eightfold.ai/careers'],
+    ['ext:applicantpro___galtaero___1', 'applicantpro', 'galtaero', 'https://galtaero.applicantpro.com/jobs/'],
+    ['ext:gem___scuba___1', 'gem', 'scuba', 'https://jobs.gem.com/scuba'],
+    ['ext:hibob___verderliquids___1', 'hibob', 'verderliquids', 'https://verderliquids.careers.hibob.com/'],
+    ['ext:trakstar___missionproduce___1', 'trakstar', 'missionproduce', 'https://missionproduce.hire.trakstar.com/'],
+    ['ext:hireology___agemarkmanagement___1', 'hireology', 'agemarkmanagement', 'https://careers.hireology.com/agemarkmanagement'],
+    ['ext:softgarden___kyoceraavx-us.softgarden.io___1', 'softgarden', 'kyoceraavx-us', 'https://kyoceraavx-us.softgarden.io/'],
   ];
   for (const [id, ats, slug, url] of cases) {
     const b = scaleJobsBoard(id);
@@ -38,6 +44,10 @@ test('labels whose key is not in the id, or that do not match our boards, are le
   for (const id of [
     'ext:workable___city_wide_facility_solutions___1',   // company-name key, not the Workable account
     'ext:talentreef___19290___1',
+    'ext:hiringthing___onerorx___1',                     // host not in the id (white-label domains)
+    'ext:dover___bed41f8f-a670-4e0c-a9c9-c2f8ef50b80d___1', // a GUID; we key Dover by name
+    'ext:csod___turnerconstruction___1', 'ext:pageup___994___1',   // the site is missing
+    'ext:softgarden___careers.example.com___1',          // not a softgarden.io host
     'ext:icims2___herzog___3770',                        // careers-/jobs-/no prefix: not in the id
     'ext:utipro___nat1059nhth___02b4dc60-27be-428b-aa7b-4f7b89a29f7a___1',   // the UKG host is missing
     'ext:oraclecloud___edvy.fa.us2___1',                 // the site is missing
