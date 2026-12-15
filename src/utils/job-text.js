@@ -21,6 +21,7 @@ const LATER_TEXT_ATS = new Set([
   'eightfold', 'avature', 'careerplug', 'ukg', 'adp_workforcenow', 'silkroad', 'jobylon',
   'dover', 'deel', 'trinet', 'polymer', 'gohire', 'hiringthing', 'phenompeople', 'join', 'werecruit',
   'softgarden', 'csod', 'applicantpro', 'isolved', 'paycor', 'pageup', 'firststage', 'ripplehire',
+  'onlyfy',
   'taleo', 'successfactors', 'oracle', 'oraclecloud', 'icims',
   'simplify',
 ]);

@@ -42,6 +42,7 @@ const RULES = [
   ['talentreef', (h) => h === 'apply.jobappnetwork.com', (p) => /^\/clients\/\d+/.test(p)],
   ['ripplehire', (h) => /^[a-z0-9-]+\.ripplehire\.com$/.test(h), (p, u) => /[?&]token=[A-Za-z0-9]{8,}/.test(u)],
   ['csod', (h) => /^[a-z0-9-]+\.csod\.com$/.test(h), (p, u) => /\/careersite\/\d+|[?&]site=\d+/i.test(u)],
+  ['onlyfy', (h) => /^[a-z0-9-]+\.(?:onlyfy\.jobs|onlyfy\.io|prescreenapp\.io)$/.test(h)],
 ];
 
 /**
@@ -74,7 +75,7 @@ function boardFromUrl(url) {
 const HOST_SQL_REGEX = '^(app\\.trinethire\\.com|careers\\.hireology\\.com|jobs\\.deel\\.com|join\\.com|careers\\.werecruit\\.io|jobs\\.gohire\\.io'
   + '|jobs\\.dover\\.com|app\\.dover\\.com|jobs\\.polymer\\.co|harri\\.com|apply\\.jobappnetwork\\.com)$'
   + '|\\.(hirehive\\.com|softgarden\\.io|career\\.softgarden\\.de|firststage\\.co|hiringthing\\.com|hire\\.trakstar\\.com|recruiterbox\\.com'
-  + '|freshteam\\.com|pageuppeople\\.com|sites\\.paradox\\.ai|applicantpro\\.com|isolvedhire\\.com|careers\\.hibob\\.com|csod\\.com|ripplehire\\.com)$'
+  + '|freshteam\\.com|pageuppeople\\.com|sites\\.paradox\\.ai|applicantpro\\.com|isolvedhire\\.com|careers\\.hibob\\.com|csod\\.com|ripplehire\\.com|onlyfy\\.jobs|onlyfy\\.io|prescreenapp\\.io)$'
   + '|(^|\\.)(hirebridge\\.com|recruitingbypaycor\\.com|newtonsoftware\\.com)$';
 
 module.exports = { boardFromUrl, RULES, HOST_SQL_REGEX };
