@@ -93,6 +93,9 @@ const ATS_CONFIG = {
   firststage:      { batchSize: 40, concurrency: 1 },
   // 2026-12-14. RippleHire reads 400 postings' text a crawl; Axis Bank alone lists ~9,200.
   ripplehire:      { batchSize: 40, concurrency: 1 },
+  // 2026-12-15. Both read 400 postings' text a crawl; one page per posting.
+  gupy:            { batchSize: 40, concurrency: 1 },
+  factorial:       { batchSize: 40, concurrency: 1 },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
   // that runs longest. Concurrency stays modest deliberately: the work is a courtesy scrape of
   // someone else's site, and measured throughput was already ~40 pages/min at 4.
@@ -1453,6 +1456,8 @@ async function fetchDescription(job) {
     case 'pageup':
     case 'firststage':
     case 'ripplehire':
+    case 'gupy':
+    case 'factorial':
       description = await require('../adapters').getAdapter(job.ats).fetchDescription(job.url); break;
   }
 

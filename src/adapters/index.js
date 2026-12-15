@@ -72,6 +72,8 @@ const harri = require('./harri');
 const talentreef = require('./talentreef');
 const csod = require('./csod');
 const ripplehire = require('./ripplehire');
+const gupy = require('./gupy');
+const factorial = require('./factorial');
 
 const adapters = {
   greenhouse,
@@ -146,6 +148,8 @@ const adapters = {
   talentreef,
   csod,
   ripplehire,
+  gupy,
+  factorial,
 };
 
 function getAdapter(atsName) {
