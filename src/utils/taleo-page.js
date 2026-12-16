@@ -261,6 +261,12 @@ function numericDateOrder(values) {
 
 // ── Places ───────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The parts of a Taleo location tree: split on a dash with no space beside it, so a spaced dash stays
+ * inside its part ("Florida-Miami-Nicklaus Children's Hospital - Main Hospital Campus").
+ */
+const treeParts = (text) => String(text).split(/(?<=\S)-(?=\S)/).map((p) => p.trim()).filter(Boolean);
+
 const GEORGIA_CITIES = /^(tbilisi|batumi|kutaisi|rustavi|zugdidi|gori)$/i;
 const US = () => ({ code: 'us', name: NAME.get('us') });
 
@@ -280,7 +286,8 @@ function headCountry(head, rest) {
     // A US state code that is also a country's: "CA-ON-Toronto", "IN-RJ-Jaipur" and "DE-BY-Munich"
     // head a country, region and city; "CA-San Diego" is a town of the state.
     if (rest.length >= 2 && /^[A-Za-z0-9]{1,3}$/.test(rest[0])) return { code, name: NAME.get(code) };
-    if (isUsPlace(code, rest[rest.length - 1])) return { ...US(), state: head };
+    // "AL-Selma-Vaughan Regional Medical Center" (Kindred): the town is any part, not only the last.
+    if (rest.some((p) => isUsPlace(code, p))) return { ...US(), state: head };
     return null;
   }
   if (/^[A-Za-z]{3}$/.test(head) && ALPHA3[head.toLowerCase()]) {
@@ -304,8 +311,8 @@ function headCountry(head, rest) {
 function normaliseTaleoLocation(raw) {
   const text = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!text) return null;
-  if (/[,;|]/.test(text) || /\s-\s/.test(text)) return text;
-  const parts = text.split('-').map((p) => p.trim()).filter(Boolean);
+  if (/[,;|]/.test(text)) return text;
+  const parts = treeParts(text);
   if (parts.length < 2) return text;
   const country = headCountry(parts[0], parts.slice(1));
   if (!country || !country.name) return text;
@@ -331,8 +338,8 @@ function normaliseTaleoLocation(raw) {
  */
 function isTaleoLocationTree(value) {
   const v = String(value || '').trim();
-  if (!v || /[,;|<>]/.test(v) || v.length > 120 || !/^[^-]+-[^-]/.test(v)) return false;
-  const parts = v.split('-').map((p) => p.trim()).filter(Boolean);
+  if (!v || /[,;|<>]/.test(v) || v.length > 120 || !/^[^-\s][^-]*-\S/.test(v)) return false;
+  const parts = treeParts(v);
   if (parts.length < 2) return false;
   const head = parts[0];
   if (/^[A-Za-z]{2}$/.test(head)) {
@@ -343,6 +350,20 @@ function isTaleoLocationTree(value) {
     return false;
   }
   return !!headCountry(head, parts.slice(1));
+}
+
+const PRIMARY_LINE = /Primary Location\s*:\s*(?:<\/?(?:b|strong|span)[^>]*>\s*)*([^<\n]{2,80}?)\s*(?:<|\n|$)/i;
+const NOT_A_PLACE = /^(as per location|tbd|n\/a|various|multiple)$/i;
+
+/** The value of a "Primary Location:" line anywhere in the page's data, or null. */
+function primaryLocationLine(values) {
+  for (const v of values) {
+    if (!/Primary Location/i.test(v)) continue;
+    const m = PRIMARY_LINE.exec(v);
+    const place = m && m[1].replace(/\s+/g, ' ').trim();
+    if (place && !NOT_A_PLACE.test(place)) return place;
+  }
+  return null;
 }
 
 const LOCATION_LABELS = ['primary location', 'location', 'job location', 'work location', 'locations', 'city'];
@@ -392,6 +413,9 @@ function parseTaleoDetail(html, jobId, { now = Date.now() } = {}) {
   // A field's value is written twice (its label element takes it too); a title is not.
   if (!place) place = values.find((v, i) => v === values[i + 1] && v !== title && isTaleoLocationTree(v)) || null;
   if (!place && named.reqSiteCity) place = named.reqSiteCity;
+  // A place written into the description's list: "<li>Primary Location: </b>Royal Alexandra
+  // Hospital</li>" (Alberta Health Services, Covenant Health, the Alberta care agencies).
+  if (!place) place = primaryLocationLine(values);
   if (!place && ld && ld.jobLocation) {
     const a = (Array.isArray(ld.jobLocation) ? ld.jobLocation[0] : ld.jobLocation)?.address || {};
     const country = typeof a.addressCountry === 'object' ? a.addressCountry?.name : a.addressCountry;

@@ -1,6 +1,7 @@
 const logger = require('../logger');
 const { parseTaleoDetail, cleanTitle, taleoCareerSite, parseSelectMindsPage } = require('../utils/taleo-page');
 const { parseDdo, rowLocation } = require('./phenompeople');
+const { placeWithRegion } = require('../utils/taleo-regions');
 
 // Detail fetches are the whole cost of a Taleo sync: the sitemap yields job IDs only, so
 // every job needs its own page for a title. At 3-wide with a 300ms sleep between batches a
@@ -142,9 +143,13 @@ async function fetchJobDetail(company, portal, jobId) {
   try {
     const url = `https://${company}.taleo.net/careersection/${encodeURIComponent(portal)}/jobdetail.ftl?job=${jobId}&lang=en`;
     const page = await getPage(url);
-    if (!onTaleo(page.url)) return await fetchMovedPosting(page);
-    if (!page.ok) return null;
-    return parseTaleoDetail(page.html, jobId);
+    let detail = null;
+    if (!onTaleo(page.url)) detail = await fetchMovedPosting(page);
+    else if (page.ok) detail = parseTaleoDetail(page.html, jobId);
+    // An employer whose postings are all in one region (Alberta Health Services, NSW Health, ...)
+    // completes a place that names no country: src/utils/taleo-regions.js.
+    if (detail && detail.title) detail.location = placeWithRegion(detail.location, company);
+    return detail;
   } catch {
     return null;
   }

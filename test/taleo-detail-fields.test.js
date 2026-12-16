@@ -65,11 +65,20 @@ test('Dubai Government: "16/12/2026" is read day first; no place on the page sta
   assert.equal(d.location, null);
 });
 
-test('Alberta Health: the posting date is read; the page names a facility only, so no place is invented', () => {
+test('Alberta Health: the posting date, and the facility from its "Primary Location:" line', () => {
   const d = tp.parseTaleoDetail(page('taleo-job-alberta.html'), 'ALB00596099', { now: NOW });
   assert.equal(d.title, 'Registered Nurse');
   assert.equal(day(d.posted_at), '2026-12-16');
-  assert.equal(d.location, null);
+  // The page names the facility only; the region and town come from src/utils/taleo-regions.js.
+  assert.equal(d.location, 'Royal Alexandra Hospital');
+});
+
+test('a spaced dash stays inside its part; a colliding state code is read by any town in the tree', () => {
+  assert.equal(tp.normaliseTaleoLocation("Florida-Miami-Nicklaus Children's Hospital - Main Hospital Campus"),
+    "Nicklaus Children's Hospital - Main Hospital Campus, Miami, Florida, United States");
+  assert.equal(tp.normaliseTaleoLocation('AL-Selma-Vaughan Regional Medical Center'),
+    'Vaughan Regional Medical Center, Selma, AL, United States');
+  assert.deepEqual(countriesFromLocation(tp.normaliseTaleoLocation('AL-Selma-Vaughan Regional Medical Center')), ['us']);
 });
 
 test('a page whose job number is not where the template puts it is not read by position', () => {

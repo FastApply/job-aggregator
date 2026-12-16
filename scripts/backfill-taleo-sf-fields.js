@@ -12,6 +12,9 @@
  * rest. Two passes per platform:
  *
  *   1. From the stored row, no request: a title still URL-encoded ("F%26B Team Leader") is decoded;
+ *      a row of a one-region employer (src/utils/taleo-regions.js: Alberta Health Services and the
+ *      Alberta care agencies, NSW Health, Hospital Authority, ...) whose place names no country gets
+ *      the region ("Alberta, Canada");
  *      a description fragment stored as department ("!*!%3Cp...") is cleared; a Taleo location tree
  *      stored as department ("USA-PA-Carlisle", UPMC) becomes the location; a code-shaped Taleo
  *      location ("US-NY-Stony Brook") is written "Stony Brook, NY, United States"; a SuccessFactors
@@ -39,6 +42,7 @@ const fs = require('fs');
 const {
   cleanTitle, normaliseTaleoLocation, isTaleoLocationTree,
 } = require('../src/utils/taleo-page');
+const { placeWithRegion, tenantRegion } = require('../src/utils/taleo-regions');
 const { classifyJob } = require('../src/utils/classify');
 
 const isJunkDepartment = (d) => !!d && (d.startsWith('!*!') || /<|%3C/i.test(d) || d.length > 120);
@@ -64,6 +68,10 @@ function storedRepair(row) {
       out.department = null;
     }
     if (location && isTaleoLocationTree(location)) location = normaliseTaleoLocation(location);
+    // A one-region employer (Alberta Health Services, NSW Health, ...): a place that names no
+    // country gets the region, and no place at all gets the region alone (src/utils/taleo-regions.js).
+    const target = taleoTarget(row.url);
+    if (target) location = placeWithRegion(location, target.tenant);
     if (location && location !== row.location) out.location = location;
   } else if (row.ats === 'successfactors' && row.location) {
     const { feedLocation } = require('../src/adapters/successfactors');
@@ -79,7 +87,9 @@ function needsPage(row, fixed) {
   const location = fixed && 'location' in fixed ? fixed.location : row.location;
   const title = fixed && fixed.title ? fixed.title : row.title;
   if (row.ats === 'successfactors') return row.source !== 'rss' && (!location || !row.posted_at);
-  return !location || !row.posted_at || suspectTitle(title) || / in [^,]+, /.test(String(title || ''));
+  const target = taleoTarget(row.url);
+  const regionOnly = !!target && !!location && location === tenantRegion(target.tenant);
+  return !location || regionOnly || !row.posted_at || suspectTitle(title) || / in [^,]+, /.test(String(title || ''));
 }
 
 /** The Taleo coordinates of a stored row's URL, or null. */
@@ -94,7 +104,11 @@ function pageRepair(row, fixed, detail) {
   if (!detail) return null;
   const out = {};
   const location = fixed && 'location' in fixed ? fixed.location : row.location;
-  if (!location && detail.location) out.location = detail.location;
+  // A place that is only the employer's region ("Alberta, Canada", from pass 1) gives way to the
+  // page's own ("Royal Alexandra Hospital, Edmonton, Alberta, Canada").
+  const target = row.ats === 'taleo' ? taleoTarget(row.url) : null;
+  const regionOnly = !!target && !!location && location === tenantRegion(target.tenant);
+  if ((!location || regionOnly) && detail.location && detail.location !== location) out.location = detail.location;
   if (!row.posted_at && detail.posted_at) out.posted_at = detail.posted_at;
   const title = fixed && fixed.title ? fixed.title : row.title;
   // Rows read from a SelectMinds page's og:title carry the place: "Patient Care Technician -

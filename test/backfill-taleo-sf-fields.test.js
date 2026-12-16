@@ -56,3 +56,19 @@ test('taleoTarget: tenant, portal and job number from a stored URL', () => {
     { tenant: 'hyatt', portal: '10880', jobId: 'BAL002554' });
   assert.equal(b.taleoTarget('https://example.com/job/1'), null);
 });
+
+const ahs = (over) => ({ ats: 'taleo', url: 'https://albertahs.taleo.net/careersection/AHS_External_Career_Site/jobdetail.ftl?job=ALB00596099&lang=en',
+  title: 'Registered Nurse', location: null, department: null, posted_at: null, ...over });
+
+test('one-region employer: pass 1 gives the region, pass 2 the page\'s facility and town', () => {
+  const fixed = b.storedRepair(ahs({}));
+  assert.deepEqual(fixed, { location: 'Alberta, Canada' });
+  // A region-only place still wants the page, even with a date.
+  assert.equal(b.needsPage(ahs({ posted_at: '2026-12-16' }), fixed), true);
+  const detail = { title: 'Registered Nurse', location: 'Royal Alexandra Hospital, Edmonton, Alberta, Canada', posted_at: '2026-12-16T00:00:00.000Z' };
+  assert.deepEqual(b.pageRepair(ahs({}), fixed, detail), { location: detail.location, posted_at: detail.posted_at });
+  // A stored town with no country gets the state; another employer's empty place stays empty.
+  const mt = { ...ahs({ location: 'Helena' }), url: 'https://mtstatejobs.taleo.net/careersection/200/jobdetail.ftl?job=26142305&lang=en' };
+  assert.deepEqual(b.storedRepair(mt), { location: 'Helena, Montana, United States' });
+  assert.equal(b.storedRepair({ ...ahs({}), url: 'https://cognizant.taleo.net/careersection/Lateral/jobdetail.ftl?job=1&lang=en' }), null);
+});
