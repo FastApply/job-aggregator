@@ -36,7 +36,18 @@ const MIN_GAP_MS = Number(process.env.GOHIRE_GAP_MS || 5000);
 // is what the host asked us not to do. In CRAWL_LIST since 2026-12-15 on the owner's decision, as its own
 // entry (gohire:384) with GOHIRE_GAP_MS=45000 and one board at a time (maxConcurrency below).
 const BLOCK_MS = 24 * 60 * 60 * 1000;
-const BLOCKED_MSG = 'GoHire rate limited: the host asked for a 24 hour wait (retry)';
+// The message carries the end of the wait, so a new crawler process (the start loop restarts it)
+// can read it back from companies.error_message instead of asking the host again: each fresh
+// process used to spend one request on a host that had already blocked us (2026-12-16).
+const blockedMsg = () => `GoHire rate limited: 24 hour wait until ${new Date(blockedUntil).toISOString()} (retry)`;
+// Restore a wait recorded by an earlier process; returns the wait's end (ms) when still ahead, else 0.
+function restoreBlock(message) {
+  const m = String(message || '').match(/GoHire rate limited: 24 hour wait until (\S+) \(retry\)/);
+  const until = m ? Date.parse(m[1]) : NaN;
+  if (!Number.isFinite(until) || until <= Date.now() || until > Date.now() + BLOCK_MS) return 0;
+  blockedUntil = Math.max(blockedUntil, until);
+  return blockedUntil;
+}
 let blockedUntil = 0;
 const fetchTimeoutMs = 20 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -70,9 +81,9 @@ const careerUrl = (slug) => `https://${HOST}/${slug}/`;
 // GET (or POST a form), without following redirects. Returns {status, html, location}.
 async function getPage(url, form = null) {
   for (let attempt = 1; ; attempt++) {
-    if (Date.now() < blockedUntil) throw new Error(BLOCKED_MSG);
+    if (Date.now() < blockedUntil) throw new Error(blockedMsg());
     await turn();
-    if (Date.now() < blockedUntil) throw new Error(BLOCKED_MSG);
+    if (Date.now() < blockedUntil) throw new Error(blockedMsg());
     let res;
     try {
       const headers = { 'user-agent': UA, accept: 'text/html' };
@@ -83,7 +94,7 @@ async function getPage(url, form = null) {
     }
     if (res.status === 429 && /limit exceeded/i.test(await res.text().catch(() => ''))) {
       blockedUntil = Date.now() + BLOCK_MS;
-      throw new Error(BLOCKED_MSG);
+      throw new Error(blockedMsg());
     }
     if ((res.status === 429 || res.status >= 500) && attempt < 3) { await sleep(5000 * attempt); continue; }
     const html = res.status === 200 ? await res.text() : '';
@@ -342,4 +353,4 @@ async function fetchDescription(url) {
 const maxConcurrency = 1;
 const maxBatch = 2;
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, hashOf, parseListPage, pageCount, parsePosting, pageDetails, parseSalary, parseDate, rowPlace, boardMeta, isBoardPage, isEmptyBoard, fetchTimeoutMs, wantsStoredState: true, maxConcurrency, maxBatch };
+module.exports = { restoreBlock, fetchJobs, fetchDescription, toJob, slugOf, careerUrl, hashOf, parseListPage, pageCount, parsePosting, pageDetails, parseSalary, parseDate, rowPlace, boardMeta, isBoardPage, isEmptyBoard, fetchTimeoutMs, wantsStoredState: true, maxConcurrency, maxBatch };
