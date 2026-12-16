@@ -375,6 +375,17 @@ async function main() {
   const unlocked = brightdata.install();
   console.log(`Local companion crawler | ATS: ${ATS.join(',')} | concurrency ${CONCURRENCY} | batch ${BATCH} | ${ONCE ? 'drain-once' : 'continuous'}${proxied ? ' | PROXIED (rotating residential)' : ''}${unlocked ? ` | UNLOCKER (${brightdata.ROUTE_HOSTS.join(',')})` : ''}`);
   let totalCo = 0, totalAdded = 0, totalRemoved = 0, errors = 0, retired = 0, emptyRounds = 0;
+  // A platform that blocked us (GoHire: 24 h per IP) stays blocked across restarts: read the wait an
+  // earlier process recorded, so this one does not spend a request finding out again.
+  for (const ats of ATS) {
+    let adapter; try { adapter = getAdapterDefault(ats); } catch { continue; }
+    if (typeof adapter.restoreBlock !== 'function') continue;
+    const { rows } = await query(
+      `SELECT error_message FROM companies WHERE ats = ? AND last_crawl_outcome = 'error:throttled'
+          AND last_crawl_at > NOW() - INTERVAL '2 days' ORDER BY last_crawl_at DESC LIMIT 1`, [ats]);
+    const until = adapter.restoreBlock(rows[0] && rows[0].error_message);
+    if (until) console.log(`  ${ats}: still blocked until ${new Date(until).toISOString()}; no requests until then`);
+  }
   // Postings returned in full vs only marked seen (text already stored: no detail request).
   let totalFetched = 0, totalSeenOnly = 0;
   const t0 = Date.now();
