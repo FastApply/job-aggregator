@@ -15,6 +15,10 @@
  * the host as ats_slug (derived from career_url).
  */
 const logger = require('../logger');
+const { NAME, countriesFromLocation } = require('../utils/location-countries');
+const { US_STATE_CODES } = require('../utils/location-places');
+const { isUsPlace } = require('../utils/us-places');
+const { parsePostingDate } = require('../utils/taleo-page');
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
 const DETAIL_BATCH_SIZE = 5;
@@ -73,25 +77,91 @@ function extractJobDisplay(html) {
   return chunk.trim() || null;
 }
 
+const US_STATES = new Set(Object.values(US_STATE_CODES));
+
+/**
+ * A career site's one-line place as search reads it: "Budapest, HU, 1133" -> "Budapest, Hungary",
+ * "Singapore, SG, 638382" -> "Singapore", "AR" -> "Argentina".
+ *
+ * Sites that fill no addressLocality/addressRegion/addressCountry write the whole place into
+ * itemprop="streetAddress" (Far East Organization, Element Solutions, Janus Henderson, Rogers'
+ * German plant, Personal Argentina) or into span.jobGeoLocation (Farmacias San Pablo): the city, a
+ * country code and a postcode. The adapter read only the three fields, so 25 of the 35 placeless
+ * SuccessFactors rows in a 200-row sample (2026-12-16) had their place on the page. The code is a
+ * country's, except a US state's beside one of its towns, or Delaware's beside a 197-199 ZIP.
+ */
+function placeFromAddressLine(line) {
+  const raw = decodeEntities(String(line || '')).replace(/\s+/g, ' ').trim();
+  // Postcodes go: "638382", "53511-9554", the Dutch "5692 DC".
+  const parts = raw.split(',').map((x) => x.trim()).filter((x) => x && !/^\d[\d -]*$/.test(x) && !/^\d{4} ?[A-Z]{2}$/.test(x));
+  if (!parts.length) return null;
+  const city = parts.length > 1 ? parts[0] : null;
+  const out = [];
+  for (const part of parts) {
+    let v = part;
+    const code = part.toLowerCase() === 'uk' ? 'gb' : part.toLowerCase();
+    const usState = /^[A-Za-z]{2}$/.test(part) && US_STATES.has(code)
+      && ((city && city !== part && isUsPlace(code, city)) || (code === 'de' && /\b19[789]\d\d\b/.test(raw)));
+    if (/^[A-Za-z]{2}$/.test(part) && NAME.has(code) && !usState) v = NAME.get(code);
+    if (!out.length || out[out.length - 1].toLowerCase() !== v.toLowerCase()) out.push(v);
+  }
+  return out.join(', ') || null;
+}
+
+const tagText = (s) => decodeEntities(String(s || '').replace(/<[^>]*>/g, ' ')).replace(/&nbsp;|&#160;/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * The posting date the page shows when it carries no datePosted microdata: the "Date:" line of the
+ * standard template (p#job-date, "Fecha: 15 dic 2026" on Farmacias San Pablo) or a layout token
+ * labelled as the posting date ("Startdatum der Ausschreibung: 16.12.26", UK Münster).
+ */
+function visibleDate(html) {
+  const p = /<p[^>]*(?:id=["']job-date["']|class=["'][^"']*\bjobDate\b[^"']*["'])[^>]*>([\s\S]*?)<\/p>/i.exec(html);
+  const lang = (p && /lang=["']([^"']+)["']/i.exec(p[0])?.[1]) || '';
+  const order = /^en-us$/i.test(lang) ? 'mdy' : (lang ? 'dmy' : null);
+  if (p) {
+    const value = tagText(p[1]).replace(/^[^:]{1,40}:\s*/, '');
+    const got = parsePostingDate(value, { order });
+    if (got) return got;
+  }
+  const re = /<span[^>]*class=["'][^"']*joblayouttoken-label[^"']*["'][^>]*>([^<]*)<\/span>\s*<span[^>]*>([^<]*)<\/span>/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    if (!/posting|posted|ausschreibung|ver[öo]ffentlich|publica|publi[ée]/i.test(m[1])) continue;
+    const got = parsePostingDate(tagText(m[2]), { order: 'dmy' });
+    if (got) return got;
+  }
+  return null;
+}
+
 async function fetchDetail(url) {
   try {
     const { ok, text } = await fetchText(url, 15000);
     if (!ok) return null;
-    const rawTitle = metaProperty(text, 'og:title') || (text.match(/<title>([^<]*)<\/title>/i)?.[1] || '');
-    const title = rawTitle.replace(/\s*Job Details.*$/i, '').replace(/\s*\|\s*[^|]*$/, '').trim() || null;
-    const location = [microdataAttr(text, 'addressLocality'), microdataAttr(text, 'addressRegion'), microdataAttr(text, 'addressCountry')]
-      .filter(Boolean).join(', ') || null;
-    return {
-      title,
-      location,
-      employment_type: microdataAttr(text, 'employmentType'),
-      posted_at: isoDate(microdataAttr(text, 'datePosted')),
-      company: microdataAttr(text, 'hiringOrganization'),
-      description: extractJobDisplay(text),
-    };
+    return parseDetailPage(text);
   } catch {
     return null;
   }
+}
+
+/** A CSB job page as the detail record (title, location, posted_at, ...). Pure. */
+function parseDetailPage(text) {
+  const rawTitle = metaProperty(text, 'og:title') || (text.match(/<title>([^<]*)<\/title>/i)?.[1] || '');
+  const title = rawTitle.replace(/\s*Job Details.*$/i, '').replace(/\s*\|\s*[^|]*$/, '').trim() || null;
+  const geo = /<span[^>]*class=["'][^"']*\bjobGeoLocation\b[^"']*["'][^>]*>([^<]*)</i.exec(text)?.[1];
+  const location = [microdataAttr(text, 'addressLocality'), microdataAttr(text, 'addressRegion'), microdataAttr(text, 'addressCountry')]
+    .filter(Boolean).join(', ')
+    || placeFromAddressLine(microdataAttr(text, 'streetAddress'))
+    || placeFromAddressLine(geo)
+    || null;
+  return {
+    title,
+    location,
+    employment_type: microdataAttr(text, 'employmentType'),
+    posted_at: isoDate(microdataAttr(text, 'datePosted')) || visibleDate(text),
+    company: microdataAttr(text, 'hiringOrganization'),
+    description: extractJobDisplay(text),
+  };
 }
 
 const LOCATION_LINE = /(?:^|\n)\s*(?:job\s+|work\s+|primary\s+)?location\s*:\s*\n?\s*([^\n]{2,80})/i;
@@ -131,10 +201,29 @@ function locationFallback(description, url, title) {
   try { words = decodeURIComponent(slug).split('-').filter(Boolean); } catch { return null; }
   const wanted = compact(title);
   if (!wanted) return null;
+  // /job/<place>-<title>[-<region>-<postcode>]/<id>/: the title may be followed by the region and
+  // postcode ("Petaling-Jaya-Order-Desk,-Assistant-Manager-Sela", "Münster-Assistenzarzt-(gn)-
+  // Nuklearmedizin-NW-48149"), which hid the place when only a title at the end was looked for.
   for (let i = 1; i <= Math.min(words.length - 1, 5); i += 1) {
-    if (compact(words.slice(i).join(' ')) === wanted) return words.slice(0, i).join(' ');
+    for (let j = words.length; j > i; j -= 1) {
+      if (compact(words.slice(i, j).join(' ')) === wanted) return words.slice(0, i).join(' ');
+    }
   }
   return null;
+}
+
+/**
+ * A feed's g:location as stored. "Beloit, US, 53511-9554", "Plentong, 01, MY, 81750": the trailing
+ * postcode hid the country code from search, so a United States or Malaysia search missed them
+ * (Kerry, Heineken, 2026-12-16). Rewritten only when that changes what search reads: a location
+ * that already names its country stays exactly as the feed wrote it, so a crawl does not re-queue
+ * every feed row for indexing.
+ */
+function feedLocation(raw) {
+  if (!raw) return null;
+  if (countriesFromLocation(raw).length) return raw;
+  const place = placeFromAddressLine(raw);
+  return place && countriesFromLocation(place).length ? place : raw;
 }
 
 function parseRss(xml) {
@@ -150,7 +239,7 @@ function parseRss(xml) {
       external_id: `successfactors_${gtag('id') || jobIdFromUrl(url)}`,
       title,
       department: (gtag('job_function') || '').replace(/\s*\(\d+\)\s*$/, '').trim() || null,
-      location: gtag('location') || locationFallback(tag('description'), url, title),
+      location: feedLocation(gtag('location')) || locationFallback(tag('description'), url, title),
       workplace_type: null,
       employment_type: gtag('employment_type') || null,
       salary_min: null, salary_max: null, salary_currency: null, salary_interval: null,
@@ -228,4 +317,4 @@ async function fetchJobs(clientname) {
   return { jobs, meta: { companyName: jobs.find(j => j.raw_data.company)?.raw_data.company || null } };
 }
 
-module.exports = { fetchJobs, locationFallback };
+module.exports = { fetchJobs, fetchDetail, locationFallback, parseDetailPage, parseRss, placeFromAddressLine, feedLocation, visibleDate };

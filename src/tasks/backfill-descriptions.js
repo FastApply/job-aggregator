@@ -18,6 +18,7 @@ const { extractWorkplaceTypeFromDescription } = require('../utils/extract');
 const { classifyJob } = require('../utils/classify');
 const { NO_TEXT_REASON, hasText } = require('../utils/job-text');
 const { descriptionSha1 } = require('../enrich/description-hash');
+const { decodeTaleoValue, extractTaleoPipeDescription, taleoCareerSite } = require('../utils/taleo-page');
 
 // Only ATS platforms that return descriptions without Browserless.
 // Priority order: Ashby, Breezy, Greenhouse, Workable first, then rest.
@@ -493,67 +494,10 @@ async function fetchPaylocityDescription(job) {
   return null;
 }
 
-/**
- * Decode one value of a Taleo page's data (initialHistory): URL-encoded, with : | ! * $ escaped by
- * a backslash. A literal "%" is left unencoded ("100% coverage", "40% Discount", Word's
- * "line-height:115%"), which made decodeURIComponent throw, and the whole text was dropped: on
- * 2026-12-12 that was most of the Taleo backlog (UT Southwestern, Hyatt, Ross, Bath & Body Works).
- */
-function decodeTaleoValue(raw) {
-  const s = String(raw).replace(/%(?![0-9A-Fa-f]{2})/g, '%25');
-  let out;
-  try {
-    out = decodeURIComponent(s);
-  } catch {
-    // A byte that is not UTF-8 (a Latin-1 "%E9"): decode each run that is, read the rest as Latin-1.
-    out = s.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-      try { return decodeURIComponent(run); } catch {
-        return run.replace(/%([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
-      }
-    });
-  }
-  return out.replace(/\\([:|!*$\\])/g, '$1');
-}
+// decodeTaleoValue and extractTaleoPipeDescription live in src/utils/taleo-page.js, shared with the
+// Taleo adapter (which reads the same page data for title, place and posting date).
 
-/** The description in a Taleo page's data: its HTML values, each once, in order. */
-function extractTaleoPipeDescription(html) {
-  const PIPE_SEP = '!|!';
-  if (!html || !html.includes('!*!') || !html.includes(PIPE_SEP)) return null;
-  const pipeStart = html.indexOf(PIPE_SEP);
-  const pipeEnd = html.lastIndexOf(PIPE_SEP) + PIPE_SEP.length + 5000;
-  const starParts = html.substring(pipeStart, Math.min(html.length, pipeEnd)).split('!*!');
-  const segments = [];
-  for (let i = 1; i < starParts.length; i++) {
-    let raw = starParts[i];
-    const pipeIdx = raw.indexOf(PIPE_SEP);
-    if (pipeIdx !== -1) raw = raw.substring(0, pipeIdx);
-    if (raw.length < 30) continue;
-    const decoded = decodeTaleoValue(raw);
-    // Taleo repeats each value (the page and its history); keep one copy.
-    if (decoded.length > 50 && /<(p|li|br|ul|ol|div|span|h[1-6]|table|tr|td|strong|em|b|i|font)\b/i.test(decoded)
-        && !segments.includes(decoded)) segments.push(decoded);
-  }
-  const text = segments.join('\n');
-  return hasText(text) ? text : null;
-}
-
-// Taleo sends a board that moved to the employer's own career site there, keeping only the job
-// number: https://jobs.bswhealth.com?job=25021265, which lands on the site's home page. Phenom
-// sites (Baylor Scott & White, MU Health, 2026-12-12) serve the posting at /us/en/job/<number>.
-// Returns { url, host, job } for that redirect, or null.
-function taleoCareerSite(hops) {
-  for (const h of hops || []) {
-    let u;
-    try { u = new URL(h); } catch { continue; }
-    if (/(^|\.)taleo\.net$/i.test(u.hostname)) continue;
-    const job = u.searchParams.get('job');
-    if (job && /^[\w-]+$/.test(job) && (u.pathname === '/' || u.pathname === '')) {
-      return { url: `${u.origin}/us/en/job/${encodeURIComponent(job)}`, host: u.hostname, job };
-    }
-    return null;
-  }
-  return null;
-}
+// taleoCareerSite: src/utils/taleo-page.js.
 
 /**
  * A Phenom job page's posting, from its app data (phApp.ddo): "jobDetail":{"status":..,"hits":N,
