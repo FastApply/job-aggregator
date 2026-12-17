@@ -28,12 +28,28 @@ function maxPostedDays(env = process.env) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/** The `posted` filter value to use: the caller's if it is at most the cap, else the cap. */
+/**
+ * The widest window a caller may ask for explicitly (BOARD_REQUEST_MAX_POSTED_DAYS, default 180).
+ * Owner, 2026-12-17: the board shows 30 days, but it must not cut FastApply's own window down:
+ * First Apply asks for posted=180d (FIRST_APPLY_MAX_POSTING_AGE) and a user may pick "last 6 months".
+ */
+function requestMaxPostedDays(env = process.env) {
+  const n = parseInt(env.BOARD_REQUEST_MAX_POSTED_DAYS ?? '180', 10);
+  return Math.max(Number.isFinite(n) && n > 0 ? n : 0, maxPostedDays(env));
+}
+
+/**
+ * The `posted` filter value to use. No window (or an unreadable one) gets the board's 30 days, so
+ * the board and any caller that does not ask still see 30 days. A window the caller asked for is
+ * kept up to requestMaxPostedDays (180 days); a wider one becomes that.
+ */
 function capPosted(posted, env = process.env) {
   const days = maxPostedDays(env);
   if (!days) return posted;
   const p = parsePostedWindow(posted);
-  return p && p.seconds <= days * DAY ? posted : `${days}d`;
+  if (!p) return `${days}d`;
+  const most = requestMaxPostedDays(env);
+  return p.seconds <= most * DAY ? posted : `${most}d`;
 }
 
 /** SQL clause for "posted within the cap" on alias `a`, or null when the cap is off. */
@@ -87,5 +103,5 @@ function workdayListingTooOld(postedOn, env = process.env) {
 }
 
 module.exports = {
-  maxPostedDays, capPosted, postedWithinSql, postedWithinFilter, postedTooOld, postedInFuture, workdayMinAgeDays, workdayListingTooOld,
+  maxPostedDays, requestMaxPostedDays, capPosted, postedWithinSql, postedWithinFilter, postedTooOld, postedInFuture, workdayMinAgeDays, workdayListingTooOld,
 };

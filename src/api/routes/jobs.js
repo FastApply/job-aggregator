@@ -103,9 +103,10 @@ function formatJob(row, includeDescription = false) {
  *   experience_level ★ - internship | entry | mid | senior | lead | executive
  *   ats ★            - ATS platform (e.g. "ashby,greenhouse,breezy")
  *   posted           - Nh | Nd | Nw | Nm (e.g. 2h, 6h, 12h, 24h, 7d, 30d).
- *                      Filters on posted_at, else first_seen_at. Never wider than the board's
- *                      age cap (BOARD_MAX_POSTED_DAYS, 30 days, utils/board-age.js): a missing
- *                      or wider window becomes the cap.
+ *                      Filters on posted_at, else first_seen_at. A missing or unreadable window
+ *                      becomes the board's age cap (BOARD_MAX_POSTED_DAYS, 30 days); a window the
+ *                      caller asks for is kept up to 180 days (BOARD_REQUEST_MAX_POSTED_DAYS),
+ *                      so FastApply's posted=180d is not cut down (utils/board-age.js).
  *   remote           - true (only fully remote jobs, indexed)
  *   remote_worldwide - true (remote jobs open to any location globally)
  *   visa             - yes | no (H1B/visa sponsorship filter)
@@ -166,8 +167,8 @@ router.get('/api/jobs', async (req, res) => {
         'unparseable posted window — the board age cap applies instead');
     }
   }
-  // The board shows jobs posted within the last 30 days (utils/board-age.js); a narrower window
-  // the caller asked for is kept.
+  // The board shows jobs posted within the last 30 days (utils/board-age.js); a window the caller
+  // asked for is kept up to 180 days.
   const posted = capPosted(filters.posted);
   if (posted) filters.posted = posted;
   if (req.query.remote) filters.remote = req.query.remote;
