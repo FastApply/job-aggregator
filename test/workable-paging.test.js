@@ -82,13 +82,13 @@ test('workable: a 403 without Retry-After waits the default', async () => {
   assert.ok(Date.now() - t0 >= 60);
 });
 
-test('workable: fetchJobs makes only the list requests (no per-crawl widget call)', async () => {
+test('workable: fetchJobs makes one widget request per crawl (the v3 list 429s, 2026-12-17)', async () => {
   const urls = [];
   const real = global.fetch;
-  global.fetch = async (url) => { urls.push(String(url)); return page(codes(0, 2), undefined); };
-  try { const r = await workable.fetchJobs('acme'); assert.equal(r.jobs.length, 2); assert.equal(r.meta.capped, false); }
+  global.fetch = async (url) => { urls.push(String(url)); return { ok: true, status: 200, json: async () => ({ name: 'Acme', jobs: [{ shortcode: 'J0', title: 'a' }, { shortcode: 'J1', title: 'b' }, { shortcode: 'J1', title: 'b' }] }) }; };
+  try { const r = await workable.fetchJobs('acme'); assert.equal(r.jobs.length, 2); assert.equal(r.meta.capped, false); assert.equal(r.meta.companyName, 'Acme'); }
   finally { global.fetch = real; }
-  assert.deepEqual(urls, ['https://apply.workable.com/api/v3/accounts/acme/jobs']);
+  assert.deepEqual(urls, ['https://apply.workable.com/api/v1/widget/accounts/acme?details=true']);
 });
 
 test('workable: the crawler waits out a block before timing the fetch, with the adapter\'s own timeout', () => {

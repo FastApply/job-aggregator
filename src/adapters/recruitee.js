@@ -28,13 +28,27 @@ function remotePlace(job) {
   return `Remote - ${codes.map(c => NAME.get(c)).join('; ')}`;
 }
 
+// The board's host: "{slug}.recruitee.com", or the slug itself when it is the employer's own domain
+// (careers.distribusion.com). Recruitee serves the same /api/offers there; the crawl used to ask
+// "careers.distribusion.com.recruitee.com" and fail every custom-domain board ("fetch failed").
+const HOST_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+function boardHost(clientname) {
+  const s = String(clientname || '').trim().toLowerCase();
+  if (s.includes('.')) {
+    if (!HOST_RE.test(s)) throw new Error(`Recruitee HTTP 404 (not found): bad host "${clientname}"`);
+    return s;
+  }
+  return `${encodeURIComponent(s)}.recruitee.com`;
+}
+
 /**
- * Recruitee adapter. Public JSON feed: {slug}.recruitee.com/api/offers
+ * Recruitee adapter. Public JSON feed: {slug}.recruitee.com/api/offers (or the board's own domain)
  * One call returns all published offers with full descriptions — no per-job fetch.
  */
 async function fetchJobs(clientname) {
+  const host = boardHost(clientname);
   const res = await fetch(
-    `https://${encodeURIComponent(clientname)}.recruitee.com/api/offers`,
+    `https://${host}/api/offers`,
     { signal: AbortSignal.timeout(10000) }
   );
   if (!res.ok) throw new Error(`Recruitee HTTP ${res.status}`);
@@ -61,7 +75,7 @@ async function fetchJobs(clientname) {
     salary_currency: job.salary?.currency || null,
     salary_interval: job.salary?.period || null,
     description: job.description || null,
-    url: job.careers_url || `https://${encodeURIComponent(clientname)}.recruitee.com/o/${job.slug || job.id}`,
+    url: job.careers_url || `https://${host}/o/${job.slug || job.id}`,
     posted_at: job.published_at || null,
     raw_data: job,
   }));
@@ -75,4 +89,5 @@ async function fetchJobs(clientname) {
   };
 }
 
-module.exports = { fetchJobs, remotePlace };
+module.exports = {
+  boardHost, fetchJobs, remotePlace };
