@@ -10,11 +10,18 @@ test('the board shows 30 days by default; 0 turns the cap off', () => {
   assert.equal(maxPostedDays({ BOARD_MAX_POSTED_DAYS: '0' }), 0);
 });
 
-test('a missing, wider or unreadable window becomes the cap; a narrower one is kept', () => {
+test('a missing or unreadable window becomes the 30-day cap; an asked window is kept up to 180 days', () => {
   assert.equal(capPosted(undefined, {}), '30d');
-  assert.equal(capPosted('90d', {}), '30d');
-  assert.equal(capPosted('3m', {}), '30d');
+  assert.equal(capPosted('', {}), '30d');
   assert.equal(capPosted('nonsense', {}), '30d');
+  assert.equal(capPosted('180d', {}), '180d', "First Apply's FIRST_APPLY_MAX_POSTING_AGE is not cut down");
+  assert.equal(capPosted('last_6_months', {}), 'last_6_months');
+  assert.equal(capPosted('90d', {}), '90d');
+  assert.equal(capPosted('3m', {}), '3m');
+  assert.equal(capPosted('365d', {}), '180d', 'wider than 180 days becomes 180 days');
+  assert.equal(capPosted('1y', {}), '30d', 'unreadable unit');
+  assert.equal(capPosted('365d', { BOARD_REQUEST_MAX_POSTED_DAYS: '90' }), '90d');
+  assert.equal(capPosted('90d', { BOARD_REQUEST_MAX_POSTED_DAYS: '1' }), '30d', 'never below the board cap');
   assert.equal(capPosted('24h', {}), '24h');
   assert.equal(capPosted('last_week', {}), 'last_week');
   assert.equal(capPosted('last_month', {}), 'last_month', 'a month is 30 days');
