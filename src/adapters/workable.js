@@ -84,7 +84,69 @@ async function fetchListings(clientname, fetchImpl = fetch) {
   return { listings, capped };
 }
 
-async function fetchJobs(clientname) {
+// Which list the crawl reads: 'widget' (default) or 'v3'. On 2026-12-17 the v3 list (POST
+// /api/v3/accounts/<x>/jobs) answered 429 from both of the VPS's addresses while the widget list
+// (GET /api/v1/widget/accounts/<x>?details=true) answered 200 from the same addresses. The crawl was
+// reaching ~130 of 17,300 active boards a day, each 429 holding every request for an hour. The widget
+// gives every posting with its full text in ONE request (v3: 10 a page, no text).
+const LIST = (process.env.WORKABLE_LIST || 'widget').toLowerCase();
+
+async function fetchWidget(clientname, fetchImpl = fetch) {
+  const res = await paced(() => fetchImpl(
+    `https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(clientname)}?details=true`,
+    withFamily({ headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30000) })
+  ));
+  if (res.status === 429 || res.status === 403) {
+    const wait = blockWaitMs(res);
+    blockedUntil = Date.now() + wait;
+    throw new Error(`Workable rate limited (${res.status}), pausing ${Math.round(wait / 60000)} min — will retry next cycle`);
+  }
+  if (!res.ok) throw new Error(`Workable HTTP ${res.status}`);
+  const data = await res.json();
+  return { name: data.name || null, jobs: Array.isArray(data.jobs) ? data.jobs : [] };
+}
+
+const EMPLOYMENT = { full: 'Full-time', part: 'Part-time' };
+
+// A widget posting -> our job. external_id and url keep the v3 shape, so stored rows match.
+function widgetJob(clientname, j, describedIds) {
+  const loc = (Array.isArray(j.locations) && j.locations.find((l) => l && !l.hidden)) || {};
+  const city = loc.city || j.city || null;
+  const region = loc.region || j.state || null;
+  const country = loc.country || j.country || null;
+  const id = `workable_${j.shortcode}`;
+  return {
+    external_id: id,
+    title: j.title,
+    department: j.department || null,
+    location: [city, region, country].filter(Boolean).join(', ') || 'Remote',
+    workplace_type: j.telecommuting ? 'Remote' : null,
+    employment_type: j.employment_type || null,
+    salary_min: null,
+    salary_max: null,
+    salary_currency: null,
+    salary_interval: null,
+    // A posting already stored with text keeps it (no rewrite, no re-enrichment); a new one gets the
+    // widget's full text, so the description backfill needs no per-job request for it.
+    description: describedIds && describedIds.has(id) ? null : (j.description || null),
+    url: `https://apply.workable.com/${encodeURIComponent(clientname)}/j/${j.shortcode}/`,
+    posted_at: j.published_on || j.created_at || null,
+    raw_data: j,
+  };
+}
+
+async function fetchJobs(clientname, opts = {}) {
+  if (LIST !== 'v3') {
+    const { name, jobs } = await fetchWidget(clientname);
+    const seen = new Set();
+    const out = [];
+    for (const j of jobs) {
+      if (!j || !j.shortcode || seen.has(j.shortcode)) continue;
+      seen.add(j.shortcode);
+      out.push(widgetJob(clientname, j, opts.describedIds));
+    }
+    return { jobs: out, meta: { capped: false, companyName: name } };
+  }
   // v3 API, paged — no detail calls during sync.
   // Descriptions come from the backfill task to avoid rate limiting
   const { listings, capped } = await fetchListings(clientname);
@@ -97,7 +159,7 @@ async function fetchJobs(clientname) {
       department: listing.department?.[0] || null,
       location: [loc.city, loc.region, loc.country].filter(Boolean).join(', ') || 'Remote',
       workplace_type: listing.remote ? 'Remote' : (listing.workplace || null),
-      employment_type: listing.type === 'full' ? 'Full-time' : listing.type === 'part' ? 'Part-time' : listing.type || null,
+      employment_type: EMPLOYMENT[listing.type] || listing.type || null,
       salary_min: null,
       salary_max: null,
       salary_currency: null,
@@ -144,6 +206,7 @@ async function fetchCompanyMeta(clientname) {
 }
 
 module.exports = {
-  fetchJobs, fetchListings, fetchCompanyMeta, waitUntilReady, fetchTimeoutMs,
+  fetchJobs, fetchListings, fetchWidget, widgetJob, fetchCompanyMeta, waitUntilReady, fetchTimeoutMs,
+  wantsStoredState: true,
   _reset: () => { nextSlot = 0; blockedUntil = 0; },
 };
