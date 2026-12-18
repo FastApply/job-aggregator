@@ -78,7 +78,12 @@ const SANDBOX_FAMILIES = [
 // sandbox-job-board.util.ts.
 // Gem's own test tenant "oats-testing" (employer "Gem (Oats)", one First Apply submission
 // 2026-10-30), read 2026-11-21: "testing" is no whole-word "test".
-const KNOWN_SANDBOX_SLUGS = new Set(['demorecruiting', 'cmsprep', 'jobvitemidmarket', 'oatstesting']);
+// Paycor's own QA tenant "First Mid Bancshares", read 2026-12-18 (FA-288): 1,194 postings whose page
+// says "This is not a real job post" and hides Submit. A Paycor board is its 32-hex clientId, so no
+// name rule can see it. Keep it in step with KNOWN_SANDBOX_BOARDS in sandbox-job-board.util.ts.
+const KNOWN_SANDBOX_SLUGS = new Set([
+  'demorecruiting', 'cmsprep', 'jobvitemidmarket', 'oatstesting', '8a7883d07acff70f017ad01dafc00000',
+]);
 
 // Vendor test hosts whose tenant name says nothing. A Workday implementation tenant lives on an
 // `impl-wdN` (or `wdN-impl`) data centre: the customer's copy for configuring and testing, not its
@@ -235,6 +240,19 @@ function boardFromUrl(rawUrl) {
   return null;
 }
 
+/** The Paycor clientId (32 hex, lower-case) in a recruitingbypaycor.com / newtonsoftware.com URL, or null. */
+function paycorClientId(rawUrl) {
+  let url;
+  try { url = new URL(String(rawUrl || '').trim()); } catch { return null; }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  if (!/^(?:www\.)?recruitingbypaycor\.com$|^newton\.newtonsoftware\.com$/.test(url.hostname.toLowerCase())) return null;
+  // Any spelling of the parameter name: a feed or a redirect may lower-case it.
+  for (const [name, value] of url.searchParams) {
+    if (name.toLowerCase() === 'clientid' && /^[0-9a-f]{32}$/i.test(value)) return value.toLowerCase();
+  }
+  return null;
+}
+
 /**
  * Is this posting on a demo/sandbox board? Looks at every place the board's name can show up:
  * the company's own (ats, ats_slug), its career_url, and the posting URL. The URL matters because
@@ -256,6 +274,9 @@ function sandboxMatch({ ats, slug, careerUrl, url } = {}, opts) {
   for (const [via, u] of [['career_url', careerUrl], ['url', url]]) {
     const host = sandboxHostMatch(u);
     if (host) return { ...host, via };
+    // Paycor keeps the tenant in the query (?clientId=<32 hex>), so boardFromUrl cannot read it.
+    const paycor = paycorClientId(u);
+    if (paycor && KNOWN_SANDBOX_SLUGS.has(paycor)) return { ats: 'paycor', slug: paycor, via, rule: 'known:demo' };
     const board = boardFromUrl(u);
     if (!board) continue;
     if (isLeadFunnelBoard(board.ats, board.slug)) return { ats: board.ats, slug: board.slug, via, rule: 'known:lead-funnel' };

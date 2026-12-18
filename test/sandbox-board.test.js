@@ -251,3 +251,47 @@ test("a marketplace's lead-funnel boards are refused by slug, Teamtailor URL and
   assert.equal(sandboxMatch({ url: 'https://career.teamtailor.com/jobs/8110423-senior-account-executive-chicago' }), null);
   assert.equal(sandboxMatch({ url: 'https://app.qureos.com/jobs/administrative-assistant-2370784111' }), null);
 });
+
+// FA-288. Paycor's QA tenant is a 32-hex clientId, in the slug and in the query string of every URL.
+const PAYCOR_TEST = '8a7883d07acff70f017ad01dafc00000';
+const PAYCOR_JOB = '8a78859fa1ccddd201a1f58fcca2252b';
+const paycorUrl = (client, host = 'recruitingbypaycor.com', action = 'JobIntroduction') =>
+  `https://${host}/career/${action}.action?clientId=${client}&id=${PAYCOR_JOB}`;
+
+test('Paycor QA tenant is caught by its slug and by every URL shape', () => {
+  assert.equal(sandboxSlugRule(PAYCOR_TEST), 'known:demo');
+  assert.equal(sandboxSlugRule(PAYCOR_TEST.toUpperCase()), 'known:demo');
+  assert.ok(isSandboxPosting({ ats: 'paycor', slug: PAYCOR_TEST }));
+  for (const url of [
+    paycorUrl(PAYCOR_TEST),
+    paycorUrl(PAYCOR_TEST.toUpperCase()),
+    paycorUrl(PAYCOR_TEST, 'www.recruitingbypaycor.com'),
+    paycorUrl(PAYCOR_TEST, 'recruitingbypaycor.com', 'SubmitResume'),
+    paycorUrl(PAYCOR_TEST, 'newton.newtonsoftware.com'),
+    paycorUrl(PAYCOR_TEST).replace('clientId', 'clientid'),
+    paycorUrl(PAYCOR_TEST).replace('clientId', 'ClientId'),
+  ]) {
+    // a feed files it under its own namespace, so only the URL names the board
+    assert.ok(isSandboxPosting({ ats: 'simplify', slug: 'simplify', url }), url);
+  }
+  assert.ok(isSandboxPosting({ ats: 'paycor', slug: 'x', careerUrl: `https://recruitingbypaycor.com/career/CareerHome.action?clientId=${PAYCOR_TEST}` }));
+});
+
+test('other Paycor employers and look-alike URLs are not flagged', () => {
+  for (const client of ['8a7882675524475901552826e45f0102', '8a7883d07ed6004a017f221b5e372ec2']) {
+    assert.equal(sandboxSlugRule(client), null);
+    assert.equal(isSandboxPosting({ ats: 'paycor', slug: client, url: paycorUrl(client) }), false);
+  }
+  for (const url of [
+    `https://recruitingbypaycor.com/career/JobIntroduction.action?id=${PAYCOR_JOB}`,
+    paycorUrl('8a7883d07acff70f'),
+    paycorUrl(`${PAYCOR_TEST}0`),
+    paycorUrl(PAYCOR_TEST, 'recruitingbypaycor.com.evil.example'),
+    paycorUrl(PAYCOR_TEST, 'www.paycor.com'),
+    paycorUrl(PAYCOR_TEST).replace('https:', 'ftp:'),
+  ]) {
+    assert.equal(isSandboxPosting({ ats: 'simplify', slug: 'simplify', url }), false, url);
+  }
+  // the URL reader must not make Paycor a "named board": boardFromUrl stays null for it
+  assert.equal(boardFromUrl(paycorUrl(PAYCOR_TEST)), null);
+});

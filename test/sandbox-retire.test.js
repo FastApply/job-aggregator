@@ -56,7 +56,7 @@ function fakeDb({ jobs = JOBS, companies = COMPANIES } = {}) {
       const [cursor, limit] = params;
       return {
         rows: jobs
-          .filter((j) => !j.removed && j.id > cursor && /sandbox|demo|test/i.test(j.url))
+          .filter((j) => !j.removed && j.id > cursor && /sandbox|demo|test|8a7883d07acff70f017ad01dafc00000/i.test(j.url))
           .sort((a, b) => a.id - b.id)
           .slice(0, limit)
           .map((j) => {
@@ -200,4 +200,21 @@ test('reasonFor is bounded and starts with the undo prefix', () => {
   const r = reasonFor({ rule: 'suffix:demo', ats: 'lever', slug: 'x'.repeat(500) });
   assert.ok(r.startsWith(REASON_PREFIX));
   assert.ok(r.length <= 200);
+});
+
+test('a Paycor QA-tenant posting filed under a feed is found by URL and retired (FA-288)', async () => {
+  const test_ = '8a7883d07acff70f017ad01dafc00000';
+  const jobs = [
+    ...JOBS,
+    { id: 120, company_id: 4, url: `https://recruitingbypaycor.com/career/JobIntroduction.action?clientId=${test_}&id=8a78859fa1ccddd201a1f58fcca2252b` },
+    { id: 121, company_id: 4, url: 'https://recruitingbypaycor.com/career/JobIntroduction.action?clientId=8a7882675524475901552826e45f0102&id=8a78859fa1ccddd201a1f58fcca2252b' }, // another Paycor client
+  ];
+  const { query } = fakeDb({ jobs });
+  const plan = await planRetirement({ query });
+  const ids = plan.boards.flatMap((b) => b.ids);
+  assert.ok(ids.includes(120), 'the QA tenant posting is retired');
+  assert.ok(!ids.includes(121), 'another Paycor client stays');
+  const paycor = plan.boards.find((b) => b.ats === 'paycor');
+  assert.deepEqual(paycor.ids, [120]);
+  assert.equal(paycor.via, 'url');
 });
