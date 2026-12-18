@@ -268,6 +268,8 @@ test('Paycor QA tenant is caught by its slug and by every URL shape', () => {
     paycorUrl(PAYCOR_TEST, 'www.recruitingbypaycor.com'),
     paycorUrl(PAYCOR_TEST, 'recruitingbypaycor.com', 'SubmitResume'),
     paycorUrl(PAYCOR_TEST, 'newton.newtonsoftware.com'),
+    paycorUrl(PAYCOR_TEST).replace('clientId', 'clientid'),
+    paycorUrl(PAYCOR_TEST).replace('clientId', 'ClientId'),
   ]) {
     // a feed files it under its own namespace, so only the URL names the board
     assert.ok(isSandboxPosting({ ats: 'simplify', slug: 'simplify', url }), url);
@@ -286,6 +288,7 @@ test('other Paycor employers and look-alike URLs are not flagged', () => {
     paycorUrl(`${PAYCOR_TEST}0`),
     paycorUrl(PAYCOR_TEST, 'recruitingbypaycor.com.evil.example'),
     paycorUrl(PAYCOR_TEST, 'www.paycor.com'),
+    paycorUrl(PAYCOR_TEST).replace('https:', 'ftp:'),
   ]) {
     assert.equal(isSandboxPosting({ ats: 'simplify', slug: 'simplify', url }), false, url);
   }

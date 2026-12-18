@@ -244,9 +244,13 @@ function boardFromUrl(rawUrl) {
 function paycorClientId(rawUrl) {
   let url;
   try { url = new URL(String(rawUrl || '').trim()); } catch { return null; }
+  if (!/^https?:$/.test(url.protocol)) return null;
   if (!/^(?:www\.)?recruitingbypaycor\.com$|^newton\.newtonsoftware\.com$/.test(url.hostname.toLowerCase())) return null;
-  const id = url.searchParams.get('clientId') || '';
-  return /^[0-9a-f]{32}$/i.test(id) ? id.toLowerCase() : null;
+  // Any spelling of the parameter name: a feed or a redirect may lower-case it.
+  for (const [name, value] of url.searchParams) {
+    if (name.toLowerCase() === 'clientid' && /^[0-9a-f]{32}$/i.test(value)) return value.toLowerCase();
+  }
+  return null;
 }
 
 /**

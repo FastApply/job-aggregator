@@ -34,14 +34,15 @@ const COMPANY_JOBS_SQL = `
 
 // Every live job whose URL could name a sandbox board, in id order. The regex is only a cheap
 // pre-filter that keeps ~5M rows from crossing the wire; it is a superset of what the rule can
-// match, and sandboxMatch makes the real decision on each candidate.
+// match, and sandboxMatch makes the real decision on each candidate. Paycor's QA tenant is named by
+// its clientId alone (FA-288), so the id is in the pattern: add any new id-only board here too.
 const URL_SCAN_SQL = `
   SELECT j.id, j.url, c.id AS company_id, c.ats AS company_ats, c.ats_slug, c.career_url
     FROM jobs j
     JOIN companies c ON c.id = j.company_id
    WHERE j.removed_at IS NULL
      AND j.id > $1::bigint
-     AND j.url ~* '(sandbox|demo|test|impl-wd|-impl\\.myworkday|jobs2web)'
+     AND j.url ~* '(sandbox|demo|test|impl-wd|-impl\\.myworkday|jobs2web|8a7883d07acff70f017ad01dafc00000)'
    ORDER BY j.id
    LIMIT $2`;
 
