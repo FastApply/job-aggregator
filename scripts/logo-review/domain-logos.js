@@ -56,6 +56,7 @@ const SITE_SOURCES = {
   aiapply:     ["payload->>'url'", "payload->>'company_url'", "payload->>'company_name'"],
   trueup:      ["payload->>'url'", "payload->>'normalized_domain'", "payload->>'company_name'"],
   hirelayer:   ["payload->>'url'", "payload->'company'->>'domain'", "payload->>'organization_name'"],
+  tsenta:      ["payload->>'url'", "coalesce(payload->'company'->>'domain', payload->>'companyWebsite')", "payload->>'companyName'"],
   platsbanken: ["payload->'application_details'->>'url'", "payload->'employer'->>'url'", "payload->'employer'->>'name'"],
 };
 const SOURCES = (process.env.SOURCES || Object.keys(SITE_SOURCES).join(',')).split(',').map((s) => s.trim()).filter((s) => SITE_SOURCES[s]);
