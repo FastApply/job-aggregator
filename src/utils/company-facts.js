@@ -116,12 +116,12 @@ function h1bSponsor({ company = [], postingsYes = 0 } = {}) {
 // Which source wins, per field (first listed wins). A lower-ranked source fills only what the
 // higher ones left empty.
 const PRIORITY = {
-  size_bucket: ['resumly', 'simplify', 'sprout'],
+  size_bucket: ['resumly', 'simplify', 'sprout', 'tsenta'],
   headcount: ['resumly', 'sprout'],
   industry: ['resumly', 'aiapply', 'sprout'],
   funding_stage: ['simplify'],
   funding_total_usd: ['simplify', 'resumly'],
-  domain: ['hirelayer', 'aiapply'],
+  domain: ['hirelayer', 'aiapply', 'tsenta'],
 };
 
 /**

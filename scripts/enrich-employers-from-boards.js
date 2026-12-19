@@ -55,6 +55,13 @@ const SOURCES = {
     url: "payload->>'url'", website: "payload#>>'{company,domain}'",
     h1b_yes: "(payload->>'sponsorship_status') IN ('offered', 'h1b_likely')",
   },
+  // tsenta: a company record on every hit. sizeBuckets uses LinkedIn's ranges ("2001-5000"); h1bSponsor
+  // is stated per company, so only a true counts as a yes (a false is not proof it never sponsors).
+  tsenta: {
+    url: "payload->>'url'", size: "payload#>>'{company,sizeBuckets,0}'",
+    website: "coalesce(payload#>>'{company,domain}', payload->>'companyWebsite')",
+    h1b_yes: "(payload#>>'{company,h1bSponsor}') = 'true'",
+  },
 };
 const FACT_COLS = ['size', 'headcount', 'industry', 'website', 'funding_total'];
 const wanted = (process.env.SOURCES || [...Object.keys(SOURCES), 'simplify'].join(',')).split(',').map((s) => s.trim());
