@@ -20,7 +20,8 @@
  * employers.domain only where it is empty or still the board's guess (domain_source 'board'), and
  * only with a host isEmployerHost accepts, as board-page-facts does.
  *
- * Env: APPLY, SOURCES (default all below), REUSE_CACHE (1: reuse each source's cached board rows),
+ * Env: APPLY, SOURCES (default all below), REUSE_CACHE (1: reuse each source's cached board rows;
+ *      auto: reuse unless the source was pulled since the cache was written),
  *      LOCAL_URL (staging), DATABASE_URL or ~/.fastapply-database-url (prod).
  */
 const fs = require('fs');
@@ -106,7 +107,14 @@ async function main() {
     // half an hour each, and REUSE_CACHE=1 lets a rerun after a fix skip the ones already read.
     const cacheFile = path.join(path.dirname(OUT), `cache-${src}.json`);
     let rows, newRows;
-    if (process.env.REUSE_CACHE === '1' && fs.existsSync(cacheFile)) {
+    // REUSE_CACHE=auto (the promote cycle): reuse a source's cache unless something was pulled from
+    // it after the cache was written, so a cycle only re-reads the sources that changed.
+    let reuse = process.env.REUSE_CACHE === '1' && fs.existsSync(cacheFile);
+    if (process.env.REUSE_CACHE === 'auto' && fs.existsSync(cacheFile)) {
+      const { rows: [m] } = await local.query('SELECT max(last_fetched_at) AS t FROM agg_raw WHERE source = $1', [src]);
+      reuse = !m.t || new Date(m.t) <= fs.statSync(cacheFile).mtime;
+    }
+    if (reuse) {
       ({ rows, newRows } = JSON.parse(fs.readFileSync(cacheFile, 'utf8')));
       console.log(`  ${src.padEnd(9)} (from cache ${cacheFile})`);
     } else {
