@@ -20,7 +20,8 @@
  * employers.domain only where it is empty or still the board's guess (domain_source 'board'), and
  * only with a host isEmployerHost accepts, as board-page-facts does.
  *
- * Env: APPLY, SOURCES (default all below), REUSE_CACHE (1: reuse each source's cached board rows),
+ * Env: APPLY, SOURCES (default all below), REUSE_CACHE (1: reuse each source's cached board rows;
+ *      auto: reuse unless the source was pulled since the cache was written),
  *      LOCAL_URL (staging), DATABASE_URL or ~/.fastapply-database-url (prod).
  */
 const fs = require('fs');
@@ -54,6 +55,13 @@ const SOURCES = {
   hirelayer: {
     url: "payload->>'url'", website: "payload#>>'{company,domain}'",
     h1b_yes: "(payload->>'sponsorship_status') IN ('offered', 'h1b_likely')",
+  },
+  // tsenta: a company record on every hit. sizeBuckets uses LinkedIn's ranges ("2001-5000"); h1bSponsor
+  // is stated per company, so only a true counts as a yes (a false is not proof it never sponsors).
+  tsenta: {
+    url: "payload->>'url'", size: "payload#>>'{company,sizeBuckets,0}'",
+    website: "coalesce(payload#>>'{company,domain}', payload->>'companyWebsite')",
+    h1b_yes: "(payload#>>'{company,h1bSponsor}') = 'true'",
   },
 };
 const FACT_COLS = ['size', 'headcount', 'industry', 'website', 'funding_total'];
@@ -99,7 +107,14 @@ async function main() {
     // half an hour each, and REUSE_CACHE=1 lets a rerun after a fix skip the ones already read.
     const cacheFile = path.join(path.dirname(OUT), `cache-${src}.json`);
     let rows, newRows;
-    if (process.env.REUSE_CACHE === '1' && fs.existsSync(cacheFile)) {
+    // REUSE_CACHE=auto (the promote cycle): reuse a source's cache unless something was pulled from
+    // it after the cache was written, so a cycle only re-reads the sources that changed.
+    let reuse = process.env.REUSE_CACHE === '1' && fs.existsSync(cacheFile);
+    if (process.env.REUSE_CACHE === 'auto' && fs.existsSync(cacheFile)) {
+      const { rows: [m] } = await local.query('SELECT max(last_fetched_at) AS t FROM agg_raw WHERE source = $1', [src]);
+      reuse = !m.t || new Date(m.t) <= fs.statSync(cacheFile).mtime;
+    }
+    if (reuse) {
       ({ rows, newRows } = JSON.parse(fs.readFileSync(cacheFile, 'utf8')));
       console.log(`  ${src.padEnd(9)} (from cache ${cacheFile})`);
     } else {

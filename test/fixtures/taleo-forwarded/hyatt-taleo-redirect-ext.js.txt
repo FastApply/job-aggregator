@@ -1,0 +1,40 @@
+// hyatt.taleo.net/careersection/theme/861761/1752683343000/en/theme/js/hyatt-taleo-redirect-ext.js, read 2026-12-21 (trimmed: header and the job detail / job apply routes)
+function redirectScript() {
+  window.redirectFileVersion = "2021-09-29-PROD-EXT";
+
+  //Redirect Base URL -- @@@lang@@ is replaced by the language setting
+  var redirectBaseUrl = 'https://careers.hyatt.com/@@@lang@@@/careers';
+
+  // Career section map containing the portal id and corresponding name
+  var careersectionMap = [{
+    {
+      title: 'Job Details',
+      regExPathname: /^\/?careersection\/.*\/jobdetail.ftl$/,
+      urlBuilder: function (pathname, searchParams) {
+        var section = pathname.match(/^\/?careersection\/(.*)\/jobdetail.ftl$/)[1];
+        var url = '/jobdetails/' + section + '/' + searchParams['job'];
+        if(Object.keys(searchParams).length > 1) {
+            url = url +'?';
+        }
+        Object.keys(searchParams).forEach(function(key) {
+            if(key !== 'job') {
+                url = url + key + '=' + searchParams[key] + '&';
+            }
+        });
+        return url;
+      }
+    },
+    {
+      title: 'Job Apply',
+      regExPathname: /^\/?careersection\/.*\/jobapply.ftl$/,
+      urlBuilder: function (pathname, searchParams) {
+        var section = pathname.match(/^\/?careersection\/(.*)\/jobapply.ftl$/)[1];
+        var job = searchParams['job'];
+        var redirectURL = (section && job) ? '/apply?section=' + section + '&job=' + job : '/';
+        if(searchParams['src'] && redirectURL !== '/') {
+            redirectURL = redirectURL + '&src=' + searchParams['src'];
+        }
+        return redirectURL;
+      }
+    },
+    {
