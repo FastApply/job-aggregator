@@ -81,8 +81,12 @@ const SANDBOX_FAMILIES = [
 // Paycor's own QA tenant "First Mid Bancshares", read 2026-12-18 (FA-288): 1,194 postings whose page
 // says "This is not a real job post" and hides Submit. A Paycor board is its 32-hex clientId, so no
 // name rule can see it. Keep it in step with KNOWN_SANDBOX_BOARDS in sandbox-job-board.util.ts.
+// Gem's own demo account "gem-smb", read 2026-12-21: five postings from 2025, two with no text and
+// one titled "Demo Job"; production showed three of them as live jobs under "Gem". (Gem's real
+// board is "gem".)
 const KNOWN_SANDBOX_SLUGS = new Set([
   'demorecruiting', 'cmsprep', 'jobvitemidmarket', 'oatstesting', '8a7883d07acff70f017ad01dafc00000',
+  'gemsmb',
 ]);
 
 // Vendor test hosts whose tenant name says nothing. A Workday implementation tenant lives on an

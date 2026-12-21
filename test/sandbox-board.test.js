@@ -221,6 +221,10 @@ test('Gem tenants are read from the posting URL; its demo tenants are sandboxes 
   assert.ok(sandboxMatch({ ats: 'gem', url: 'https://jobs.gem.com/oats-testing/am9icG9zdDp340t10YQP3swB0pTGfwMj' }));
   assert.ok(sandboxMatch({ ats: 'gem', url: 'https://jobs.gem.com/sandboxschonfeld-com/am9icG9zdDq9icysZCmRG_SerP7oTi6Z' }));
   assert.equal(sandboxMatch({ ats: 'gem', url: 'https://jobs.gem.com/retool/am9icG9zdDqk4ZpKCO0ylsdFNggW0Qv_' }), null);
+  // Gem's demo account (2026-12-21); its real board "gem" stays an employer.
+  assert.equal(sandboxSlugRule('gem-smb'), 'known:demo');
+  assert.ok(sandboxMatch({ ats: 'gem', url: 'https://jobs.gem.com/gem-smb/am9icG9zdDqujAedNxPfbMbux06l7tU' }));
+  assert.equal(sandboxMatch({ ats: 'gem', slug: 'gem' }), null);
   assert.equal(sandboxMatch({ ats: 'gem', url: 'https://jobs.gem.com/onetrust/7946574' }), null);
   assert.equal(sandboxSlugRule('sandboxvr'), null);
 });
