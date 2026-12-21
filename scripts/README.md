@@ -273,6 +273,15 @@ Run `retire:sandbox --apply` only once the guard is live on every crawler, or th
 the jobs live again. `check:sandbox` afterwards must report 0 live. Every retired row carries
 `removed_reason` starting `sandbox board (FA-053)`, which is also the undo key (see the script header).
 
+The same rule also refuses boards a name cannot give away, listed by hand in `sandbox-board.js`
+with what was read: Taleo staging copies (`known:staging-copy`: `stgsocgen`, `stgdaimler`, `stgkp`,
+`stgrossstores`, `stgtetratech`; since 2026-12-21 also any other Taleo tenant whose name starts with
+`stg`, `rule:taleo-staging`) and Taleo tenants whose own theme script forwards every job and
+apply page to the employer's app (`known:apply-forwarded`: `hyatt`, `burnsmcdonn`). The retire
+reason names the rule (`sandbox board (FA-053): known:apply-forwarded taleo/hyatt`), so either kind
+can be undone on its own:
+`UPDATE jobs SET removed_at = NULL, removed_reason = NULL WHERE removed_reason LIKE 'sandbox board (FA-053): known:apply-forwarded %';`
+
 ### Search index — `meili-init.js`, `meili-backfill.js`
 
 ```bash
