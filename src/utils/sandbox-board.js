@@ -84,9 +84,13 @@ const SANDBOX_FAMILIES = [
 // Gem's own demo account "gem-smb", read 2026-12-21: five postings from 2025, two with no text and
 // one titled "Demo Job"; production showed three of them as live jobs under "Gem". (Gem's real
 // board is "gem".)
+// Manatal's internal test accounts, read 2026-12-21: "manatal-tech-team-account-prod" (company
+// "Production"; 292 postings such as "100XXX Engineer", "AAAA", "Alpha Test" for invented clients)
+// and "testaccountconfidential" (Manatal names it "Manatal Test account"); 144 of their postings
+// were live in production. "testaccount..." is no whole-word "test".
 const KNOWN_SANDBOX_SLUGS = new Set([
   'demorecruiting', 'cmsprep', 'jobvitemidmarket', 'oatstesting', '8a7883d07acff70f017ad01dafc00000',
-  'gemsmb',
+  'gemsmb', 'manataltechteamaccountprod', 'testaccountconfidential',
 ]);
 
 // Vendor test hosts whose tenant name says nothing. A Workday implementation tenant lives on an

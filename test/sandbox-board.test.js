@@ -225,6 +225,11 @@ test('Gem tenants are read from the posting URL; its demo tenants are sandboxes 
   assert.equal(sandboxSlugRule('gem-smb'), 'known:demo');
   assert.ok(sandboxMatch({ ats: 'gem', url: 'https://jobs.gem.com/gem-smb/am9icG9zdDqujAedNxPfbMbux06l7tU' }));
   assert.equal(sandboxMatch({ ats: 'gem', slug: 'gem' }), null);
+  // Manatal's internal test accounts (2026-12-21); a real Manatal board stays an employer.
+  assert.equal(sandboxSlugRule('manatal-tech-team-account-prod'), 'known:demo');
+  assert.equal(sandboxSlugRule('testaccountconfidential'), 'known:demo');
+  assert.ok(sandboxMatch({ ats: 'manatal', slug: 'testaccountconfidential' }));
+  assert.equal(sandboxMatch({ ats: 'manatal', slug: 'mercor' }), null);
   assert.equal(sandboxMatch({ ats: 'gem', url: 'https://jobs.gem.com/onetrust/7946574' }), null);
   assert.equal(sandboxSlugRule('sandboxvr'), null);
 });
