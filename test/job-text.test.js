@@ -40,7 +40,7 @@ test('noTextSkip: which crawled postings are not stored', () => {
   const withText = { ...bare, description: '<p>Enter customer records accurately every day.</p>' };
   assert.equal(noTextSkip(withText, 'paycom', undefined), false, 'text is always stored');
   assert.equal(noTextSkip(bare, 'paycom', undefined), true, 'no fetcher: never gets text');
-  assert.equal(noTextSkip(bare, 'manatal', 'none'), true);
+  assert.equal(noTextSkip(bare, 'dayforce', 'none'), true);
   assert.equal(noTextSkip(bare, 'paycom', 'text'), false, 'the stored text is kept');
   assert.equal(noTextSkip(bare, 'oracle', undefined), false, 'the backfill fetches it later');
   assert.equal(noTextSkip(bare, 'Oracle', 'none'), false);

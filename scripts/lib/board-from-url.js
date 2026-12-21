@@ -73,6 +73,7 @@ function nordicBoard(link, hint = {}) {
 // Dayforce   jobs.dayforcehcm.com/[{locale}/]{namespace}/{board}/jobs/{id} -> slug namespace, or
 //            namespace/board when the board is not CANDIDATEPORTAL
 // Manatal    [www.]careers-page.com/{slug}/job/{hash}                     -> slug
+//            {slug}.careers-page.com/jobs/{uuid}  (subdomain board)        -> slug
 function dayforceManatalBoard(link) {
   let m = /^https?:\/\/jobs\.dayforcehcm\.com\/(?:[a-z]{2}-[A-Za-z]{2}\/)?([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)(?:\/|$|\?)/i.exec(link);
   if (m && !/^(api|_next|auth)$/i.test(m[1])) {
@@ -84,6 +85,11 @@ function dayforceManatalBoard(link) {
   if (m && !/^(api|static|media|assets|job|jobs)$/i.test(m[1])) {
     const s = m[1].toLowerCase();
     return { ats: 'manatal', slug: s, careerUrl: `https://www.careers-page.com/${s}`, domain: 'www.careers-page.com' };
+  }
+  m = /^https?:\/\/([a-z0-9][a-z0-9_-]*)\.careers-page\.com(?:\/|$|\?)/i.exec(link);
+  if (m && !/^(www|api|static|media|assets|app)$/i.test(m[1])) {
+    const s = m[1].toLowerCase();
+    return { ats: 'manatal', slug: s, careerUrl: `https://${s}.careers-page.com`, domain: `${s}.careers-page.com` };
   }
   return null;
 }
