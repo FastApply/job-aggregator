@@ -141,4 +141,15 @@ if [ "${LOGOS:-1}" = "1" ]; then
   done
 fi
 
+# Company facts (size, industry, H-1B sponsor, funding, website), AFTER promotion so the companies
+# this cycle created are covered. Fill-only, board to board, like the logos. REUSE_CACHE=auto
+# re-reads only the sources pulled since the last cycle. FACTS=0 skips the step.
+if [ "${FACTS:-1}" = "1" ]; then
+  FLOG="/tmp/promote-cycle-facts-$(date -u '+%Y%m%d-%H%M').log"
+  REUSE_CACHE=auto APPLY=1 node scripts/enrich-employers-from-boards.js >"$FLOG" 2>&1
+  say "--- company facts rc=$?  full log: $FLOG"
+  tr '\r' '\n' <"$FLOG" | grep -E "employers matched|  wrote |FATAL|rror" | head -12 \
+    | while IFS= read -r line; do [ -n "$line" ] && say "  $line"; done
+fi
+
 say "=== cycle end ==="
