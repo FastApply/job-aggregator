@@ -1,0 +1,26 @@
+// burnsmcdonn.taleo.net/careersection/theme/321462/1137308342501/en/theme/js/bm-prod-taleo-redirect.js, read 2026-12-21 (trimmed: header and the job apply route)
+function redirectScript() {
+  // Version and Date
+  window.redirectFileVersion = "2022-01-11-PROD";
+
+  //Redirect Base URL -- @@@lang@@ is replaced by the language setting
+  var redirectBaseUrl = 'https://apply.burnsmcd.com';
+  var careerSiteUrl = 'https://burnsmcd.jobs';
+  var search = '/jobs/?q=__JOB__';
+  // Career section map containing the portal id and corresponding name
+  var careersectionMap = [
+  },
+  {
+    title: 'Job Apply',
+    regExPathname: /^\/?careersection\/.*\/jobapply.ftl$/,
+    urlBuilder: function (pathname, searchParams) {
+      var section = pathname.match(/^\/?careersection\/(.*)\/jobapply.ftl$/)[1];
+      var job = searchParams['job'];
+      var redirectURL = (section && job) ? '/apply?section=' + section + '&job=' + job : '/';
+      if (searchParams['src'] && redirectURL !== '/') {
+        redirectURL = redirectURL + '&src=' + searchParams['src'];
+      }
+      return redirectURL;
+    }
+  },
+  {

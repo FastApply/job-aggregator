@@ -19,7 +19,7 @@
  * removed_at). Retire only after the guard is running on every crawler, or the next sync undoes
  * this. check-sandbox-postings.js afterwards is the proof.
  */
-const { sandboxMatch } = require('../utils/sandbox-board');
+const { sandboxMatch, STAGING_COPY_BOARDS, APPLY_FORWARDED_BOARDS } = require('../utils/sandbox-board');
 const { listCompanyMatches } = require('./sandbox-check');
 const { buildRetireSql, MAX_REASON } = require('../db/repositories/jobs-retire');
 
@@ -32,6 +32,12 @@ const COMPANY_JOBS_SQL = `
    WHERE company_id = $1::bigint AND removed_at IS NULL
    ORDER BY id`;
 
+// The listed Taleo tenants by host (`stgsocgen.taleo.net`), for the URL pre-filter: their names
+// carry no marker word. A `tas-` alias host contains the same text.
+const LISTED_HOST_TERMS = [...STAGING_COPY_BOARDS, ...APPLY_FORWARDED_BOARDS]
+  .filter((key) => key.startsWith('taleo:'))
+  .map((key) => `${key.slice('taleo:'.length)}\\.taleo\\.net`);
+
 // Every live job whose URL could name a sandbox board, in id order. The regex is only a cheap
 // pre-filter that keeps ~5M rows from crossing the wire; it is a superset of what the rule can
 // match, and sandboxMatch makes the real decision on each candidate.
@@ -41,7 +47,7 @@ const URL_SCAN_SQL = `
     JOIN companies c ON c.id = j.company_id
    WHERE j.removed_at IS NULL
      AND j.id > $1::bigint
-     AND j.url ~* '(sandbox|demo|test|impl-wd|-impl\\.myworkday|jobs2web)'
+     AND j.url ~* '(sandbox|demo|test|impl-wd|-impl\\.myworkday|jobs2web|${LISTED_HOST_TERMS.join('|')})'
    ORDER BY j.id
    LIMIT $2`;
 

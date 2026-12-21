@@ -114,6 +114,53 @@ const LEAD_FUNNEL_HOSTS = new Map([
 const isLeadFunnelBoard = (ats, slug) =>
   LEAD_FUNNEL_BOARDS.has(`${normalizeAts(ats)}:${String(slug || '').trim().toLowerCase()}`);
 
+// Oracle Taleo staging copies of a real employer's tenant: `stg<tenant>.taleo.net`. Each holds a
+// copy of the employer's postings taken some time ago, so an application there never reaches the
+// employer. Read 2026-12-21 with plain GETs (FastApply backend #1176 and #1185, Taleo failures loop):
+//   stgsocgen      its sign-in page codes the job PREMIUMSTAGING_260004BM; socgen says 260004BM.
+//   stgdaimler     every open job (MER0003SJV, MER000379J, MER0003SKK, MER0003SKG, MER0003SKN,
+//                  MER0003RUV, MER0003LQN) is "no longer available" under the same number on daimler.
+//   stgkp          jobs 1420048 and 1390688, the same against kp.
+//   stgrossstores  posts "IT Manager I" with the job number "VVten".
+//   stgtetratech   its portal-2 sitemap lists 932 jobs, 389 of them not on tetratech's; 20 of 20
+//                  sampled are gone on the employer's own site, 8 of 8 shared ones are open.
+// stgsocgen, stgdaimler, stgrossstores and stgtetratech also run Taleo build 2026PRD.1.7.13 while
+// the live tenants run 1.6.9 (Oracle's staged release). From 12-16 to 12-21 First Apply failed 197
+// times on stgsocgen and 22 on stgdaimler, and filed 2 applications on stgdaimler and 1 on
+// stgtetratech that no employer received. "stg" alone is not a marker: a real tenant may start with
+// it, so each is listed by name once read. Keep it in step with KNOWN_SANDBOX_BOARDS in
+// fastapply-backend/src/modules/automations/sandbox-job-board.util.ts.
+const STAGING_COPY_BOARDS = new Set([
+  'taleo:stgsocgen',
+  'taleo:stgdaimler',
+  'taleo:stgkp',
+  'taleo:stgrossstores',
+  'taleo:stgtetratech',
+]);
+
+// Taleo tenants whose own theme script forwards every page, the job page and the apply pages
+// included, to the employer's own application app, so no Taleo apply can happen there. Not demo
+// tenants: real employers, but their Taleo postings are not something this board can send anyone
+// to apply through. Read 2026-12-21 with plain GETs:
+//   hyatt        `hyatt-taleo-redirect-ext.js` sends jobdetail.ftl to
+//                careers.hyatt.com/<lang>/careers/jobdetails/<section>/<job> and jobapply.ftl /
+//                application.jss to its /apply. 61 First Apply failures 12-16..21 (backend #1176).
+//   burnsmcdonn  `bm-prod-taleo-redirect.js` sends job pages to burnsmcd.jobs and every apply page to
+//                apply.burnsmcd.com (backend #1187).
+// The `tas-` alias of a tenant (tas-hyatt) is the same tenant (board-merge.js boardKey).
+const APPLY_FORWARDED_BOARDS = new Set(['taleo:hyatt', 'taleo:burnsmcdonn']);
+
+/** 'known:staging-copy' or 'known:apply-forwarded' for a listed (ats, slug), else null. */
+function listedBoardRule(ats, slug) {
+  const kind = normalizeAts(ats);
+  let name = String(slug || '').trim().toLowerCase();
+  if (kind === 'taleo') name = name.replace(/^tas-/, '');
+  const key = `${kind}:${name}`;
+  if (STAGING_COPY_BOARDS.has(key)) return 'known:staging-copy';
+  if (APPLY_FORWARDED_BOARDS.has(key)) return 'known:apply-forwarded';
+  return null;
+}
+
 /** The vendor test host (or marketplace lead-funnel domain) a URL is on, or null. */
 function sandboxHostMatch(rawUrl) {
   if (!rawUrl) return null;
@@ -250,6 +297,8 @@ function sandboxMatch({ ats, slug, careerUrl, url } = {}, opts) {
   // shard is not, so a name rule on it would flag real employers.
   if (slug && SUPPORTED_ATS.has(kind) && !SHARD_SLUG_ATS.has(kind)) {
     if (isLeadFunnelBoard(kind, slug)) return { ats: kind, slug: String(slug), via: 'slug', rule: 'known:lead-funnel' };
+    const listed = listedBoardRule(kind, slug);
+    if (listed) return { ats: kind, slug: String(slug), via: 'slug', rule: listed };
     const rule = sandboxSlugRule(slug, opts);
     if (rule) return { ats: kind, slug: String(slug), via: 'slug', rule };
   }
@@ -259,6 +308,8 @@ function sandboxMatch({ ats, slug, careerUrl, url } = {}, opts) {
     const board = boardFromUrl(u);
     if (!board) continue;
     if (isLeadFunnelBoard(board.ats, board.slug)) return { ats: board.ats, slug: board.slug, via, rule: 'known:lead-funnel' };
+    const listed = listedBoardRule(board.ats, board.slug);
+    if (listed) return { ats: board.ats, slug: board.slug, via, rule: listed };
     const rule = sandboxSlugRule(board.slug, opts);
     if (rule) return { ats: board.ats, slug: board.slug, via, rule };
   }
@@ -270,4 +321,5 @@ const isSandboxPosting = (posting, opts) => sandboxMatch(posting, opts) !== null
 module.exports = {
   sandboxSlugRule, isSandboxSlug, boardFromUrl, sandboxMatch, isSandboxPosting, sandboxHostMatch,
   ALLOWED_BOARDS, WHOLE_OR_SUFFIX, WHOLE_DELIMITED_ONLY, LEAD_FUNNEL_BOARDS, LEAD_FUNNEL_HOSTS,
+  STAGING_COPY_BOARDS, APPLY_FORWARDED_BOARDS, listedBoardRule,
 };
