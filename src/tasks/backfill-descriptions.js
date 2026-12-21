@@ -99,6 +99,9 @@ const ATS_CONFIG = {
   factorial:       { batchSize: 40, concurrency: 1 },
   // 2026-12-15. Onlyfy reads 300 postings' text a crawl; robots.txt asks for 1 request a second.
   onlyfy:          { batchSize: 40, concurrency: 1 },
+  // 2026-12-21. Manatal subdomain boards ({slug}.careers-page.com) read 50 postings' text a crawl;
+  // API boards carry their text in the list, so their URLs answer SKIP without a request.
+  manatal:         { batchSize: 40, concurrency: 1 },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
   // that runs longest. Concurrency stays modest deliberately: the work is a courtesy scrape of
   // someone else's site, and measured throughput was already ~40 pages/min at 4.
@@ -1405,6 +1408,7 @@ async function fetchDescription(job) {
     case 'gupy':
     case 'factorial':
     case 'onlyfy':
+    case 'manatal':
       description = await require('../adapters').getAdapter(job.ats).fetchDescription(job.url); break;
   }
 
