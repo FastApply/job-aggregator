@@ -275,7 +275,8 @@ the jobs live again. `check:sandbox` afterwards must report 0 live. Every retire
 
 The same rule also refuses boards a name cannot give away, listed by hand in `sandbox-board.js`
 with what was read: Taleo staging copies (`known:staging-copy`: `stgsocgen`, `stgdaimler`, `stgkp`,
-`stgrossstores`, `stgtetratech`) and Taleo tenants whose own theme script forwards every job and
+`stgrossstores`, `stgtetratech`; since 2026-12-21 also any other Taleo tenant whose name starts with
+`stg`, `rule:taleo-staging`) and Taleo tenants whose own theme script forwards every job and
 apply page to the employer's app (`known:apply-forwarded`: `hyatt`, `burnsmcdonn`). The retire
 reason names the rule (`sandbox board (FA-053): known:apply-forwarded taleo/hyatt`), so either kind
 can be undone on its own:

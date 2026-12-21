@@ -39,7 +39,9 @@ const REAL = [
   ['kp', 'https://kp.taleo.net/careersection/kp_externalcareers/jobdetail.ftl?job=1420048&lang=en'],
   ['tetratech', 'https://tetratech.taleo.net/careersection/2/jobdetail.ftl?job=10500004181&lang=en'],
   ['uhg', 'https://uhg.taleo.net/careersection/10000/jobdetail.ftl?job=2287263&lang=en'],
-  ['stgeorges', 'https://stgeorges.taleo.net/careersection/ex/jobdetail.ftl?job=1&lang=en'],
+  // Only CONTAINS "stg": not a staging copy (owner, 2026-12-21: the rule is the name's start).
+  ['westgate', 'https://westgate.taleo.net/careersection/ex/jobdetail.ftl?job=1&lang=en'],
+  ['hrstgroup', 'https://hrstgroup.taleo.net/careersection/2/jobdetail.ftl?job=1&lang=en'],
 ];
 
 test('the five staging copies are refused by slug and by posting URL', () => {
@@ -64,13 +66,28 @@ test('Hyatt and Burns & McDonnell are refused as apply-forwarded, their tas- ali
     'known:apply-forwarded');
 });
 
-test('the live tenants, and a tenant that only starts with "stg", stay on the board', () => {
+test('the live tenants, and tenants whose name only contains "stg", stay on the board', () => {
   for (const [slug, url] of REAL) {
     assert.equal(sandboxMatch({ ats: 'taleo', slug, careerUrl: `https://${slug}.taleo.net`, url }), null, slug);
   }
   // Listed by (ats, tenant): the same name on another ATS is another board.
   assert.equal(listedBoardRule('greenhouse', 'hyatt'), null);
   assert.equal(listedBoardRule('workday', 'stgsocgen'), null);
+});
+
+test('any other Taleo tenant whose name starts with "stg" is staging by rule (owner, 2026-12-21)', () => {
+  // stgmassanf is on the board (scripts/import-ats-companies.sql); stgeorges does not resolve.
+  for (const slug of ['stgmassanf', 'stgeorges', 'STGNewTenant', 'tas-stgmassanf']) {
+    assert.equal(listedBoardRule('taleo', slug), 'rule:taleo-staging', slug);
+    assert.equal(sandboxMatch({ ats: 'taleo', slug }).rule, 'rule:taleo-staging', slug);
+  }
+  const url = 'https://stgmassanf.taleo.net/careersection/2/jobdetail.ftl?job=1&lang=en';
+  assert.deepEqual(sandboxMatch({ ats: 'simplify', slug: 'x', url }),
+    { ats: 'taleo', slug: 'stgmassanf', via: 'url', rule: 'rule:taleo-staging' });
+  // Only Taleo: another ATS's board that starts with "stg" is not touched by this rule.
+  assert.equal(listedBoardRule('greenhouse', 'stgpartners'), null);
+  // The hand-read ones keep their own rule name: the list is the record.
+  assert.equal(listedBoardRule('taleo', 'stgsocgen'), 'known:staging-copy');
 });
 
 test("each forwarded tenant's saved theme script sends job and apply pages off Taleo", () => {
@@ -147,6 +164,8 @@ test('the retire script finds their stored postings, by company and by feed URL'
   const { query, prefilter } = fakeDb({ companies, jobs });
   for (const [, url] of [...STAGING, ...FORWARDED]) assert.match(url, prefilter);
   assert.match('https://tas-hyatt.taleo.net/careersection/10780/jobdetail.ftl?job=1', prefilter);
+  assert.match('https://stgmassanf.taleo.net/careersection/2/jobdetail.ftl?job=1', prefilter);
+  assert.doesNotMatch('https://westgate.taleo.net/careersection/2/jobdetail.ftl?job=1', prefilter);
 
   const plan = await planRetirement({ query });
   const byBoard = Object.fromEntries(plan.boards.map((b) => [b.slug, b.ids]));

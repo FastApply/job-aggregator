@@ -36,7 +36,9 @@ const COMPANY_JOBS_SQL = `
 // carry no marker word. A `tas-` alias host contains the same text.
 const LISTED_HOST_TERMS = [...STAGING_COPY_BOARDS, ...APPLY_FORWARDED_BOARDS]
   .filter((key) => key.startsWith('taleo:'))
-  .map((key) => `${key.slice('taleo:'.length)}\\.taleo\\.net`);
+  .map((key) => `${key.slice('taleo:'.length)}\\.taleo\\.net`)
+  // Any stg* Taleo tenant (rule:taleo-staging): the host's first label, after an optional tas-.
+  .concat(['//(tas-)?stg[a-z0-9-]*\\.taleo\\.net']);
 
 // Every live job whose URL could name a sandbox board, in id order. The regex is only a cheap
 // pre-filter that keeps ~5M rows from crossing the wire; it is a superset of what the rule can

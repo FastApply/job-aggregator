@@ -127,8 +127,8 @@ const isLeadFunnelBoard = (ats, slug) =>
 // stgsocgen, stgdaimler, stgrossstores and stgtetratech also run Taleo build 2026PRD.1.7.13 while
 // the live tenants run 1.6.9 (Oracle's staged release). From 12-16 to 12-21 First Apply failed 197
 // times on stgsocgen and 22 on stgdaimler, and filed 2 applications on stgdaimler and 1 on
-// stgtetratech that no employer received. "stg" alone is not a marker: a real tenant may start with
-// it, so each is listed by name once read. Keep it in step with KNOWN_SANDBOX_BOARDS in
+// stgtetratech that no employer received. Since 2026-12-21 any stg* Taleo tenant is refused by rule
+// (listedBoardRule); the list stays as the record of what was read. Keep it in step with KNOWN_SANDBOX_BOARDS in
 // fastapply-backend/src/modules/automations/sandbox-job-board.util.ts.
 const STAGING_COPY_BOARDS = new Set([
   'taleo:stgsocgen',
@@ -150,7 +150,7 @@ const STAGING_COPY_BOARDS = new Set([
 // The `tas-` alias of a tenant (tas-hyatt) is the same tenant (board-merge.js boardKey).
 const APPLY_FORWARDED_BOARDS = new Set(['taleo:hyatt', 'taleo:burnsmcdonn']);
 
-/** 'known:staging-copy' or 'known:apply-forwarded' for a listed (ats, slug), else null. */
+/** 'known:staging-copy', 'known:apply-forwarded' or 'rule:taleo-staging' for (ats, slug), else null. */
 function listedBoardRule(ats, slug) {
   const kind = normalizeAts(ats);
   let name = String(slug || '').trim().toLowerCase();
@@ -158,6 +158,11 @@ function listedBoardRule(ats, slug) {
   const key = `${kind}:${name}`;
   if (STAGING_COPY_BOARDS.has(key)) return 'known:staging-copy';
   if (APPLY_FORWARDED_BOARDS.has(key)) return 'known:apply-forwarded';
+  // Owner, 2026-12-21: every Taleo tenant whose name STARTS with "stg" is a staging copy, by rule.
+  // Every one read so far was (the list above, and stgmassanf in scripts/import-ats-companies.sql).
+  // A name that only contains "stg" (westgate) is not. Keep in step with isTaleoStagingTenant in
+  // fastapply-backend/src/modules/automations/sandbox-job-board.util.ts.
+  if (kind === 'taleo' && name.startsWith('stg')) return 'rule:taleo-staging';
   return null;
 }
 
