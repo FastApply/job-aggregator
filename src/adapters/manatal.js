@@ -37,7 +37,9 @@ const MAX_PAGES = 250; // 5,000 jobs
 const MIN_GAP_MS = Number(process.env.MANATAL_GAP_MS || 1000);
 const BLOCKED_WAIT_MS = 90 * 1000;
 // The shared queue makes a big board slow (5,000 jobs = 250 pages), so the crawler gets a longer limit.
-const fetchTimeoutMs = 30 * 60 * 1000;
+// 60 minutes: lingonova's subdomain list (4,291 jobs, ~215 pages) took 2,861s on 2026-12-22, 29
+// Cloudflare holds of 90s included.
+const fetchTimeoutMs = 60 * 60 * 1000;
 const SUB_MAX_DETAILS = Number(process.env.MANATAL_SUB_MAX_DETAILS || 0);
 const { decodeEntities } = require('./html-entities');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
