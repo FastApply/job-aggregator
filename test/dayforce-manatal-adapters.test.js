@@ -110,3 +110,29 @@ test('manatal: fetchDescription only fetches subdomain posting URLs', async () =
   assert.equal(await manatal.fetchDescription('https://www.careers-page.com/jobs/5732e40b-44f5-48a6-84f1-294d106b62b3'), 'SKIP');
   assert.equal(await manatal.fetchDescription('not a url'), 'SKIP');
 });
+
+test('manatal subdomain: the board logo comes off the list page', () => {
+  const hdr = '<a href="/"><img src="https://d3neddlj774jsy.cloudfront.net/media/clients/126873/career_page/logos/d7361467.png" alt="Company Logo" class="logo"/></a>';
+  assert.equal(manatal.listLogo(hdr + SUB_LIST_A), 'https://d3neddlj774jsy.cloudfront.net/media/clients/126873/career_page/logos/d7361467.png');
+  assert.equal(manatal.listLogo('<img src="/static/x.png" alt="Company Logo" class="logo"/>'), null);
+  assert.equal(manatal.listLogo(SUB_LIST_B), null);
+});
+
+test('manatal subdomain: a crawl reads list pages only and leaves the text to the backfill', async (t) => {
+  const asked = [];
+  const logo = '<img src="https://d3neddlj774jsy.cloudfront.net/logo.png" alt="Company Logo" class="logo"/>';
+  t.mock.method(global, 'fetch', async (url) => {
+    asked.push(String(url));
+    const html = /\?page=1$/.test(url) ? logo + SUB_LIST_A : '<html></html>';
+    return { status: 200, text: async () => html };
+  });
+  const { jobs, meta } = await manatal.fetchSubdomainJobs('cnsgroup');
+  assert.deepEqual(asked, ['https://cnsgroup.careers-page.com/?page=1', 'https://cnsgroup.careers-page.com/?page=2']);
+  assert.ok(jobs.length > 0);
+  for (const j of jobs) {
+    assert.equal(j.description, null);
+    assert.match(j.url, /^https:\/\/cnsgroup\.careers-page\.com\/jobs\/[0-9a-f-]{36}$/);
+  }
+  assert.equal(meta.logoUrl, 'https://d3neddlj774jsy.cloudfront.net/logo.png');
+  assert.equal(meta.subdomain, true);
+});

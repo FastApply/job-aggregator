@@ -22,17 +22,25 @@
 // Unknown subdomain -> 404. These pages sit behind Cloudflare, which answers a bot challenge (429,
 // cf-mitigated: challenge) to about 1 request in 13 at any pace (2026-12-21). The reader does not try
 // to get past it: it backs off BLOCKED_WAIT_MS and carries on, on a queue of its own (subQueue) so the
-// back-offs never hold up the API boards. A crawl reads the posting page of the first SUB_MAX_DETAILS
-// jobs only (one request each); the description backfill fetches the rest once (fetchDescription), as
-// on CareerPlug.
+// back-offs never hold up the API boards.
+// A crawl reads the list pages only; the description backfill fetches each posting page once
+// (fetchDescription), as on CareerPlug. Reading posting pages in the crawl (it read the first 50 per
+// board until 2026-12-22) ran big boards past fetchTimeoutMs: every subdomain board in the process
+// shares subQueue, each challenge holds it 90s, and the backfill's later fetch was needed anyway for
+// the rest. What the crawl no longer gets from a posting page: datePosted (lists are newest first, so
+// these are the newest postings and first_seen_at stands in), employment type and salary (the
+// enrichment lane reads them from the text), and the company name (set when the board is added).
+// The logo is on the list page. MANATAL_SUB_MAX_DETAILS=N reads the first N posting pages again.
 const BASE = 'https://www.careers-page.com';
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0 Safari/537.36';
 const MAX_PAGES = 250; // 5,000 jobs
 const MIN_GAP_MS = Number(process.env.MANATAL_GAP_MS || 1000);
 const BLOCKED_WAIT_MS = 90 * 1000;
 // The shared queue makes a big board slow (5,000 jobs = 250 pages), so the crawler gets a longer limit.
-const fetchTimeoutMs = 30 * 60 * 1000;
-const SUB_MAX_DETAILS = Number(process.env.MANATAL_SUB_MAX_DETAILS || 50);
+// 60 minutes: lingonova's subdomain list (4,291 jobs, ~215 pages) took 2,861s on 2026-12-22, 29
+// Cloudflare holds of 90s included.
+const fetchTimeoutMs = 60 * 60 * 1000;
+const SUB_MAX_DETAILS = Number(process.env.MANATAL_SUB_MAX_DETAILS || 0);
 const { decodeEntities } = require('./html-entities');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -152,6 +160,17 @@ function pageDescription(html) {
   return inner || null;
 }
 
+/** The board's logo off a list page: <img ... alt="Company Logo" class="logo"/> (both templates). */
+function listLogo(html) {
+  for (const m of String(html || '').matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0];
+    if (!/\salt="Company Logo"/i.test(tag) && !/\sclass="[^"]*\blogo\b[^"]*"/i.test(tag)) continue;
+    const src = attr(tag, 'src');
+    if (src && /^https:\/\//.test(src)) return src;
+  }
+  return null;
+}
+
 /** "Risk Operations Associate | Mamo" -> "Mamo". */
 function pageCompany(html) {
   const m = /<title[^>]*>([^<]*)<\/title>/i.exec(String(html || ''));
@@ -213,10 +232,12 @@ async function fetchSubdomainJobs(slug) {
   const rows = [];
   const seen = new Set();
   let capped = false;
+  let listLogoUrl = null;
   for (let page = 1; ; page++) {
     const r = await getPage(`${base}/?page=${page}`);
     if (r.status === 404 && page === 1) throw new Error('Manatal HTTP 404 (not found)');
     if (r.status !== 200) throw new Error(`Manatal HTTP ${r.status} (retry)`);
+    if (page === 1) listLogoUrl = listLogo(r.html);
     const got = parseSubList(r.html).filter((x) => !seen.has(x.id));
     for (const x of got) { seen.add(x.id); rows.push(x); }
     if (!got.length) break;
@@ -224,7 +245,7 @@ async function fetchSubdomainJobs(slug) {
   }
   const jobs = [];
   let companyName = null;
-  let logoUrl = null;
+  let logoUrl = listLogoUrl;
   for (let i = 0; i < rows.length; i++) {
     let p = null;
     let pageHtml = null;
@@ -319,4 +340,4 @@ async function fetchJobs(rawSlug) {
   return { jobs, meta: { companyName: (company.name || '').trim() || null, logoUrl: company.logo || null, capped } };
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, toSubJob, parseSubList, parsePosting, pageDescription, pageCompany, locationOf, slugOf, fetchTimeoutMs };
+module.exports = { fetchJobs, fetchDescription, fetchSubdomainJobs, toJob, toSubJob, parseSubList, listLogo, parsePosting, pageDescription, pageCompany, locationOf, slugOf, fetchTimeoutMs };
