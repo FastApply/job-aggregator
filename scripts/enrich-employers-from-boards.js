@@ -29,6 +29,7 @@ const path = require('path');
 const { Pool } = require('pg');
 const { ATS_CASE, SLUG_CASE } = require('./map-aggregators-local');
 const { boardFromUrl, HOST_SQL_REGEX } = require('../src/utils/new-ats-urls');
+const { boardOnParsedPlatform, PARSED_HOST_SQL_REGEX } = require('./lib/board-from-url');
 const { isEmployerHost } = require('../src/enrich/board-page');
 const facts = require('../src/utils/company-facts');
 const { makePool } = require('./logo-review/lib');
@@ -61,10 +62,15 @@ const SOURCES = {
   tsenta: {
     url: "payload->>'url'", size: "payload#>>'{company,sizeBuckets,0}'",
     website: "coalesce(payload#>>'{company,domain}', payload->>'companyWebsite')",
+    // company.stage: seed, series_b, public, ... (company-facts.js tsentaFundingStage). company.segment
+    // looks like an industry but is a company TYPE (public_company, mid_size), so it is not read.
+    funding_stage: "payload#>>'{company,stage}'",
     h1b_yes: "(payload#>>'{company,h1bSponsor}') = 'true'",
   },
+  // TrueUp (pulled until its account was suspended 2026-12; 385k postings kept): the employer's domain.
+  trueup: { url: "payload->>'url'", website: "payload->>'normalized_domain'" },
 };
-const FACT_COLS = ['size', 'headcount', 'industry', 'website', 'funding_total'];
+const FACT_COLS = ['size', 'headcount', 'industry', 'website', 'funding_stage', 'funding_total'];
 const wanted = (process.env.SOURCES || [...Object.keys(SOURCES), 'simplify'].join(',')).split(',').map((s) => s.trim());
 
 /**
@@ -105,8 +111,10 @@ async function main() {
     const t = Date.now();
     // A source's per-board rows are cached (data/company-facts/cache-<source>.json): the big sources take
     // half an hour each, and REUSE_CACHE=1 lets a rerun after a fix skip the ones already read.
-    const cacheFile = path.join(path.dirname(OUT), `cache-${src}.json`);
-    let rows, newRows;
+    // v2 (2026-12-23): rows carry funding_stage and the parsed platforms' rows (parsedRows), so a v1
+    // cache, which has neither, is never reused.
+    const cacheFile = path.join(path.dirname(OUT), `cache-v2-${src}.json`);
+    let rows, newRows, parsedRows;
     // REUSE_CACHE=auto (the promote cycle): reuse a source's cache unless something was pulled from
     // it after the cache was written, so a cycle only re-reads the sources that changed.
     let reuse = process.env.REUSE_CACHE === '1' && fs.existsSync(cacheFile);
@@ -115,20 +123,22 @@ async function main() {
       reuse = !m.t || new Date(m.t) <= fs.statSync(cacheFile).mtime;
     }
     if (reuse) {
-      ({ rows, newRows } = JSON.parse(fs.readFileSync(cacheFile, 'utf8')));
+      ({ rows, newRows, parsedRows } = JSON.parse(fs.readFileSync(cacheFile, 'utf8')));
       console.log(`  ${src.padEnd(9)} (from cache ${cacheFile})`);
     } else {
       ({ rows } = await local.query(boardSql(src)));
       ({ rows: newRows } = await local.query(boardSql(src, { newPlatforms: true }), [HOST_SQL_REGEX]));
+      ({ rows: parsedRows } = await local.query(boardSql(src, { newPlatforms: true }), [PARSED_HOST_SQL_REGEX]));
       fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-      fs.writeFileSync(cacheFile, JSON.stringify({ rows, newRows }));
+      fs.writeFileSync(cacheFile, JSON.stringify({ rows, newRows, parsedRows }));
     }
     let boards = 0;
     for (const r of rows) { add(byBoard, `${r.ats}|${String(r.slug).toLowerCase()}`, { source: src, ...r }); boards++; }
     // A 2026-12-08 platform: the URL parser names the board; postings of one board are summed here.
     const perBoard = new Map();
-    for (const r of newRows) {
-      const b = boardFromUrl(r.url);
+    // Paycom, BrassRing, ReachMee, Avature, ...: scripts/lib/board-from-url.js names those boards.
+    const urlRows = [...newRows.map((r) => [r, boardFromUrl(r.url)]), ...(parsedRows || []).map((r) => [r, boardOnParsedPlatform(r.url)])];
+    for (const [r, b] of urlRows) {
       if (!b) continue;
       const k = `${b.ats}|${b.slug.toLowerCase()}`;
       const cur = perBoard.get(k);
@@ -182,7 +192,7 @@ async function main() {
       push('size_bucket', facts.sizeBucket(r.size));
       push('headcount', r.source === 'resumly' ? facts.headcount(r.headcount) : r.source === 'sprout' ? facts.headcount(r.headcount, { bucketFloorsAreNotCounts: true }) : null);
       push('industry', facts.industry(r.industry, r.source === 'sprout' ? linkedInIndustries : null));
-      push('funding_stage', facts.fundingStage(r.funding_stage));
+      push('funding_stage', r.source === 'tsenta' ? facts.tsentaFundingStage(r.funding_stage) : facts.fundingStage(r.funding_stage));
       push('funding_total_usd', facts.fundingTotal(r.funding_total));
       const host = facts.websiteHost(r.website);
       push('domain', host && isEmployerHost(host) ? host : null);

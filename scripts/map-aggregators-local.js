@@ -35,6 +35,7 @@ const { realCompanyNameSql } = require('../src/utils/aggregator-fields');
 const { SUPPORTED_ATS } = require('../src/utils/supported-ats');
 const { boardFromUrl, HOST_SQL_REGEX } = require('../src/utils/new-ats-urls');
 const { scaleJobsBoard } = require('../src/utils/scalejobs-board');
+const { boardOnParsedPlatform, PARSED_HOST_SQL_REGEX } = require('./lib/board-from-url');
 
 const DB = process.env.DB || 'postgres://codev@localhost:5432/jobs_local';
 {
@@ -269,6 +270,34 @@ async function mapNewPlatforms() {
 }
 
 /**
+ * Rows on the platforms scripts/lib/board-from-url.js names but the rules above file under 'direct':
+ * Paycom, BrassRing, ReachMee, Varbi, Manatal subdomain boards, Avature, Eightfold, Gem, Kula,
+ * SilkRoad (2026-12-23: ~2,200 boards prod did not have, BrassRing alone 71k postings). The parser
+ * is the one discovery used to create those platforms' existing companies, so slugs line up with
+ * prod. A ReachMee legacy slug is the board's list URL and stays as written (its validator and path
+ * are read case-sensitively); promote-missing-to-prod.js matches it on customer + site.
+ */
+async function mapParsedPlatforms() {
+  const { rows } = await q(`SELECT url, max(company_name) AS company_name FROM agg_mapped
+                             WHERE ats = 'direct' AND ats_override IS NULL AND host ~ $1 GROUP BY url`, [PARSED_HOST_SQL_REGEX]);
+  const hits = [];
+  for (const { url, company_name: company } of rows) {
+    const b = boardOnParsedPlatform(url, { company });
+    if (!b) continue;
+    const slug = b.slug.toLowerCase();
+    hits.push([url, b.ats, slug, b.careerUrl, b.ats === 'reachmee' ? b.slug : slug]);
+  }
+  for (let i = 0; i < hits.length; i += 5000) {
+    const part = hits.slice(i, i + 5000);
+    await q(`INSERT INTO agg_newats (url, ats, slug, career_url, board_slug)
+             SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) ON CONFLICT (url) DO NOTHING`,
+      [part.map((h) => h[0]), part.map((h) => h[1]), part.map((h) => h[2]), part.map((h) => h[3]), part.map((h) => h[4])]);
+  }
+  const up = await q(`UPDATE agg_mapped m SET ats = x.ats, slug = x.slug FROM agg_newats x WHERE m.url = x.url AND m.ats = 'direct'`);
+  console.log(`  parsed platforms: ${n(rows.length)} candidate URLs, ${n(up.rowCount)} rows re-pointed to ${n(new Set(hits.map((h) => h[1] + '/' + h[2])).size)} boards`);
+}
+
+/**
  * scale.jobs rows: each externalId names its board ("ext:ashby___sentradel___<job id>"), while the
  * URL is a hiringcafe.com redirect the rules above file under 'direct'. Translated once per board
  * (src/utils/scalejobs-board.js); a row it cannot place stays 'direct' and the gate drops it. The
@@ -321,6 +350,7 @@ async function main() {
     SELECT b.*, coalesce(ats_override, ${ATS_CASE}) AS ats, NULL::text AS slug FROM b`);
   await q(`UPDATE agg_mapped SET slug = coalesce(slug_override, ${SLUG_CASE}) WHERE ats IS NOT NULL`);
   await mapNewPlatforms();
+  await mapParsedPlatforms();
   await mapScaleJobs();
   if (STALE_MONTHS > 0) {
     await q(`DELETE FROM agg_mapped WHERE posted_at IS NOT NULL AND posted_at < now() - interval '${STALE_MONTHS} months'`);
@@ -356,7 +386,11 @@ async function main() {
       SELECT ats, slug, (array_agg(company_name ORDER BY length(coalesce(company_name,'')) DESC)
                            FILTER (WHERE ${realCompanyNameSql('company_name')}))[1] AS name
         FROM agg_mapped GROUP BY ats, slug),
-    n AS (SELECT b.*, coalesce(${CAREER_CASE}, (SELECT x.career_url FROM agg_newats x WHERE x.ats = b.ats AND x.slug = b.slug LIMIT 1)) AS career_url FROM b
+    -- Manatal: the URL parser's career URL first, since a subdomain board lives at
+    -- {slug}.careers-page.com, not CAREER_CASE's www.careers-page.com/{slug}. Elsewhere CAREER_CASE wins.
+    n AS (SELECT b.*, CASE WHEN ats = 'manatal'
+                           THEN coalesce((SELECT x.career_url FROM agg_newats x WHERE x.ats = b.ats AND x.slug = b.slug LIMIT 1), ${CAREER_CASE})
+                           ELSE coalesce(${CAREER_CASE}, (SELECT x.career_url FROM agg_newats x WHERE x.ats = b.ats AND x.slug = b.slug LIMIT 1)) END AS career_url FROM b
            WHERE NOT EXISTS (SELECT 1 FROM companies c WHERE c.ats = b.ats AND lower(c.ats_slug) = b.slug))
     INSERT INTO companies (company_name, domain, ats, ats_slug, career_url, status, origin, last_synced_at, created_at, updated_at)
     SELECT coalesce(name, slug), split_part(regexp_replace(career_url,'^https?://',''),'/',1), ats,

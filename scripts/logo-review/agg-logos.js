@@ -156,6 +156,31 @@ async function alive(url) {
       console.log(`  + ${agg.size.toLocaleString()} from ${s} (board parsed from the posting URL)`);
     }
   }
+  // The SQL sources' postings on platforms BOARD_SQL has no rule for (Paycom, BrassRing, ReachMee,
+  // Avature, Manatal subdomains, ...): the same URL parser map-aggregators-local.js uses names them.
+  if (SOURCES.length) {
+    const { boardOnParsedPlatform, PARSED_HOST_SQL_REGEX } = require('../lib/board-from-url');
+    for (const s of SOURCES) {
+      const [u, l, prio] = LOGO_SOURCES[s];
+      const { rows: raw } = await local.query(
+        `SELECT url, logo, count(*)::int AS n FROM (
+           SELECT ${u} AS url, ${l} AS logo FROM agg_raw WHERE source = $1) r
+          WHERE url ~ '^https?://' AND logo ~ '^https?://'
+            AND lower(split_part(regexp_replace(url,'^https?://(www\\.)?','','i'),'/',1)) ~ $2
+          GROUP BY 1, 2`, [s, PARSED_HOST_SQL_REGEX]);
+      const agg = new Map();
+      for (const r of raw) {
+        const b = boardOnParsedPlatform(r.url);
+        if (!b) continue;
+        const k = `${b.ats}|${b.slug.toLowerCase()}|${r.logo}`;
+        const cur = agg.get(k) || { ats: b.ats, slug: b.slug.toLowerCase(), logo: r.logo, source: s, prio, n: 0 };
+        cur.n += r.n;
+        agg.set(k, cur);
+      }
+      if (agg.size) cand.push(...agg.values());
+      console.log(`  + ${agg.size.toLocaleString()} from ${s} on parsed platforms`);
+    }
+  }
   console.log(`  ${cand.length.toLocaleString()} (board, logo) pairs`);
 
   // 2. Refuse junk, then placeholders (one image on many boards).

@@ -101,6 +101,13 @@ function enterpriseBoard(link) {
     const k = m[1].toLowerCase();
     return { ats: 'paycom', slug: k, careerUrl: `https://www.paycomonline.net/v4/ats/web.php/portal/${k}/career-page`, domain: 'www.paycomonline.net' };
   }
+  // The older job-detail link (.../jobs/ViewJobDetails?job=545638&clientkey=<key>) carries the same
+  // 32-hex key as the portal path: 4,389 of 5,364 such keys in the boards matched a prod board, 2026-12-23.
+  m = /^https?:\/\/(?:www\.)?paycomonline\.(?:net|com)\/v4\/ats\/.*[?&]clientkey=([0-9a-f]{32})(?:[&#]|$)/i.exec(link);
+  if (m) {
+    const k = m[1].toLowerCase();
+    return { ats: 'paycom', slug: k, careerUrl: `https://www.paycomonline.net/v4/ats/web.php/portal/${k}/career-page`, domain: 'www.paycomonline.net' };
+  }
   m = /^https?:\/\/([a-z0-9][a-z0-9-]*)\.eightfold\.ai(?:\/|$|\?)/i.exec(link);
   if (m && !/^(www|api|static|help|docs)$/i.test(m[1]) && !/sandbox|uat/i.test(m[1])) {
     const t = m[1].toLowerCase();
@@ -110,8 +117,10 @@ function enterpriseBoard(link) {
     const slug = dom ? `app/${dom.toLowerCase()}` : t;
     return { ats: 'eightfold', slug, careerUrl: `https://${t}.eightfold.ai/careers${dom ? `?domain=${dom}` : ''}`, domain: `${t}.eightfold.ai` };
   }
-  m = /^https?:\/\/([a-z0-9][a-z0-9-]*)\.avature\.net\/((?:[a-z]{2}_[A-Z]{2}\/)?[A-Za-z0-9_-]+)\/(?:JobDetail|SearchJobs|ApplicationMethods)\b/.exec(link);
-  if (m) {
+  // The page word comes in either case (wilsonhcg.avature.net/ctscareers/jobdetail/181906); the locale
+  // and portal keep theirs, which is why the pattern is not /i as a whole.
+  m = /^https?:\/\/([a-z0-9][a-z0-9-]*)\.avature\.net\/((?:[a-z]{2}_[A-Z]{2}\/)?[A-Za-z0-9_-]+)\/([A-Za-z]+)\b/.exec(link);
+  if (m && /^(?:jobdetail|searchjobs|applicationmethods)$/i.test(m[3])) {
     const t = m[1].toLowerCase();
     return { ats: 'avature', slug: `${t}/${m[2]}`, careerUrl: `https://${t}.avature.net/${m[2]}/SearchJobs`, domain: `${t}.avature.net` };
   }
@@ -171,4 +180,20 @@ function boardFromUrl(link, hint = {}) {
   return d && d.ats && d.slug && d.careerUrl && d.ats !== 'discovery' ? d : null;
 }
 
-module.exports = { boardFromUrl, newAtsBoard, oracleBoard, personioBoard, pathOrSubBoard, nordicBoard, dayforceManatalBoard, enterpriseBoard };
+// The platforms this parser names that map-aggregators-local.js's SQL rules (ATS_CASE, and
+// src/utils/new-ats-urls.js) file under 'direct'. The mapper, the logo fill and the facts fill hand
+// rows on these hosts to boardOnParsedPlatform(); 2026-12-23 that was ~2,200 boards prod did not have.
+const PARSED_ATS = new Set(['paycom', 'brassring', 'reachmee', 'varbi', 'manatal', 'avature', 'eightfold', 'gem', 'kula', 'silkroad']);
+// Matched against the bare host (lower case, "www." removed). Wider than PARSED_ATS on purpose: the
+// parser still decides, and a host it cannot place stays 'direct'.
+const PARSED_HOST_SQL_REGEX = '(^|\\.)(paycomonline\\.(net|com)|brassring\\.com|reachmee\\.com|varbi\\.com|careers-page\\.com'
+  + '|avature\\.net|eightfold\\.ai|jobs\\.gem\\.com|careers\\.kula\\.ai|jobs\\.silkroad\\.com)$';
+
+/** boardFromUrl, kept only when it names one of PARSED_ATS (never deriveCompany's long-tail guesses). */
+function boardOnParsedPlatform(link, hint = {}) {
+  let b = null;
+  try { b = boardFromUrl(link, hint); } catch { return null; }
+  return b && PARSED_ATS.has(b.ats) ? b : null;
+}
+
+module.exports = { boardFromUrl, boardOnParsedPlatform, PARSED_ATS, PARSED_HOST_SQL_REGEX, newAtsBoard, oracleBoard, personioBoard, pathOrSubBoard, nordicBoard, dayforceManatalBoard, enterpriseBoard };

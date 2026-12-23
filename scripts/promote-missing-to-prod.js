@@ -47,6 +47,7 @@ const sandboxGuard = require('../src/utils/sandbox-guard');
 const { atsPostingKey } = require('../src/utils/feed-twins');
 const { isSupportedAts } = require('../src/utils/supported-ats');
 const { postedTooOld } = require('../src/utils/board-age');
+const { boardKey } = require('../src/utils/board-key');
 
 const LOCAL_URL = process.env.LOCAL_URL || 'postgres://codev@localhost:5432/jobs_local';
 const PROD_URL = process.env.PROD_URL || (() => {
@@ -236,7 +237,7 @@ async function pinHostToIp(url) {
       `SELECT coalesce(canonical_id, id) AS id, ats, lower(ats_slug) AS s FROM companies
         WHERE ats_slug IS NOT NULL ORDER BY id`));
     for (const r of rows) {
-      const k = `${r.ats}|${r.s}`;
+      const k = boardKey(r.ats, r.s);   // ReachMee: customer + site, whatever the URL's tail
       if (!prodCompanyIndex.has(k)) prodCompanyIndex.set(k, r.id);  // lowest id wins
     }
     console.log(`  prod company index: ${n(prodCompanyIndex.size)} pairs in ${Date.now() - t0}ms`);
@@ -407,7 +408,7 @@ async function pinHostToIp(url) {
         break;
       }
       // 1. Does prod know this company?
-      let prodCompanyId = prodCompanyIndex.get(`${c.ats}|${String(c.ats_slug).toLowerCase()}`) || null;
+      let prodCompanyId = prodCompanyIndex.get(boardKey(c.ats, c.ats_slug)) || null;
 
       if (!prodCompanyId) {
         if (APPLY) {
@@ -422,7 +423,7 @@ async function pinHostToIp(url) {
              // answers example.invalid for the rest (icims, oracle, taleo, ...).
              c.domain || (() => { try { return new URL(c.career_url || canonicalUrl(c.ats, c.ats_slug)).host; } catch { return 'unknown'; } })()]);
           prodCompanyId = ins.rows[0].id;
-          prodCompanyIndex.set(`${c.ats}|${String(c.ats_slug).toLowerCase()}`, prodCompanyId);
+          prodCompanyIndex.set(boardKey(c.ats, c.ats_slug), prodCompanyId);
         }
         stats.companiesCreated++;
         if (samples.length < 8) samples.push(`NEW COMPANY  ${c.ats.padEnd(16)} ${c.ats_slug}`);
