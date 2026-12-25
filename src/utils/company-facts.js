@@ -82,6 +82,19 @@ function fundingStage(v) {
   return s;
 }
 
+// Tsenta's company.stage (snake case) in the words the other sources use. "bootstrapped" and
+// "other_round" say nothing a reader can use, so they stay unknown, as does any value not listed.
+const TSENTA_STAGES = {
+  pre_seed: 'Pre-Seed', seed: 'Seed', series_a: 'Series A', series_b: 'Series B', series_c: 'Series C',
+  series_d_plus: 'Series D+', public: 'IPO', private_equity: 'Private Equity', debt_financing: 'Debt',
+  grant: 'Grant', corporate_round: 'Corporate Round', acquired: 'Acquisition',
+};
+
+/** A Tsenta company.stage as a funding stage ("series_b" -> "Series B"); null when it says nothing. */
+function tsentaFundingStage(v) {
+  return typeof v === 'string' ? TSENTA_STAGES[v.trim().toLowerCase()] || null : null;
+}
+
 /**
  * Total raised in USD as a whole number; 0 and absurd values are unknown. Above $100B is treated as
  * unknown too: the 2026-12-14 plan had four such totals (up to $330B), debt facilities counted as
@@ -119,9 +132,9 @@ const PRIORITY = {
   size_bucket: ['resumly', 'simplify', 'sprout', 'tsenta'],
   headcount: ['resumly', 'sprout'],
   industry: ['resumly', 'aiapply', 'sprout'],
-  funding_stage: ['simplify'],
+  funding_stage: ['simplify', 'tsenta'],
   funding_total_usd: ['simplify', 'resumly'],
-  domain: ['hirelayer', 'aiapply', 'tsenta'],
+  domain: ['hirelayer', 'aiapply', 'tsenta', 'trueup'],
 };
 
 /**
@@ -137,5 +150,5 @@ function pick(field, candidates) {
 }
 
 module.exports = {
-  SIZE_BUCKETS, PRIORITY, sizeBucket, headcount, industry, fundingStage, fundingTotal, websiteHost, h1bSponsor, pick,
+  SIZE_BUCKETS, PRIORITY, sizeBucket, headcount, industry, fundingStage, tsentaFundingStage, fundingTotal, websiteHost, h1bSponsor, pick,
 };

@@ -77,3 +77,15 @@ test('the enrichment joins board to board with the mapper\'s own rules', () => {
   // A jsonb path expression is bracketed before the cast (hirelayer's company.domain failed without).
   assert.match(boardSql('hirelayer'), /\(payload#>>'\{company,domain\}'\)::text AS website/);
 });
+
+test('Tsenta company.stage: snake case to the shared words; vague stages stay unknown', () => {
+  assert.equal(f.tsentaFundingStage('series_b'), 'Series B');
+  assert.equal(f.tsentaFundingStage('public'), 'IPO');
+  assert.equal(f.tsentaFundingStage('series_d_plus'), 'Series D+');
+  assert.equal(f.tsentaFundingStage('bootstrapped'), null);
+  assert.equal(f.tsentaFundingStage('other_round'), null);
+  assert.equal(f.tsentaFundingStage(null), null);
+  // Simplify's stage outranks Tsenta's; TrueUp only fills a domain the others left empty.
+  assert.deepEqual(f.pick('funding_stage', [{ source: 'tsenta', value: 'Seed', n: 9 }, { source: 'simplify', value: 'Series A', n: 1 }]), { value: 'Series A', source: 'simplify' });
+  assert.deepEqual(f.pick('domain', [{ source: 'trueup', value: 'acme.com', n: 5 }, { source: 'tsenta', value: 'acme.io', n: 1 }]), { value: 'acme.io', source: 'tsenta' });
+});
