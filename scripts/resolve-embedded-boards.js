@@ -36,9 +36,9 @@
  *   APPLY=1 node scripts/resolve-embedded-boards.js          # create the staging companies
  *   KINDS=teamtailor,recruitee LIMIT=50 node ...             # one platform, a small sample
  *
- * Env: APPLY, SOURCES (default tsenta,hirelayer), KINDS, SINCE, LIMIT, CONCURRENCY (default 8),
- * RECHECK_DAYS (default 14), DB (staging only), PROD_URL (optional, read-only: boards production
- * already has are not looked up again).
+ * Env: APPLY, SOURCES (default tsenta,hirelayer), KINDS, SINCE, LIMIT, CONCURRENCY (default 8), PORTALS,
+ * RECHECK_DAYS (default 14), DB (staging only), PROD_URL (read-only, and worth setting: a board
+ * production already crawls under another address is recognised by its job ids and not added twice).
  */
 const { Pool } = require('pg');
 const { sandboxMatch } = require('../src/utils/sandbox-board');
@@ -57,6 +57,9 @@ const KINDS = (process.env.KINDS || ALL_KINDS.join(',')).split(',').map((s) => s
 const SINCE = process.env.SINCE || '';
 const LIMIT = parseInt(process.env.LIMIT || '0', 10);
 const CONCURRENCY = parseInt(process.env.CONCURRENCY || '8', 10);
+// PORTALS=0 holds back the older SuccessFactors portals: only a crawler that has the portal reader
+// (src/adapters/successfactors.js legacyBoard) can fetch them, so they wait for that deploy.
+const PORTALS = process.env.PORTALS !== '0';
 const RECHECK_DAYS = parseInt(process.env.RECHECK_DAYS || '14', 10);
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
 
@@ -72,13 +75,23 @@ const n = (v) => Number(v).toLocaleString();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function get(url, { timeout = 20000, json = false } = {}) {
-  try {
-    const res = await fetch(url, { headers: { 'user-agent': UA, accept: json ? 'application/json' : '*/*' }, redirect: 'follow', signal: AbortSignal.timeout(timeout) });
-    const text = res.ok ? await res.text() : '';
-    return { ok: res.ok, status: res.status, text, url: res.url };
-  } catch (e) {
-    return { ok: false, status: 0, text: '', error: e.message };
+  let last = null;
+  // One more try after a pause: a slow handshake under load is not an answer about the board.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt) await sleep(3000);
+    try {
+      const res = await fetch(url, { headers: { 'user-agent': UA, accept: json ? 'application/json' : '*/*' }, redirect: 'follow', signal: AbortSignal.timeout(timeout) });
+      const text = res.ok ? await res.text() : '';
+      return { ok: res.ok, status: res.status, text, url: res.url };
+    } catch (e) {
+      const code = e.cause?.code || e.code || '';
+      // A host that does not exist, or serves another site's certificate, will not start answering.
+      const gone = /ENOTFOUND|EAI_NONAME|ERR_TLS_CERT_ALTNAME_INVALID|CERT_HAS_EXPIRED|DEPTH_ZERO_SELF_SIGNED_CERT|ECONNREFUSED/.test(code);
+      last = { ok: false, status: gone ? 404 : 0, text: '', error: `${code} ${e.message}`.trim() };
+      if (gone) return last;
+    }
   }
+  return last;
 }
 
 const hostOf = (url) => { try { return new URL(url).hostname.toLowerCase(); } catch { return null; } };
@@ -113,12 +126,42 @@ function candidateOf(kind, url) {
   return null;
 }
 
+// Staging, and production when PROD_URL is given: a board either of them has is not created again.
+const stores = [pool];
+
+/**
+ * A custom careers host and the platform's own address (acme.teamtailor.com) are one board with the
+ * same postings. When the address board is already crawled, its jobs carry the feed's job ids: the
+ * active board holding any of them is returned, so the host is not added as a second copy.
+ */
+async function boardHoldingJobs(ats, externalIds) {
+  if (!externalIds.length) return null;
+  for (const db of stores) {
+    const { rows } = await db.query(
+      `SELECT c.ats_slug FROM jobs j JOIN companies c ON c.id = j.company_id
+        WHERE j.external_id = ANY($1::text[]) AND c.ats = $2 AND c.status = 'active' LIMIT 1`, [externalIds, ats]);
+    if (rows.length) return rows[0].ats_slug;
+  }
+  return null;
+}
+
+async function haveBoard(ats, slug) {
+  for (const db of stores) {
+    const { rows } = await db.query('SELECT 1 FROM companies WHERE ats = $1 AND lower(ats_slug) = lower($2) LIMIT 1', [ats, slug]);
+    if (rows.length) return true;
+  }
+  return false;
+}
+
 const resolvers = {
   async teamtailor({ key }) {
     const r = await get(`https://${key}/jobs.rss`);
     if (transient(r)) return null;
     const jobs = r.ok && /<rss[\s>]/i.test(r.text) ? (r.text.match(/<item[\s>]/gi) || []).length : 0;
     if (!jobs) return { status: r.ok && /<rss[\s>]/i.test(r.text) ? 'empty' : 'not-a-board' };
+    const ids = [...r.text.matchAll(/<guid[^>]*>([^<]+)<\/guid>/gi)].slice(0, 12).map((m) => `teamtailor_${m[1].trim()}`);
+    const twin = await boardHoldingJobs('teamtailor', ids);
+    if (twin) return { status: 'have-board', ats: 'teamtailor', slug: twin, jobs };
     return { status: 'ok', ats: 'teamtailor', slug: key, career_url: `https://${key}`, jobs };
   },
 
@@ -129,6 +172,15 @@ const resolvers = {
     try { offers = JSON.parse(r.text).offers; } catch { /* not the feed */ }
     if (!Array.isArray(offers)) return { status: 'not-a-board' };
     if (!offers.length) return { status: 'empty' };
+    // Each offer's mailbox is at the board's own address (job.11a91@vanroey.recruitee.com): that
+    // address is the board, and the one we may already have.
+    const own = offers.map((o) => /@([a-z0-9-]+)\.recruitee\.com$/i.exec(o.mailbox_email || '')?.[1]).find(Boolean)?.toLowerCase();
+    if (own) {
+      if (await haveBoard('recruitee', own)) return { status: 'have-board', ats: 'recruitee', slug: own, jobs: offers.length };
+      return { status: 'ok', ats: 'recruitee', slug: own, career_url: `https://${own}.recruitee.com`, jobs: offers.length };
+    }
+    const twin = await boardHoldingJobs('recruitee', offers.slice(0, 12).map((o) => `recruitee_${o.id}`));
+    if (twin) return { status: 'have-board', ats: 'recruitee', slug: twin, jobs: offers.length };
     return { status: 'ok', ats: 'recruitee', slug: key, career_url: `https://${key}`, jobs: offers.length };
   },
 
@@ -298,9 +350,9 @@ async function main() {
   // have needs no lookup.
   const have = new Set();
   const direct = [...all.values()].filter((e) => e.kind !== 'greenhouse' && e.kind !== 'paylocity');
-  const stores = [pool];
   let prod = null;
-  if (process.env.PROD_URL) { prod = new Pool({ connectionString: process.env.PROD_URL, max: 1, ssl: { rejectUnauthorized: false } }); stores.push(prod); }
+  if (process.env.PROD_URL) { prod = new Pool({ connectionString: process.env.PROD_URL, max: 4, ssl: { rejectUnauthorized: false } }); stores.push(prod); }
+  else console.log('  PROD_URL not set: boards are checked against staging only');
   for (const db of stores) {
     for (const kind of new Set(direct.map((e) => e.kind))) {
       const keys = direct.filter((e) => e.kind === kind).map((e) => e.key.toLowerCase());
@@ -375,6 +427,7 @@ async function main() {
   const ins = await q(`
     WITH b AS (SELECT DISTINCT ON (ats, lower(slug)) ats, slug, career_url, coalesce(name, slug) AS name
                  FROM agg_board_lookup WHERE status = 'ok' AND kind = ANY($1::text[]) AND career_url IS NOT NULL
+                  ${PORTALS ? '' : "AND NOT (kind = 'successfactors' AND key LIKE '%/%')"}
                 ORDER BY ats, lower(slug), postings DESC NULLS LAST)
     INSERT INTO companies (company_name, domain, ats, ats_slug, career_url, status, origin, last_synced_at, created_at, updated_at)
     SELECT name, split_part(regexp_replace(career_url, '^https?://', ''), '/', 1), ats, slug, career_url, 'active', 'aggregator_pull', NULL, NOW(), NOW()
