@@ -269,7 +269,122 @@ async function collectJobUrls(xml, depth = 0) {
   return all;
 }
 
+/**
+ * The older career portal: career5.successfactors.eu/career?company=BoehringerPRD (also on sapsf.eu,
+ * sapsf.com, successfactors.com). It has no sitemap and no site of the employer's own, but it answers
+ * one XML document with every open job and its full text. Its board is stored as
+ * "<portal host>/<company id>"; the company id is case-sensitive, so it is kept as written.
+ */
+const LEGACY_SLUG = /^(career\d*\.(?:successfactors\.(?:com|eu)|sapsf\.(?:com|eu|cn)))\/([A-Za-z0-9_.$-]+)$/i;
+
+function legacyBoard(clientname) {
+  const m = LEGACY_SLUG.exec(String(clientname || '').trim().replace(/^https?:\/\//, ''));
+  return m ? { host: m[1].toLowerCase(), company: m[2] } : null;
+}
+
+function legacyBoardFromUrl(url) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  const company = u.searchParams.get('company');
+  if (!company || !/^\/careers?$/i.test(u.pathname.replace(/\/+$/, ''))) return null;
+  return legacyBoard(`${u.hostname}/${company}`);
+}
+
+function legacyCareerUrl(board) {
+  return `https://${board.host}/career?company=${encodeURIComponent(board.company)}`;
+}
+
+// "12/15/2026" is month/day/year on every portal, whatever the site's language.
+function legacyDate(s) {
+  const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(s || '');
+  if (!m) return isoDate(s);
+  const d = new Date(Date.UTC(Number(m[3]), Number(m[1]) - 1, Number(m[2])));
+  return isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function parseLegacyXml(xml, board) {
+  const jobs = [];
+  const seen = new Set();
+  for (const [, it] of xml.matchAll(/<Job>([\s\S]*?)<\/Job>/g)) {
+    const tag = (t) => { const m = it.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)); return m ? m[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim() : null; };
+    const id = tag('ReqId');
+    const title = decodeEntities(tag('JobTitle') || '');
+    if (!id || !title || seen.has(id)) continue;
+    seen.add(id);
+    const description = tag('Job-Description') || null;
+    const url = `${legacyCareerUrl(board)}&career_ns=job_listing&career_job_req_id=${encodeURIComponent(id)}`;
+    jobs.push({
+      external_id: `successfactors_${board.company}_${id}`,
+      title,
+      department: null,
+      location: locationFallback(description, url, title),
+      workplace_type: null,
+      employment_type: null,
+      salary_min: null, salary_max: null, salary_currency: null, salary_interval: null,
+      description,
+      url,
+      posted_at: legacyDate(tag('Posted-Date')),
+      raw_data: { source: 'legacy-xml', company: null },
+    });
+  }
+  return jobs;
+}
+
+/**
+ * The feed carries no location, and for some employers no date. Both are on the job's own page: the
+ * line under the title reads "Requisition ID 136362 - Posted <date> - <field> - <field> ...", where
+ * the fields are whatever the employer chose to show (city; or country, region, city, department).
+ * A job in several places lists them all in the "More" link beside the first.
+ */
+function parseLegacyDetail(html) {
+  const line = /id=['"]postedOnDate['"]><\/b>([\s\S]*?)<\/div>/.exec(html)?.[1] || '';
+  const clean = (v) => decodeEntities(v.replace(/&nbsp;/g, ' ')).replace(/\s+/g, ' ').trim();
+  const many = /handleKeyDown\('span_location_obj',\[([^\]]*)\]/.exec(line)?.[1];
+  let location = null;
+  if (many) {
+    location = [...many.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((m) => clean(m[1].replace(/\\'/g, "'"))).filter(Boolean).join('; ') || null;
+  } else {
+    // The place fields come first; a department or business unit after them is not part of the place.
+    const fields = [];
+    for (const [, f] of line.matchAll(/<b>([^<]*)<\/b>/g)) {
+      const v = clean(f);
+      if (!v || v.length > 40 || /[&/]|\d{3}/.test(v)) break;
+      if (!fields.includes(v)) fields.push(v);
+      if (fields.length === 3) break;
+    }
+    // "China, Shanghai" reads as city-then-country everywhere else in the index.
+    if (fields.length > 1 && countriesFromLocation(fields[0]).length) fields.push(fields.shift());
+    location = fields.join(', ') || null;
+  }
+  const ms = Number(/id="postedOnFastDate" value="(\d{12,14})"/.exec(html)?.[1]);
+  const d = ms ? new Date(ms) : null;
+  return { location, posted_at: d && !isNaN(d.getTime()) ? d.toISOString() : null };
+}
+
+async function fetchLegacyJobs(board) {
+  const feed = `${legacyCareerUrl(board)}&career_ns=job_listing_summary&resultType=XML`;
+  const { ok, status, text } = await fetchText(feed, 60000);
+  if (!ok) throw new Error(`SuccessFactors: portal HTTP ${status} for ${board.host}/${board.company}`);
+  // A wrong company id or data centre answers the portal's HTML shell, not the feed.
+  if (!/<Job-Listing>/.test(text)) throw new Error(`SuccessFactors HTTP 404 (not found): no job feed for ${board.host}/${board.company}`);
+  const jobs = parseLegacyXml(text, board).slice(0, MAX_JOBS);
+  for (let i = 0; i < jobs.length; i += DETAIL_BATCH_SIZE) {
+    await Promise.all(jobs.slice(i, i + DETAIL_BATCH_SIZE).map(async (job) => {
+      try {
+        const page = await fetchText(job.url, 20000);
+        if (!page.ok) return;
+        const d = parseLegacyDetail(page.text);
+        if (d.location) job.location = d.location;
+        if (!job.posted_at) job.posted_at = d.posted_at;
+      } catch { /* the job keeps what the feed gave */ }
+    }));
+  }
+  return { jobs, meta: { companyName: null } };
+}
+
 async function fetchJobs(clientname) {
+  const legacy = legacyBoard(clientname);
+  if (legacy) return fetchLegacyJobs(legacy);
   const host = String(clientname || '').replace(/^https?:\/\//, '').replace(/\/.*$/, '').trim().toLowerCase();
   if (!host || !host.includes('.')) {
     throw new Error(`SuccessFactors: invalid career host "${clientname}" (expected e.g. jobs.acme.com)`);
@@ -317,4 +432,5 @@ async function fetchJobs(clientname) {
   return { jobs, meta: { companyName: jobs.find(j => j.raw_data.company)?.raw_data.company || null } };
 }
 
-module.exports = { fetchJobs, fetchDetail, locationFallback, parseDetailPage, parseRss, placeFromAddressLine, feedLocation, visibleDate };
+module.exports = { fetchJobs, fetchDetail, locationFallback, parseDetailPage, parseRss, placeFromAddressLine, feedLocation, visibleDate,
+  legacyBoard, legacyBoardFromUrl, legacyCareerUrl, parseLegacyXml, parseLegacyDetail };
