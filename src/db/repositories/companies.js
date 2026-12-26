@@ -201,7 +201,12 @@ const companiesRepo = {
       bamboohr: `https://${atsSlug}.bamboohr.com/careers`,
       taleo: `https://${atsSlug}.taleo.net`,
       pinpoint: `https://${atsSlug}.pinpointhq.com`,
-      successfactors: `https://${atsSlug}`, // atsSlug is the CSB career host, e.g. jobs.acme.com
+      // atsSlug is the CSB career host (jobs.acme.com), or "<portal host>/<company id>" on the older portal.
+      successfactors: (() => {
+        const sf = require('../../adapters/successfactors');
+        const portal = sf.legacyBoard(atsSlug);
+        return portal ? sf.legacyCareerUrl(portal) : `https://${atsSlug}`;
+      })(),
       careerplug: `https://${atsSlug}.careerplug.com/jobs`,
     };
     // Adapters added from 2026-12-08 name their own board URL (careerUrl), so the list above stops growing.
