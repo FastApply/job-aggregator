@@ -302,6 +302,53 @@ function legacyDate(s) {
   return isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/**
+ * The fields an employer shows on its portal, as the feed labels them: <label>Country/Area</label>
+ * <value>China</value>. Labels are the employer's own words; several values are joined with "|".
+ */
+function legacyFields(item) {
+  const text = (v) => decodeEntities(v.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&nbsp;/g, ' ')).replace(/\s+/g, ' ').trim();
+  return [...item.matchAll(/<label>([\s\S]*?)<\/label>\s*<value>([\s\S]*?)<\/value>/g)]
+    .map((m) => ({ label: text(m[1]), values: text(m[2]).split('|').map((v) => v.trim()).filter((v) => v && !NO_PLACE.test(v)) }))
+    .filter((x) => x.label && x.values.length);
+}
+
+const NO_PLACE = /^(?:n\/?a|none|other|national|all|multiple(?: locations)?|(?:other\/)?not applicable|-+)$|\[\[/i;
+const NOT_PLACE_LABEL = /relocat|type|categor|arrangement|setting|function|language|remote|hybrid|travel/i;
+const PLACE_LABELS = [
+  ['city', /\b(?:city|town|ville|ciudad|cidade|stadt)\b/i],
+  ['state', /\b(?:state|province|county|provincia|bundesland|kanton)\b/i],
+  ['country', /\b(?:country|pays|pa[ií]s|land)\b/i],
+  ['place', /\b(?:locations?|ubicaci[oó]n|standorte?|lieu|arbeitsort|einsatzort)\b/i],
+];
+
+function placeKind(label) {
+  if (NOT_PLACE_LABEL.test(label)) return null;
+  // "Country/Area", "Posting Country:State" and "Country or Region" hold a country.
+  if (/^(?:\w+ )*country\b/i.test(label)) return 'country';
+  return PLACE_LABELS.find(([, re]) => re.test(label))?.[0] || null;
+}
+
+/** { location, exact }: exact when the fields name a place finer than a country. */
+function placeFromFields(fields) {
+  const by = {};
+  for (const { label, values } of fields) {
+    const kind = placeKind(label);
+    if (kind && !by[kind]) by[kind] = values;
+  }
+  const order = ['city', 'place', 'state', 'country'].filter((k) => by[k]);
+  if (!order.length) return { location: null, exact: false };
+  // The finest field gives the places; a coarser one is added when it holds for all of them.
+  const [finest, ...rest] = order;
+  const tail = rest.filter((k) => by[k].length === 1).map((k) => by[k][0]);
+  const location = by[finest].slice(0, 10).map((v) => {
+    const parts = [v];
+    for (const t of tail) if (!parts.some((x) => x.toLowerCase().includes(t.toLowerCase()))) parts.push(t);
+    return parts.join(', ');
+  }).join('; ');
+  return { location, exact: finest !== 'country' };
+}
+
 function parseLegacyXml(xml, board) {
   const jobs = [];
   const seen = new Set();
@@ -312,31 +359,35 @@ function parseLegacyXml(xml, board) {
     if (!id || !title || seen.has(id)) continue;
     seen.add(id);
     const description = tag('Job-Description') || null;
+    const fields = legacyFields(it);
+    const place = placeFromFields(fields);
     const url = `${legacyCareerUrl(board)}&career_ns=job_listing&career_job_req_id=${encodeURIComponent(id)}`;
     jobs.push({
       external_id: `successfactors_${board.company}_${id}`,
       title,
       department: null,
-      location: locationFallback(description, url, title),
+      location: place.location || locationFallback((description || '').replace(/\[\[\w*\]\]/g, ' '), url, title),
       workplace_type: null,
       employment_type: null,
       salary_min: null, salary_max: null, salary_currency: null, salary_interval: null,
       description,
       url,
       posted_at: legacyDate(tag('Posted-Date')),
-      raw_data: { source: 'legacy-xml', company: null },
+      raw_data: { source: 'legacy-xml', company: null, fields, exact_place: place.exact },
     });
   }
   return jobs;
 }
 
 /**
- * The feed carries no location, and for some employers no date. Both are on the job's own page: the
+ * For an employer whose feed labels no place (or only a country), and for some no date, the job's own
+ * page may have it. "known" holds the feed's labelled values that are not places, to be passed over. The
  * line under the title reads "Requisition ID 136362 - Posted <date> - <field> - <field> ...", where
  * the fields are whatever the employer chose to show (city; or country, region, city, department).
  * A job in several places lists them all in the "More" link beside the first.
  */
-function parseLegacyDetail(html) {
+function parseLegacyDetail(html, known = [], country = null) {
+  const skip = new Set(known.map((v) => v.toLowerCase()));
   const line = /id=['"]postedOnDate['"]><\/b>([\s\S]*?)<\/div>/.exec(html)?.[1] || '';
   const clean = (v) => decodeEntities(v.replace(/&nbsp;/g, ' ')).replace(/\s+/g, ' ').trim();
   const many = /handleKeyDown\('span_location_obj',\[([^\]]*)\]/.exec(line)?.[1];
@@ -347,14 +398,17 @@ function parseLegacyDetail(html) {
     // The place fields come first; a department or business unit after them is not part of the place.
     const fields = [];
     for (const [, f] of line.matchAll(/<b>([^<]*)<\/b>/g)) {
-      const v = clean(f);
+      const v = clean(f).replace(/\s*\([^)]*\d[^)]*\)$/, '');
+      if (skip.has(v.toLowerCase()) || skip.has(clean(f).toLowerCase())) continue;
+      if (/\[\[/.test(v)) continue;   // an unfilled template field
       if (!v || v.length > 40 || /[&/]|\d{3}/.test(v)) break;
       if (!fields.includes(v)) fields.push(v);
       if (fields.length === 3) break;
     }
     // "China, Shanghai" reads as city-then-country everywhere else in the index.
     if (fields.length > 1 && countriesFromLocation(fields[0]).length) fields.push(fields.shift());
-    location = fields.join(', ') || null;
+    // With the country known from the feed, only the last field is taken: business units come before it.
+    location = (country ? fields.slice(-1) : fields).join(', ') || null;
   }
   const ms = Number(/id="postedOnFastDate" value="(\d{12,14})"/.exec(html)?.[1]);
   const d = ms ? new Date(ms) : null;
@@ -370,11 +424,15 @@ async function fetchLegacyJobs(board) {
   const jobs = parseLegacyXml(text, board).slice(0, MAX_JOBS);
   for (let i = 0; i < jobs.length; i += DETAIL_BATCH_SIZE) {
     await Promise.all(jobs.slice(i, i + DETAIL_BATCH_SIZE).map(async (job) => {
+      const { fields, exact_place: exact } = job.raw_data;
+      delete job.raw_data.fields; delete job.raw_data.exact_place;
+      if (exact && job.posted_at) return;   // the feed said it all
       try {
         const page = await fetchText(job.url, 20000);
         if (!page.ok) return;
-        const d = parseLegacyDetail(page.text);
-        if (d.location) job.location = d.location;
+        const country = placeFromFields(fields).location;
+        const d = parseLegacyDetail(page.text, fields.flatMap((x) => x.values), country);
+        if (d.location && !exact) job.location = country && !d.location.toLowerCase().includes(country.toLowerCase()) ? `${d.location}, ${country}` : d.location;
         if (!job.posted_at) job.posted_at = d.posted_at;
       } catch { /* the job keeps what the feed gave */ }
     }));

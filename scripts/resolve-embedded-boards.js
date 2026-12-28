@@ -400,9 +400,18 @@ async function main() {
   if (KINDS.includes('successfactors')) {
     // Portals last: by now every site resolved above is known, so its portal twin can be told apart.
     const covered = await coveredPortalIds(stores);
+    // One portal can answer on two hosts (career5 and career012 .successfactors.eu): same company id, same jobs.
+    const hostOf = new Map();
+    for (const db of stores) {
+      const { rows } = await db.query("SELECT ats_slug AS s FROM companies WHERE ats = 'successfactors' AND ats_slug LIKE '%/%'");
+      for (const r of rows) hostOf.set(r.s.split('/')[1].toLowerCase(), r.s);
+    }
     todo = [];
     for (const e of portals) {
-      if (covered.has(e.key.split('/')[1].toLowerCase())) await save(e, { status: 'site-has-it' }); else todo.push(e);
+      const id = e.key.split('/')[1].toLowerCase();
+      if (covered.has(id)) await save(e, { status: 'site-has-it' });
+      else if (hostOf.has(id)) await save(e, { status: 'have-board', ats: 'successfactors', slug: hostOf.get(id) });
+      else { hostOf.set(id, e.key); todo.push(e); }
     }
     // A portal resolved on an earlier run, whose site has turned up since, is withdrawn too.
     const { rows: late } = await q(`SELECT key FROM agg_board_lookup WHERE kind = 'successfactors' AND status = 'ok' AND key LIKE '%/%'`);
