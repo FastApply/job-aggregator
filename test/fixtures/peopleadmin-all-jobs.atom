@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xml:lang="en-US" xmlns="http://www.w3.org/2005/Atom" xmlns:pa="unc.peopleadmin.com">
+  <id>tag:unc.peopleadmin.com,2005:/postings/all_jobs</id>
+  <link rel="alternate" type="text/html" href="https://unc.peopleadmin.com"/>
+  <link rel="self" type="application/atom+xml" href="https://unc.peopleadmin.com/postings/all_jobs.atom"/>
+  <title>University of North Carolina- Chapel Hill: All Jobs</title>
+  <updated>2026-10-15T16:15:26-04:00</updated>
+  <entry>
+    <id>https://unc.peopleadmin.com/postings/327099</id>
+    <published>2026-10-15T16:15:25-04:00</published>
+    <updated>2026-10-15T16:15:26-04:00</updated>
+    <link rel="alternate" type="text/html" href="https://unc.peopleadmin.com/postings/327099"/>
+    <title>Post-Doc Research Associate - Cameron/Arnold Lab</title>
+    <content>&lt;div&gt;The Cameron-Arnold laboratory in the Department of Microbiology and Immunology at the University of North Carolina School of Medicine in Chapel Hill, NC, is seeking a highly motivated postdoctoral research associate to investigate the molecular and cellular mechanisms of RNA virus genome replication. Our laboratory has established research programs supported by the National Institutes of Health that focus on picornaviruses, alphaviruses, and coronaviruses. These programs seek to understand how viral and host proteins coordinate viral RNA synthesis, replication-complex assembly, genome maintenance, and virus multiplication.&lt;br&gt;&lt;br&gt;Research will integrate molecular biology, cell biology, genetics, and virology to investigate the mechanisms governing viral genome replication and the interactions between viral replication machinery and the host cell. Areas of investiga</content>
+    <author>
+      <name>Microbiology and Immunology - 422501</name>
+    </author>
+  </entry>
+<entry>
+    <id>https://unc.peopleadmin.com/postings/330305</id>
+    <published>2026-12-17T18:16:26-05:00</published>
+    <updated>2026-12-17T18:16:27-05:00</updated>
+    <link rel="alternate" type="text/html" href="https://unc.peopleadmin.com/postings/330305"/>
+    <title>Research Compliance Quality Assurance &amp; Training Analyst</title>
+    <content>&lt;div&gt;The Research Compliance Quality Assurance and Training Analyst is a member of Research Compliance Services within the Office of the Vice Chancellor for Research at UNC-Chapel Hill. The position serves as a resource to principal investigators, research staff, and administrators by helping them understand and apply federal regulations, University policies, and established procedures that support the responsible conduct of research.&lt;br&gt;&lt;br&gt;The position partners with Research Compliance Services staff and campus subject matter experts to identify training needs and develop, deliver, and evaluate research compliance education. The position coordinates on boarding and recurring training, maintains training and completion records, and uses participation data and feedback to improve training. It also develops clear, accessible communications that help the campus research c</content>
+    <author>
+      <name>Research Compliance Services - 620200</name>
+    </author>
+  </entry>
+</feed>
