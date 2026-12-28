@@ -9,7 +9,8 @@
 //     Pages are read until one adds no new posting.
 //   GET https://apply-jobs.apploi.com/job/{id} -> a JobPosting JSON-LD (title, description, datePosted,
 //     employmentType, jobLocation, hiringOrganization.name, baseSalary on some).
-// A posting link without the brand (/job/{id}) cannot name its board; the posting page links to it.
+// A posting link without the brand (/job/{id}) cannot name its board; the posting page links to it
+// (href="/jobs/{slug}"), which brandOf() reads.
 // An unknown brand answers 404.
 // A board costs one request a page plus one per posting not yet described.
 const { client, mustBeOk, str, plain, ldJobPosting, ldFields, withDetails } = require('./board-kit');
@@ -106,4 +107,14 @@ async function fetchDescription(url) {
   return ldFields(ldJobPosting(r.text)).description || 'SKIP';
 }
 
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseBoard, fetchTimeoutMs, wantsStoredState: true };
+/** The brand a posting belongs to, read from its page, or null when the posting is gone. */
+async function brandOf(postingId) {
+  if (!/^\d{1,12}$/.test(str(postingId))) return null;
+  const r = await request(`${HOST}/job/${postingId}`);
+  if (r.status === 404 || r.status === 410) return null;
+  if (r.status !== 200) throw new Error(`Apploi HTTP ${r.status} on the posting (retry)`);
+  const brand = (r.text.match(/href="\/jobs\/([a-z0-9][a-z0-9_-]{0,80})["?#]/i) || [])[1];
+  return brand ? brand.toLowerCase() : null;
+}
+
+module.exports = { fetchJobs, brandOf, fetchDescription, toJob, slugOf, careerUrl, parseBoard, fetchTimeoutMs, wantsStoredState: true };

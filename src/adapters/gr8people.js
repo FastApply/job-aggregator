@@ -1,114 +1,143 @@
 'use strict';
-// gr8 People adapter (enterprise recruiting platform). Employers on the shared host have their own
-// subdomain: https://{slug}.workgr8.com/jobs; slug = the subdomain. Employers on their own domain
-// (careers.teradata.com) run a newer JavaScript front end whose list is not in the page; they are not
-// covered.
+// gr8 People adapter (enterprise recruiting platform). An employer's careers site is a subdomain of
+// workgr8.com or gr8people.com (carriernoam.workgr8.com, troweprice.gr8people.com) or the employer's own
+// domain (careers.teradata.com). slug = the subdomain for workgr8.com, else the whole host.
 //
-// Read 2026-12-28 with plain GETs (no cookies, no login):
-//   GET https://{slug}.workgr8.com/jobs?page=N -> a results table, 15 rows a page, newest first:
-//     <tr data-result="N"> <td title="{title}"><a href=".../jobs/{id}/{title-slug}">{title}</a></td>
-//       <td title="{id}"> <td title="{category}"> <td title="{State, CC}"> ...
-//     "1 - 15 of 4,425" states the count. The employer's name is the page title ("Search Careers at
-//     {name}").
-//   GET .../jobs/{id}/{title-slug} -> a JobPosting JSON-LD (title, description, datePosted, jobLocation,
-//     hiringOrganization.name).
+// The site comes in two front ends (an older results table, a newer JavaScript one whose page holds no
+// jobs). Both sit on the same data endpoint, so that is what is read. Read 2026-12-28, no login:
+//   GET https://{host}/jobs -> sets a visitor cookie, "token". The data endpoint answers
+//     UNAUTHENTICATED without it; the other cookies are not needed.
+//   POST https://{host}/graphql with that cookie, {query, variables: {first, start}} ->
+//     data.client.name (the employer) and data.searchJobs.results: totalCount and nodes, at most 100 a
+//     request whatever `first` asks for. Each node: key (the id in the posting link), number (the
+//     requisition), title, descriptionHTML, workplaceType (ON_SITE | HYBRID | REMOTE), postedOn,
+//     positionType.name ("Full Time"), jobCategory.name, primaryPlace.name, the pay range fields, and
+//     structuredDataJSON: the posting's JobPosting JSON-LD, which carries the location when the place
+//     fields are empty.
+//   A posting's page is https://{host}/jobs/{key}/{title-slug}; /jobs/{key} alone leads there.
 // An unknown subdomain does not resolve or answers 404.
-// The page size cannot be raised, so a crawl reads at most MAX_PAGES pages (the newest 900 postings)
-// and reports the board as capped beyond that. A board costs one request a page plus one per posting
-// not yet described.
-const { client, mustBeOk, str, plain, ldJobPosting, ldFields, withDetails } = require('./board-kit');
+// The whole board is read every crawl, text included: one request per 100 postings.
+const { client, mustBeOk, str, plain, htmlOrNull, isoOrNull, ldFields } = require('./board-kit');
+const { normalizeSalaryInterval } = require('../utils/salary');
 const { stopIfAborted } = require('./stored-state');
 
 const request = client('gr8 People', Number(process.env.GR8PEOPLE_GAP_MS || 500));
-const fetchTimeoutMs = 45 * 60 * 1000;
-const MAX_PAGES = Number(process.env.GR8PEOPLE_MAX_PAGES || 60);
-const VENDOR_HOSTS = new Set(['www', 'app', 'api', 'help', 'support', 'status', 'cdn', 'static', 'mail', 'login', 'secure']);
+const fetchTimeoutMs = 30 * 60 * 1000;
+const PAGE = 100;
+const MAX_PAGES = Number(process.env.GR8PEOPLE_MAX_PAGES || 300);
+const VENDOR = /^(?:www|app|api|help|support|status|cdn|static|assets|mail|login|secure)\.(?:workgr8|gr8people)\.com$|^(?:workgr8|gr8people)\.com$/;
+
+const QUERY = `query ($first: Int, $start: Int) {
+  searchJobs: searchJobPostings(first: $first, start: $start) {
+    results {
+      totalCount
+      nodes {
+        key number title descriptionHTML workplaceType postedOn
+        payRangeLow payRangeHigh payRangeType currencyCode structuredDataJSON
+        positionType { name } jobCategory { name } primaryPlace { name } places { nodes { name } }
+      }
+    }
+  }
+  client: viewerClient { name }
+}`;
 
 function slugOf(slug) {
   let s = str(slug).trim().toLowerCase();
-  const m = s.match(/^(?:https?:\/\/)?([a-z0-9-]+)\.workgr8\.com(?:[/?#:]|$)/);
+  const m = s.match(/^https?:\/\/([^/?#:]+)/);
   if (m) s = m[1];
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(s) || VENDOR_HOSTS.has(s)) throw new Error(`gr8 People HTTP 404 (not found): bad slug "${slug}"`);
+  s = s.replace(/[/?#].*$/, '').replace(/^([a-z0-9-]+)\.workgr8\.com$/, '$1');
+  const host = s.includes('.') ? s : `${s}.workgr8.com`;
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host) || VENDOR.test(host)) {
+    throw new Error(`gr8 People HTTP 404 (not found): bad slug "${slug}"`);
+  }
   return s;
 }
-const baseOf = (slug) => `https://${slug}.workgr8.com`;
+const hostOf = (slug) => (slug.includes('.') ? slug : `${slug}.workgr8.com`);
+const baseOf = (slug) => `https://${hostOf(slug)}`;
 const careerUrl = (slug) => `${baseOf(slugOf(slug))}/jobs`;
 
-/** One results page: {company, total, rows: [{id, path, title, category, location}]}, or null when it is not one. */
-function parseBoard(html) {
-  const h = str(html);
-  if (!/search-results|data-result=/.test(h)) return null;
-  const company = plain((h.match(/<title>([\s\S]*?)<\/title>/) || [])[1]).replace(/^Search Careers at\s*/i, '') || null;
-  const total = Number(((h.match(/\d+\s*-\s*\d+\s+of\s+([\d,]+)/) || [])[1] || '').replace(/,/g, '')) || 0;
-  const rows = [];
-  const seen = new Set();
-  for (const tr of h.matchAll(/<tr\b[^>]*data-result=[^>]*>([\s\S]*?)<\/tr>/g)) {
-    const a = tr[1].match(/<a\b[^>]*href="https?:\/\/[^/"]+(\/jobs\/(\d+)\/[^"?#]*)[^"]*"[^>]*>([\s\S]*?)<\/a>/);
-    if (!a || seen.has(a[2])) continue;
-    seen.add(a[2]);
-    const cells = [...tr[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((m) => plain(m[1]));
-    // title, id, then the employer's own columns: the last non-empty one that is not the id is the place.
-    const rest = cells.slice(1).filter((c) => c && c !== a[2]);
-    rows.push({ id: a[2], path: a[1], title: plain(a[3]), category: rest.length > 1 ? rest[0] : null, location: rest.length ? rest[rest.length - 1] : null });
-  }
-  return { company, total, rows };
+const WORKPLACE = { ON_SITE: 'onsite', ONSITE: 'onsite', HYBRID: 'hybrid', REMOTE: 'remote' };
+const titleSlug = (t) => str(t).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const amount = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
+
+function toJob(node, slug) {
+  let ld = null;
+  try { ld = typeof node.structuredDataJSON === 'string' ? JSON.parse(node.structuredDataJSON) : node.structuredDataJSON || null; } catch { /* no structured data */ }
+  const f = ldFields(ld);
+  const places = [...new Set([node.primaryPlace && node.primaryPlace.name, ...((node.places && node.places.nodes) || []).map((p) => p && p.name)].map((x) => str(x).trim()).filter(Boolean))];
+  const min = amount(node.payRangeLow);
+  const max = amount(node.payRangeHigh);
+  const key = str(node.key);
+  const tail = titleSlug(node.title);
+  return {
+    external_id: `gr8people_${slug}_${key}`,
+    title: plain(node.title),
+    department: (node.jobCategory && str(node.jobCategory.name).trim()) || null,
+    location: places.join('; ') || f.location || null,
+    workplace_type: WORKPLACE[str(node.workplaceType).toUpperCase()] || null,
+    employment_type: (node.positionType && str(node.positionType.name).trim()) || null,
+    salary_min: min || max, salary_max: max || min,
+    salary_currency: min || max ? str(node.currencyCode).trim().toUpperCase() || null : null,
+    salary_interval: min || max ? normalizeSalaryInterval(node.payRangeType) || null : null,
+    description: htmlOrNull(node.descriptionHTML) || f.description || null,
+    url: `${baseOf(slug)}/jobs/${key}${tail ? `/${tail}` : ''}`,
+    posted_at: isoOrNull(node.postedOn) || f.posted_at || null,
+    raw_data: { job_id: Number(key) || key, slug, requisition: node.number || null },
+  };
 }
 
-function toJob(row, slug, ld = null) {
-  const f = ldFields(ld);
-  return {
-    external_id: `gr8people_${slug}_${row.id}`,
-    title: row.title || f.title || '',
-    department: row.category || null,
-    location: f.location || row.location || null,
-    workplace_type: f.workplace_type || null,
-    employment_type: f.employment_type || null,
-    salary_min: f.salary_min || null, salary_max: f.salary_max || null, salary_currency: f.salary_currency || null, salary_interval: f.salary_interval || null,
-    description: f.description || null,
-    url: `${baseOf(slug)}${row.path}`,
-    posted_at: f.posted_at || null,
-    raw_data: { job_id: Number(row.id), slug, requisition: (ld && ld.identifier && (ld.identifier.value || ld.identifier)) || null },
-  };
+/** The visitor cookie the data endpoint asks for. */
+async function visitorCookie(slug) {
+  const r = await request(`${baseOf(slug)}/jobs`);
+  mustBeOk('gr8 People', r, `careers site "${slug}"`);
+  const set = r.headers && typeof r.headers.getSetCookie === 'function' ? r.headers.getSetCookie() : [];
+  const token = set.map((c) => c.split(';')[0]).find((c) => /^token=./.test(c));
+  if (!token) throw new Error('gr8 People unexpected page (retry)');
+  return token;
+}
+
+/** One page of the board: {company, total, nodes}. */
+async function readPage(slug, cookie, start) {
+  const r = await request(`${baseOf(slug)}/graphql`, {
+    body: JSON.stringify({ query: QUERY, variables: { first: PAGE, start } }),
+    headers: { 'content-type': 'application/json', cookie, origin: baseOf(slug), referer: `${baseOf(slug)}/jobs` },
+    accept: 'application/json',
+  });
+  if (r.status !== 200) throw new Error(`gr8 People HTTP ${r.status} on the job list (retry)`);
+  let d;
+  try { d = JSON.parse(r.text); } catch { throw new Error('gr8 People unexpected page (retry)'); }
+  const results = d && d.data && d.data.searchJobs && d.data.searchJobs.results;
+  if (!results || !Array.isArray(results.nodes)) throw new Error('gr8 People unexpected page (retry)');
+  return { company: (d.data.client && str(d.data.client.name).trim()) || null, total: Number(results.totalCount) || 0, nodes: results.nodes };
+}
+
+/** The employer's name and open-job count, without reading the board. */
+async function boardInfo(rawSlug) {
+  const slug = slugOf(rawSlug);
+  const page = await readPage(slug, await visitorCookie(slug), 0);
+  return { slug, company: page.company, total: page.total || page.nodes.length };
 }
 
 async function fetchJobs(rawSlug, opts = {}) {
   const slug = slugOf(rawSlug);
-  const rows = [];
+  const cookie = await visitorCookie(slug);
+  const jobs = [];
   const seen = new Set();
   let company = null;
   let total = 0;
-  for (let page = 1; page <= MAX_PAGES; page++) {
+  for (let page = 0; page < MAX_PAGES; page++) {
     stopIfAborted(opts, 'gr8 People');
-    const r = await request(`${baseOf(slug)}/jobs${page > 1 ? `?page=${page}` : ''}`);
-    if (page === 1) mustBeOk('gr8 People', r, `careers site "${slug}"`);
-    else if (r.status !== 200) throw new Error(`gr8 People HTTP ${r.status} on page ${page} (retry)`);
-    const board = parseBoard(r.text);
-    if (!board) { if (page === 1) throw new Error('gr8 People unexpected page (retry)'); break; }
-    if (page === 1) { company = board.company; total = board.total; }
-    const fresh = board.rows.filter((x) => !seen.has(x.id));
-    for (const x of fresh) { seen.add(x.id); rows.push(x); }
-    if (!fresh.length || (total && rows.length >= total)) break;
+    const got = await readPage(slug, cookie, page * PAGE);
+    if (page === 0) { company = got.company; total = got.total; }
+    for (const node of got.nodes) {
+      const key = str(node && node.key);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      jobs.push(toJob(node, slug));
+    }
+    if (got.nodes.length < PAGE || (page + 1) * PAGE >= total) break;
   }
-  const jobs = await withDetails('gr8 People', rows, opts, {
-    keyOf: (row) => `gr8people_${slug}_${row.id}`,
-    detail: async (row) => {
-      const d = await request(`${baseOf(slug)}${row.path}`);
-      if (d.status === 404 || d.status === 410) return 'GONE';
-      return d.status === 200 ? ldJobPosting(d.text) : null;
-    },
-    toJob: (row, ld) => toJob(row, slug, ld),
-  });
-  return { jobs, meta: { companyName: company, capped: total > rows.length } };
+  return { jobs, meta: { companyName: company, capped: total > jobs.length } };
 }
 
-/** Full text of one posting for the description backfill: HTML, or 'SKIP' when it is gone or has none. */
-async function fetchDescription(url) {
-  const m = str(url).match(/^https?:\/\/([a-z0-9-]+)\.workgr8\.com(\/jobs\/\d+[^?#]*)/i);
-  if (!m) return 'SKIP';
-  const r = await request(`${baseOf(m[1].toLowerCase())}${m[2].replace(/\/apply\/?$/, '')}`);
-  if (r.status === 404 || r.status === 410) return 'SKIP';
-  if (r.status !== 200) throw new Error(`gr8 People HTTP ${r.status} (retry)`);
-  return ldFields(ldJobPosting(r.text)).description || 'SKIP';
-}
-
-module.exports = { fetchJobs, fetchDescription, toJob, slugOf, careerUrl, parseBoard, fetchTimeoutMs, MAX_PAGES, wantsStoredState: true };
+module.exports = { fetchJobs, toJob, slugOf, careerUrl, boardInfo, fetchTimeoutMs, MAX_PAGES };

@@ -1,0 +1,72 @@
+{
+ "data": {
+  "searchJobs": {
+   "results": {
+    "totalCount": 2,
+    "nodes": [
+     {
+      "key": "221091",
+      "number": "221091",
+      "title": "Staff Engineer, Agent Identity & Security",
+      "descriptionHTML": "<p><span style=\"color: #000000; font-size: 12pt;\"><strong><span class=\"cf1\">Our Company</span></strong></span></p> \n<p><span class=\"cf1\" style=\"color: #000000; font-size: 12pt;\">At Teradata, we believe that people thrive when empowered with better information. Teradata Autonomous Knowledge Platform activates enterprise intelligence by unifying data, knowledge and business context to achieve tangible outcomes. With Teradata, organizations can provide agents with full context for impact when it matters. Our solution lets businesses connect and scale on premises, in the cloud, or through a hybrid</span></p>",
+      "workplaceType": "HYBRID",
+      "postedOn": "2026-12-25T15:56:00.33Z",
+      "payRangeLow": null,
+      "payRangeHigh": null,
+      "payRangeType": null,
+      "currencyCode": null,
+      "structuredDataJSON": "{\"@context\":\"http://schema.org/\",\"hiringOrganization\":{\"@type\":\"Organization\",\"name\":\"Teradata\"},\"description\":\"<p><span style=\\\"color: #000000; font-size: 12pt;\\\"><strong><span class=\\\"cf1\\\">Our Company</span></strong></span></p> \\n<p><span class=\\\"cf1\\\" style=\\\"color: #000000; font-size: 12pt;\\\">At Teradata, we believ\",\"@type\":\"JobPosting\",\"title\":\"Staff Engineer, Agent Identity & Security\",\"identifier\":\"221091\",\"datePosted\":\"2026-12-25T15:56:00.33Z\",\"jobLocation\":{\"@type\":\"Place\",\"address\":{\"@type\":\"PostalAddress\",\"addressRegion\":\"Telangana\",\"addressLocality\":\"Hyderabad\",\"addressCountry\":\"India\"}}}",
+      "positionType": {
+       "name": "Full Time"
+      },
+      "jobCategory": {
+       "name": "Engineering"
+      },
+      "primaryPlace": {
+       "name": "Hyderabad, Telangana, India"
+      },
+      "places": {
+       "nodes": [
+        {
+         "name": "Hyderabad, Telangana, India"
+        }
+       ]
+      }
+     },
+     {
+      "key": "221209",
+      "number": "221209",
+      "title": "Director - People Acceleration Team",
+      "descriptionHTML": "<p><span style=\"font-size: 12pt;\"><strong>Our company</strong></span></p> \n<p><span style=\"font-size: 12pt;\">At Teradata, we believe that people thrive when empowered with better information. Teradata Autonomous Knowledge Platform activates enterprise intelligence by unifying data, knowledge and business context to achieve tangible outcomes. With Teradata, organizations can provide agents with full context for impact when it matters. Our solution lets businesses connect and scale on premises, in the cloud, or through a hybrid approach. Teradata delivers real business value with AI.</span></p> </span></p>",
+      "workplaceType": "REMOTE",
+      "postedOn": "2026-12-23T17:47:46.88Z",
+      "payRangeLow": 169400,
+      "payRangeHigh": 254100,
+      "payRangeType": "ANNUAL",
+      "currencyCode": "USD",
+      "structuredDataJSON": "{\"@context\":\"http://schema.org/\",\"hiringOrganization\":{\"@type\":\"Organization\",\"name\":\"Teradata\"},\"description\":\"<p><span style=\\\"font-size: 12pt;\\\"><strong>Our company</strong></span></p> \\n<p><span style=\\\"font-size: 12pt;\\\">At Teradata, we believe that people thrive when empowered with better information. Teradata\",\"@type\":\"JobPosting\",\"title\":\"Director - People Acceleration Team\",\"identifier\":\"221209\",\"datePosted\":\"2026-12-23T17:47:46.88Z\",\"jobLocation\":{\"@type\":\"Place\",\"address\":{\"@type\":\"PostalAddress\",\"addressRegion\":\"California\",\"addressLocality\":\"San Diego\",\"addressCountry\":\"United States\"}}}",
+      "positionType": {
+       "name": "Full Time"
+      },
+      "jobCategory": {
+       "name": "Engineering"
+      },
+      "primaryPlace": {
+       "name": "United States"
+      },
+      "places": {
+       "nodes": [
+        {
+         "name": "United States"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "client": {
+   "name": "Teradata"
+  }
+ }
+}

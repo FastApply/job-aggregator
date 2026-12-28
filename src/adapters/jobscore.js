@@ -10,7 +10,8 @@
 //        public_compensation_interval ("per hour"), description (HTML), detail_url, apply_url, ...}]}
 //   `remote` reads "No | Must be able to work onsite all of the time", "Yes | ...", "Hybrid | ...".
 //   The feed is the whole board, text included, in one answer. An unknown code answers 404.
-// Links of the shape /apply_flow/applications/go?job_id=... carry no company code and cannot name a board.
+// Links of the shape /apply_flow/applications/go?job_id=... carry no company code; the apply page they
+// lead to links the employer's careers page (/careers/{code}), which companyOf() reads.
 const { stopIfAborted } = require('./stored-state');
 const { client, mustBeOk, str, plain, htmlOrNull, workplaceOf, isoOrNull } = require('./board-kit');
 const { normalizeSalaryInterval } = require('../utils/salary');
@@ -78,4 +79,14 @@ async function fetchJobs(rawSlug, opts = {}) {
   return { jobs: feed.jobs.map((j) => toJob(j, slug)), meta: { companyName: feed.company, capped: false } };
 }
 
-module.exports = { fetchJobs, toJob, slugOf, careerUrl, parseFeed, workplace };
+/** The company code behind an apply link's job id (/apply_flow/applications/go?job_id=...), or null. */
+async function companyOf(jobId) {
+  if (!/^[A-Za-z0-9_-]{6,40}$/.test(str(jobId))) return null;
+  const r = await request(`${HOST}/apply_flow/applications/go?job_id=${jobId}`);
+  if (r.status === 404 || r.status === 410) return null;
+  if (r.status !== 200) throw new Error(`JobScore HTTP ${r.status} on the apply page (retry)`);
+  const code = (r.text.match(/\/careers\/([a-z0-9][a-z0-9_-]{0,80})(?=["'/?#])/i) || [])[1];
+  return code ? code.toLowerCase() : null;
+}
+
+module.exports = { fetchJobs, companyOf, toJob, slugOf, careerUrl, parseFeed, workplace };

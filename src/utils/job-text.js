@@ -23,7 +23,7 @@ const LATER_TEXT_ATS = new Set([
   'softgarden', 'csod', 'applicantpro', 'isolved', 'paycor', 'pageup', 'firststage', 'ripplehire',
   'gupy', 'factorial',
   'onlyfy', 'manatal',
-  'applicantstack', 'apploi', 'geekhunter', 'gr8people', 'mindsight', 'talnet', 'workstream',
+  'applicantstack', 'apploi', 'geekhunter', 'mindsight', 'talnet', 'workstream',
   'taleo', 'successfactors', 'oracle', 'oraclecloud', 'icims',
   'simplify',
 ]);

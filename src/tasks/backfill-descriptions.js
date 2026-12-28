@@ -107,7 +107,6 @@ const ATS_CONFIG = {
   applicantstack:  { batchSize: 40, concurrency: 1 },
   apploi:          { batchSize: 40, concurrency: 1 },
   geekhunter:      { batchSize: 40, concurrency: 1 },
-  gr8people:       { batchSize: 40, concurrency: 1 },
   mindsight:       { batchSize: 40, concurrency: 1 },
   talnet:          { batchSize: 40, concurrency: 1 },
   workstream:      { batchSize: 40, concurrency: 1 },
@@ -1421,7 +1420,6 @@ async function fetchDescription(job) {
     case 'applicantstack':
     case 'apploi':
     case 'geekhunter':
-    case 'gr8people':
     case 'mindsight':
     case 'talnet':
     case 'workstream':

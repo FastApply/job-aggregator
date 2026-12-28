@@ -1,6 +1,6 @@
 'use strict';
 // Shared parts for the small career-page adapters added 2026-12-28 (applicantstack, applitrack, apploi,
-// geekhunter, gr8people, jobscore, mindsight, peopleadmin, talnet, traffit, workstream): a paced GET
+// geekhunter, gr8people, jobscore, mindsight, peopleadmin, talnet, traffit, workstream): a paced request
 // with retries, and readers for the pieces those pages have in common (JSON-LD JobPosting, Next.js
 // page data, plain text).
 const { decodeEntities } = require('./html-entities');
@@ -16,9 +16,9 @@ const attr = (tag, name) => { const m = str(tag).match(new RegExp(`\\b${name}=([
 const htmlOrNull = (h) => (plain(h).length >= 20 ? str(h).trim() : null);
 
 /**
- * A GET queue for one platform: at most one request every `gapMs` across the whole process, three
- * tries on network errors, 429 and 5xx. Resolves {status, url, text, headers}; throws only when the
- * network fails every try.
+ * A request queue for one platform: at most one request every `gapMs` across the whole process, three
+ * tries on network errors, 429 and 5xx. A GET unless `body` is given (then a POST of that body).
+ * Resolves {status, url, text, headers}; throws only when the network fails every try.
  */
 function client(name, gapMs) {
   let nextAt = 0;
@@ -28,12 +28,12 @@ function client(name, gapMs) {
     nextAt = at + gapMs;
     if (at > now) await sleep(at - now);
   }
-  return async function request(url, { headers = {}, retries = 3, accept = 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8' } = {}) {
+  return async function request(url, { headers = {}, retries = 3, body = null, accept = 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8' } = {}) {
     for (let attempt = 1; ; attempt++) {
       await turn();
       let res;
       try {
-        res = await fetch(url, { headers: { 'user-agent': UA, accept, 'accept-language': 'en;q=0.9', ...headers }, signal: AbortSignal.timeout(45000) });
+        res = await fetch(url, { ...(body == null ? {} : { method: 'POST', body }), headers: { 'user-agent': UA, accept, 'accept-language': 'en;q=0.9', ...headers }, signal: AbortSignal.timeout(45000) });
       } catch (e) {
         if (attempt < retries) { await sleep(gapMs ? 3000 * attempt : 0); continue; }
         throw new Error(`${name} network error (retry): ${e.message}`);
@@ -155,6 +155,7 @@ const MAX_DETAILS = 400;
  * Turn a board's rows into jobs, reading one posting page for each row not yet stored with text
  * (at most MAX_DETAILS a crawl). `detail(row)` resolves the parsed page, null when it could not be
  * read (the row is kept without text), or 'GONE' when the posting was taken down (the row is dropped).
+ * opts.listOnly reads no posting page at all: the rows as listed, for a caller that only counts them.
  */
 async function withDetails(name, rows, opts, { keyOf, detail, toJob }) {
   const { describedSet, stopIfAborted } = require('./stored-state');
@@ -166,7 +167,7 @@ async function withDetails(name, rows, opts, { keyOf, detail, toJob }) {
     const key = keyOf(row);
     if (described.has(key)) { jobs.push({ external_id: key, seenOnly: true }); continue; }
     let d = null;
-    if (read++ < MAX_DETAILS) d = await detail(row).catch(() => null);
+    if (!opts.listOnly && read++ < MAX_DETAILS) d = await detail(row).catch(() => null);
     if (d === 'GONE') continue;
     jobs.push(toJob(row, d));
   }

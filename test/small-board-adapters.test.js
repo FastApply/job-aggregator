@@ -4,7 +4,7 @@
  * pages read that day: careers.jobscore.com (aceroengineeringinc), scalo.traffit.com, applitrack.com/cciu,
  * mlaworld.applicantstack.com, unc.peopleadmin.com, oportunidades.mindsight.com.br/grupoazzurra,
  * apply-jobs.apploi.com (thewillowsatgretna), workstream.us (A&W Canada), geekhunter.com/pt/comodo,
- * lek.tal.net and carriernoam.workgr8.com.
+ * lek.tal.net and careers.teradata.com (gr8 People).
  */
 for (const k of ['JOBSCORE', 'TRAFFIT', 'APPLITRACK', 'APPLICANTSTACK', 'PEOPLEADMIN', 'MINDSIGHT', 'APPLOI', 'WORKSTREAM', 'GEEKHUNTER', 'TALNET', 'GR8PEOPLE']) process.env[`${k}_GAP_MS`] = '0';
 const test = require('node:test');
@@ -144,6 +144,32 @@ test('applicantstack: the openings table is read by its headers; each posting pa
   assert.equal(await a.fetchDescription('https://example.com/x'), 'SKIP');
 });
 
+test('applicantstack: a board past 100 openings is read page by page with the pager\'s own parameter', async () => {
+  const a = A('applicantstack');
+  const first = fixture('applicantstack-openings.html').replace('Showing 1 - 3 of 3', 'Showing 1 - 3 of 5');
+  const second = fixture('applicantstack-openings.html').replace('Showing 1 - 3 of 3', 'Showing 4 - 5 of 5')
+    .replace(/a2kctkie1pld/g, 'zzpage2aaaaa').replace(/a2kctkiit77l/g, 'zzpage2bbbbb');
+  const { out, seen } = await withFetch((url) => {
+    if (/\/x\/openings$/.test(url)) return res(first, 200, url);
+    if (/\/x\/openings\?pge=2$/.test(url)) return res(second, 200, url);
+    return res('', 500, url);
+  }, () => a.fetchJobs('mlaworld', { listOnly: true }));
+  assert.deepEqual(seen, ['https://mlaworld.applicantstack.com/x/openings', 'https://mlaworld.applicantstack.com/x/openings?pge=2'], 'listOnly reads no posting page');
+  assert.equal(out.jobs.length, 5, 'the three of page one and the two new ones of page two');
+  assert.equal(out.meta.capped, false);
+
+  // Past the ninth page the site answers "Invalid page number": the rest is read from the other end.
+  const far = fixture('applicantstack-openings.html').replace('Showing 1 - 3 of 3', 'Showing 1 - 3 of 9');
+  const long = await withFetch((url) => {
+    const page = Number((url.match(/pge=(\d+)/) || [])[1] || 1);
+    const tag = `${/sortdir=d/.test(url) ? 'd' : 'a'}${page}`;
+    if (page > 2) return res('<html>applicantstack Invalid page number</html>', 200, url);   // the real limit is 9
+    return res(far.replace(/a2kctki/g, `x${tag}x`), 200, url);
+  }, () => a.fetchJobs('mlaworld', { listOnly: true }));
+  assert.deepEqual(long.seen.map((u) => u.split('/x/openings')[1]), ['', '?pge=2', '?pge=3', '?sort=0&sortdir=d&pge=1'], 'descending is tried only once ascending runs out');
+  assert.equal(long.out.jobs.length, 9);
+});
+
 // ---- PeopleAdmin ------------------------------------------------------------------------------
 
 test('peopleadmin: the feed carries the text; the posting page adds place, department and type', async () => {
@@ -255,14 +281,27 @@ test('geekhunter: posting links are read off the company page; share images are 
   assert.deepEqual(gone.out.jobs, [], 'a posting page without its JobPosting is a closed posting');
 });
 
+test('apploi and jobscore: a link that names no board is resolved from the page it leads to', async () => {
+  const brand = await withFetch((url) => res('<a data-testid="breadcrumbs-link-0" href="/jobs/TheWillowsAtGretna">The Willows</a>', 200, url), () => A('apploi').brandOf('1269090'));
+  assert.equal(brand.out, 'thewillowsatgretna');
+  assert.deepEqual(brand.seen, ['https://apply-jobs.apploi.com/job/1269090']);
+  assert.equal((await withFetch((url) => res('', 404, url), () => A('apploi').brandOf('1'))).out, null, 'a closed posting names nothing');
+  assert.equal(await A('apploi').brandOf('not-a-number'), null);
+  const code = await withFetch((url) => res('<a class="js-btn" href="/careers/aeroshieldmaterialsinc/jobs/controls-engineer-b">Back</a>', 200, url), () => A('jobscore').companyOf('bHDDJ-onvbXyfsWlDBuQhg'));
+  assert.equal(code.out, 'aeroshieldmaterialsinc');
+  assert.deepEqual(code.seen, ['https://careers.jobscore.com/apply_flow/applications/go?job_id=bHDDJ-onvbXyfsWlDBuQhg']);
+  assert.equal(await A('jobscore').companyOf('../x'), null);
+});
+
 // ---- tal.net ----------------------------------------------------------------------------------
 
 test('talnet: a slug is tenant and board; the feed lists the board and the posting form gives the text', async () => {
   const t = A('talnet');
-  assert.equal(t.slugOf('https://lek.tal.net/vx/appcentre-1/candidate/so/pm/1/pl/1/opp/4209'), 'lek/1');
   assert.equal(t.slugOf('https://bankcampuscareers.tal.net/vx/lang-en-GB/mobile-0/brand-4/candidate/jobboard/vacancy/2/adv/'), 'bankcampuscareers/2');
-  assert.equal(t.slugOf(t.careerUrl('lek/1')), 'lek/1');
-  for (const bad of ['https://lek.tal.net/candidate', 'lek', 'www/1', '']) assert.throws(() => t.slugOf(bad), /HTTP 404/);
+  assert.equal(t.slugOf('https://lek.tal.net/vx/lang-en-GB/mobile-0/appcentre-2/brand-2/candidate/jobboard/vacancy/3/adv/'), 'lek/appcentre-2/3');
+  for (const slug of ['lek/1', 'lek/appcentre-2/3']) assert.equal(t.slugOf(t.careerUrl(slug)), slug);
+  // /pl/N/ in a posting link is not the board number, so a posting link names no board.
+  for (const bad of ['https://lek.tal.net/vx/appcentre-2/candidate/so/pm/1/pl/6/opp/4201', 'https://lek.tal.net/candidate', 'lek', 'www/1', 'lek/brand-2/3', '']) assert.throws(() => t.slugOf(bad), /HTTP 404/);
   const { out, seen } = await withFetch((url) => {
     if (/\/feed$/.test(url)) return res(fixture('talnet-feed.atom'), 200, url);
     return /opp\/4217-/.test(url) ? res(fixture('talnet-opp.html'), 200, url) : res('', 404, url);
@@ -278,25 +317,79 @@ test('talnet: a slug is tenant and board; the feed lists the board and the posti
   await assert.rejects(withFetch((url) => res('<html>home</html>', 200, 'https://lek.tal.net/vx/candidate'), () => t.fetchJobs('lek/99')), /HTTP 404 \(not found\)/);
 });
 
+test('talnet: a board under another portal is read there, and a portal lists its boards', async () => {
+  const t = A('talnet');
+  const home = '<a href="https://lek.tal.net/vx/lang-en-GB/mobile-0/appcentre-2/brand-2/candidate/jobboard/vacancy/3/adv/">Openings</a>'
+    + '<a href="https://lek.tal.net/vx/lang-en-GB/mobile-0/appcentre-2/brand-3/candidate/jobboard/vacancy/4/adv/">Events</a>';
+  const serve = (url) => {
+    if (/\/vx\/appcentre-2\/candidate$/.test(url)) return res(home, 200, url);
+    // Only board 3, and only under its portal, has a feed; everything else lands on the home page.
+    if (/\/vx\/appcentre-2\/candidate\/jobboard\/vacancy\/3\/feed$/.test(url)) return res(fixture('talnet-feed.atom'), 200, url);
+    if (/\/feed$/.test(url)) return res('<html>home</html>', 200, 'https://lek.tal.net/vx/lang-en-GB/mobile-0/appcentre-1/brand-2/candidate');
+    return res('', 404, url);
+  };
+  const { out: boards } = await withFetch(serve, () => t.boardsOf('lek', 'appcentre-2'));
+  assert.deepEqual(boards.map((b) => [b.slug, b.title]), [['lek/appcentre-2/3', 'Current Openings - Europe']], 'the board without a feed is left out');
+  assert.ok(boards[0].ids.includes('4217'));
+  const { out, seen } = await withFetch(serve, () => t.fetchJobs('lek/appcentre-2/3', { listOnly: true }));
+  assert.deepEqual(seen, ['https://lek.tal.net/vx/appcentre-2/candidate/jobboard/vacancy/3/feed']);
+  assert.ok(out.jobs.map((j) => j.external_id).includes('talnet_lek_3_4217'), 'the id carries tenant and board, not the portal');
+  await assert.rejects(() => t.boardsOf('www'), /HTTP 404/);
+});
+
 // ---- gr8 People -------------------------------------------------------------------------------
 
-test('gr8people: result pages are read up to the cap, and a longer board is reported as capped', async () => {
+test('gr8people: the visitor cookie opens the data endpoint; jobs come with text, place and pay', async () => {
   const g = A('gr8people');
   assert.equal(g.slugOf('https://CarrierNoam.workgr8.com/jobs/12363/sr-product-manager/apply'), 'carriernoam');
+  assert.equal(g.slugOf('https://careers.teradata.com/jobs/221167/x/apply'), 'careers.teradata.com');
+  assert.equal(g.slugOf('troweprice.gr8people.com'), 'troweprice.gr8people.com');
   assert.equal(g.careerUrl('carriernoam'), 'https://carriernoam.workgr8.com/jobs');
-  for (const bad of ['https://careers.teradata.com/jobs/221167/x', 'https://www.workgr8.com/', '']) assert.throws(() => g.slugOf(bad), /HTTP 404/);
-  const b = g.parseBoard(fixture('gr8people-jobs.html'));
-  assert.deepEqual([b.company, b.total, b.rows.length], ['Carrier', 4425, 2]);
-  assert.deepEqual(b.rows[0], { id: '12407', path: '/jobs/12407/assoc-dir-commodity-management-sourcing', title: 'Assoc Dir, Commodity Management & Sourcing', category: 'CmmdtyMgmt&Sourcing: Manager', location: 'North Carolina, US' });
-  const { out, seen } = await withFetch((url) => {
-    if (/\/jobs(\?page=\d+)?$/.test(url)) return res(fixture('gr8people-jobs.html'));
-    return /\/jobs\/12407\//.test(url) ? res(fixture('gr8people-job.html')) : res('', 404);
-  }, () => g.fetchJobs('carriernoam'));
-  assert.deepEqual(seen.slice(0, 2), ['https://carriernoam.workgr8.com/jobs', 'https://carriernoam.workgr8.com/jobs?page=2'], 'reading stops at the first page that adds nothing');
-  assert.deepEqual(out.meta, { companyName: 'Carrier', capped: true });
-  assert.deepEqual(out.jobs.map((j) => j.external_id), ['gr8people_carriernoam_12407']);
+  assert.equal(g.careerUrl('careers.teradata.com'), 'https://careers.teradata.com/jobs');
+  for (const slug of ['carriernoam', 'careers.teradata.com']) assert.equal(g.slugOf(g.careerUrl(slug)), slug);
+  for (const bad of ['https://www.workgr8.com/', 'www.gr8people.com', 'gr8people.com', 'a b', '']) assert.throws(() => g.slugOf(bad), /HTTP 404/);
+
+  const calls = [];
+  const serve = (url, init) => {
+    calls.push({ url, method: init.method || 'GET', cookie: init.headers.cookie || null, body: init.body ? JSON.parse(init.body) : null });
+    if (/\/jobs$/.test(url)) return res('<html>__NEXT_DATA__</html>', 200, url, [['set-cookie', 'locale=en; Path=/'], ['set-cookie', 'token=abc123; Path=/; HttpOnly']]);
+    if (/\/graphql$/.test(url)) return res(init.headers.cookie === 'token=abc123' ? fixture('gr8people-graphql.json') : '{"errors":[{"extensions":{"code":"UNAUTHENTICATED"}}],"data":{"searchJobs":null}}', 200, url);
+    return res('', 404, url);
+  };
+  const { out } = await withFetch(serve, () => g.fetchJobs('careers.teradata.com'));
+  assert.deepEqual(calls.map((c) => [c.method, c.url]), [['GET', 'https://careers.teradata.com/jobs'], ['POST', 'https://careers.teradata.com/graphql']]);
+  assert.deepEqual(calls[1].body.variables, { first: 100, start: 0 });
+  assert.deepEqual(out.meta, { companyName: 'Teradata', capped: false });
+  assert.deepEqual(out.jobs.map((j) => j.external_id), ['gr8people_careers.teradata.com_221091', 'gr8people_careers.teradata.com_221209']);
   const job = out.jobs[0];
-  assert.deepEqual([job.department, job.location, job.posted_at], ['CmmdtyMgmt&Sourcing: Manager', 'North Carolina, United States', '2026-12-24T18:30:10Z']);
-  assert.match(job.description, /About This Role/);
-  assert.equal(g.parseBoard('<html>__NEXT_DATA__</html>'), null);
+  assert.deepEqual([job.title, job.department, job.location, job.workplace_type, job.employment_type],
+    ['Staff Engineer, Agent Identity & Security', 'Engineering', 'Hyderabad, Telangana, India', 'hybrid', 'Full Time']);
+  assert.equal(job.url, 'https://careers.teradata.com/jobs/221091/staff-engineer-agent-identity-and-security');
+  assert.equal(job.posted_at, '2026-12-25T15:56:00.33Z');
+  assert.match(job.description, /Our Company/);
+  const paid = out.jobs[1];
+  assert.deepEqual([paid.salary_min, paid.salary_max, paid.salary_currency, paid.salary_interval], [169400, 254100, 'USD', 'yearly']);
+  assert.deepEqual((await withFetch(serve, () => g.boardInfo('careers.teradata.com'))).out, { slug: 'careers.teradata.com', company: 'Teradata', total: 2 });
+
+  // No visitor cookie, or an endpoint that refuses it: retried, never taken for an empty board.
+  await assert.rejects(withFetch((url) => res('<html></html>', 200, url), () => g.fetchJobs('carriernoam')), /unexpected page \(retry\)/);
+  await assert.rejects(withFetch((url) => (/\/jobs$/.test(url) ? res('', 200, url, [['set-cookie', 'token=stale']]) : serve(url, { headers: { cookie: 'token=stale' } })), () => g.fetchJobs('carriernoam')), /unexpected page \(retry\)/);
+  await assert.rejects(withFetch((url) => res('', 404, url), () => g.fetchJobs('nobody')), /HTTP 404 \(not found\)/);
+});
+
+test('gr8people: a long board is read 100 at a time until the stated count', async () => {
+  const g = A('gr8people');
+  const page = (start, n) => JSON.stringify({ data: { client: { name: 'Carrier' }, searchJobs: { results: { totalCount: 230,
+    nodes: Array.from({ length: n }, (_, i) => ({ key: String(start + i + 1), title: `Job ${start + i + 1}`, descriptionHTML: '<p>Twenty letters of text at least.</p>' })) } } } });
+  const starts = [];
+  const { out } = await withFetch((url, init) => {
+    if (/\/jobs$/.test(url)) return res('', 200, url, [['set-cookie', 'token=t']]);
+    const start = JSON.parse(init.body).variables.start;
+    starts.push(start);
+    return res(page(start, Math.min(100, 230 - start)), 200, url);
+  }, () => g.fetchJobs('carriernoam'));
+  assert.deepEqual(starts, [0, 100, 200]);
+  assert.equal(out.jobs.length, 230);
+  assert.equal(out.meta.capped, false);
+  assert.equal(out.jobs[229].url, 'https://carriernoam.workgr8.com/jobs/230/job-230');
 });

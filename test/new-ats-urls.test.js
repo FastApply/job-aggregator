@@ -42,7 +42,7 @@ const CASES = [
   ['https://careers.jobscore.com/careers/aceroengineeringinc/jobs/process-engineer-aGpYTL7z1fZ5eedJXY2BEx', 'jobscore', 'aceroengineeringinc'],
   ['https://oportunidades.mindsight.com.br/grupoazzurra/18', 'mindsight', 'grupoazzurra'],
   ['https://unc.peopleadmin.com/postings/330571', 'peopleadmin', 'unc'],
-  ['https://lek.tal.net/vx/appcentre-1/candidate/so/pm/1/pl/1/opp/4209', 'talnet', 'lek/1'],
+  ['https://lek.tal.net/vx/lang-en-GB/mobile-0/appcentre-2/brand-2/candidate/jobboard/vacancy/3/adv/', 'talnet', 'lek/appcentre-2/3'],
   ['https://scalo.traffit.com/public/an/261284805f852b212726954cbb09cce15854357371413d3d', 'traffit', 'scalo'],
   ['https://www.workstream.us/j/738b4ca8/a-w-canada/trail-99261/restaurant-manager-524be79b', 'workstream', '738b4ca8/a-w-canada'],
 ];
@@ -64,7 +64,7 @@ test('new platforms: vendor pages, sign-in pages, other platforms and parked rec
     'https://portal.gupy.io/job-search/term=analista', 'https://help.factorialhr.com/en_US/how-to-display-job-openings', 'https://app.factorialhr.com/',
     'https://www.onlyfy.jobs/', 'https://static.onlyfy.jobs/x.js',
     'https://www.applicantstack.com/', 'https://apply-jobs.apploi.com/job/1369893', 'https://careers.jobscore.com/apply_flow/applications/go?job_id=cA30HHEwLhP5K-9mqJS_tM',
-    'https://careers.teradata.com/jobs/221167/gtm-onboarding-operations-specialist/apply', 'https://lek.tal.net/candidate', 'https://www.traffit.com/', 'https://www.workstream.us/pricing',
+    'https://careers.teradata.com/jobs/221167/gtm-onboarding-operations-specialist/apply', 'https://lek.tal.net/candidate', 'https://lek.tal.net/vx/appcentre-2/candidate/so/pm/1/pl/6/opp/4201', 'https://www.gr8people.com/', 'https://www.traffit.com/', 'https://www.workstream.us/pricing',
     'https://jobs.recooty.com/gururo-private-limited/cloud-solutions-gu285', 'not a url', '']) {
     assert.equal(boardFromUrl(url), null, url);
   }

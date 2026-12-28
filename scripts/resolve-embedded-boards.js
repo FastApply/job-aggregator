@@ -22,6 +22,16 @@
  *                           employer's page, or guessed from the name and host, and accepted only
  *                           when Greenhouse confirms that job id on that board.
  *   paylocity               the job page names the employer's board id.
+ *   apploi                  the link is a bare job number (apply-jobs.apploi.com/job/123); the job page
+ *                           links the employer's brand page.
+ *   jobscore                the link is an apply link (/apply_flow/applications/go?job_id=...); the
+ *                           apply page links the employer's careers page.
+ *   tal-net                 the /pl/N/ of a posting link is not the board number. The portal the link
+ *                           sits under lists its boards; the one holding the posting is taken, else
+ *                           the fullest one that is not an events board.
+ *   gr8people               an employer's own careers domain (careers.teradata.com): the host is the
+ *                           board, checked by its job list.
+ * The last four need the crawler to have those adapters (2026-12-28 batch).
  *
  * Workable's shared site (jobs.workable.com/view/...) is not handled here: the worker's marketplace
  * walk already collects those employers (wjb_ boards).
@@ -52,7 +62,9 @@ const DB = process.env.DB || 'postgres://codev@localhost:5432/jobs_local';
 }
 const APPLY = process.env.APPLY === '1';
 const SOURCES = (process.env.SOURCES || 'tsenta,hirelayer').split(',').map((s) => s.trim()).filter(Boolean);
-const ALL_KINDS = ['teamtailor', 'recruitee', 'successfactors', 'greenhouse', 'paylocity'];
+const ALL_KINDS = ['teamtailor', 'recruitee', 'successfactors', 'greenhouse', 'paylocity', 'apploi', 'jobscore', 'tal-net', 'gr8people'];
+// One at a time for the platforms whose adapters pace their own requests.
+const WIDTH = { paylocity: 2, greenhouse: 4, apploi: 2, jobscore: 2, 'tal-net': 2, gr8people: 2 };
 const KINDS = (process.env.KINDS || ALL_KINDS.join(',')).split(',').map((s) => s.trim()).filter((k) => ALL_KINDS.includes(k));
 const SINCE = process.env.SINCE || '';
 const LIMIT = parseInt(process.env.LIMIT || '0', 10);
@@ -123,6 +135,21 @@ function candidateOf(kind, url) {
     const id = /recruiting\.paylocity\.com\/Recruiting\/Jobs\/(?:Details|Apply)\/(\d+)/i.exec(url)?.[1];
     return id ? { key: null, sample: { url, id } } : null;   // keyed by the employer's name below
   }
+  if (kind === 'apploi') {
+    const id = /^https?:\/\/apply-jobs\.apploi\.com\/job\/(\d+)\/?(?:[?#]|$)/i.exec(url)?.[1];   // a link with the brand is the mapper's
+    return id ? { key: null, sample: { url, id } } : null;
+  }
+  if (kind === 'jobscore') {
+    const id = /jobscore\.com\/apply_flow\/[^?#]*\?(?:[^#]*&)?job_id=([A-Za-z0-9_-]+)/i.exec(url)?.[1];
+    return id ? { key: null, sample: { url, id } } : null;
+  }
+  if (kind === 'tal-net') {
+    const tenant = /^([a-z0-9-]+)\.tal\.net$/.exec(host)?.[1];
+    const id = /\/candidate\/so\/[^?#]*\/opp\/(\d+)/i.exec(url)?.[1];
+    const portal = /\/(appcentre-[a-z0-9]+)\//i.exec(url)?.[1]?.toLowerCase() || '-';
+    return tenant && id ? { key: `${tenant}/${portal}`, sample: { url, id } } : null;
+  }
+  if (kind === 'gr8people') return /(^|\.)(workgr8|gr8people)\.com$/.test(host) ? null : { key: host };
   return null;
 }
 
@@ -271,6 +298,65 @@ const resolvers = {
     }
     return { status: sawPage ? 'unresolved' : 'job-closed' };
   },
+
+  async apploi({ samples }) {
+    const apploi = getAdapter('apploi');
+    let open = false;
+    for (const s of samples.slice(0, 3)) {
+      let brand = null;
+      try { brand = await apploi.brandOf(s.id); } catch { return null; }
+      if (!brand) continue;
+      open = true;
+      let jobs = 0;
+      try { jobs = (await apploi.fetchJobs(brand, { listOnly: true })).jobs.length; } catch (e) {
+        if (!/404|not found/i.test(e.message)) return null;
+      }
+      if (!jobs) return { status: 'empty', ats: 'apploi', slug: brand };
+      return { status: 'ok', ats: 'apploi', slug: brand, career_url: apploi.careerUrl(brand), jobs };
+    }
+    return { status: open ? 'unresolved' : 'job-closed' };
+  },
+
+  async jobscore({ samples }) {
+    const jobscore = getAdapter('jobscore');
+    for (const s of samples.slice(0, 3)) {
+      let code = null;
+      try { code = await jobscore.companyOf(s.id); } catch { return null; }
+      if (!code) continue;
+      let jobs = 0;
+      try { jobs = (await jobscore.fetchJobs(code)).jobs.length; } catch (e) {
+        if (!/404|not found/i.test(e.message)) return null;
+      }
+      if (!jobs) return { status: 'empty', ats: 'jobscore', slug: code };
+      return { status: 'ok', ats: 'jobscore', slug: code, career_url: jobscore.careerUrl(code), jobs };
+    }
+    return { status: 'job-closed' };
+  },
+
+  async 'tal-net'({ key, samples }) {
+    const talnet = getAdapter('talnet');
+    const [tenant, portal] = key.split('/');
+    let boards;
+    try { boards = await talnet.boardsOf(tenant, portal === '-' ? null : portal); } catch (e) {
+      return /404|not found/i.test(e.message) ? { status: 'not-a-board' } : null;
+    }
+    const ids = new Set(samples.map((s) => s.id));
+    const open = boards.filter((b) => b.ids.length);
+    const board = open.find((b) => b.ids.some((id) => ids.has(id)))
+      || open.filter((b) => !/\bevents?\b/i.test(b.title || '')).sort((a, b) => b.ids.length - a.ids.length)[0];
+    if (!board) return { status: boards.length ? 'empty' : 'not-a-board' };
+    return { status: 'ok', ats: 'talnet', slug: board.slug, career_url: talnet.careerUrl(board.slug), jobs: board.ids.length };
+  },
+
+  async gr8people({ key }) {
+    const gr8 = getAdapter('gr8people');
+    let info;
+    try { info = await gr8.boardInfo(key); } catch (e) {
+      return /404|not found|unexpected page/i.test(e.message) ? { status: 'not-a-board' } : null;
+    }
+    if (!info.total) return { status: 'empty', ats: 'gr8people', slug: info.slug };
+    return { status: 'ok', ats: 'gr8people', slug: info.slug, career_url: gr8.careerUrl(info.slug), jobs: info.total };
+  },
 };
 
 /**
@@ -349,7 +435,7 @@ async function main() {
   // Where the link itself gives the board (a custom host, the older portal), a board we already
   // have needs no lookup.
   const have = new Set();
-  const direct = [...all.values()].filter((e) => e.kind !== 'greenhouse' && e.kind !== 'paylocity');
+  const direct = [...all.values()].filter((e) => ['teamtailor', 'recruitee', 'successfactors', 'gr8people'].includes(e.kind));
   let prod = null;
   if (process.env.PROD_URL) { prod = new Pool({ connectionString: process.env.PROD_URL, max: 4, ssl: { rejectUnauthorized: false } }); stores.push(prod); }
   else console.log('  PROD_URL not set: boards are checked against staging only');
@@ -396,7 +482,7 @@ async function main() {
   const portals = todo.filter(isPortal);
   todo = todo.filter((e) => !isPortal(e));
   const total = todo.length + portals.length;
-  await Promise.all(KINDS.map((k) => runKind(k, k === 'paylocity' ? 2 : k === 'greenhouse' ? 4 : CONCURRENCY)));
+  await Promise.all(KINDS.map((k) => runKind(k, WIDTH[k] || CONCURRENCY)));
   if (KINDS.includes('successfactors')) {
     // Portals last: by now every site resolved above is known, so its portal twin can be told apart.
     const covered = await coveredPortalIds(stores);

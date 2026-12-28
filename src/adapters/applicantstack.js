@@ -6,18 +6,22 @@
 //   GET https://{slug}.applicantstack.com/x/openings -> <table id="data-table"> with one row per opening.
 //     The first column is the title, linked to .../x/detail/{code}; the other columns are the
 //     employer's own choice ("Country", "City/Region", "Location", "Department", "Job Type", ...), so
-//     they are read by their header. The page holds the first 100 openings and states the count
-//     ("Showing 1 - 100 of 234"). Its pager is a script (dopage(n)); asking for ?page=2 redirects to
-//     the sign-in page, so a longer board is read as its first 100 and reported as capped. The logo
-//     is <img id="logo"> with the employer's name as alt.
+//     they are read by their header. A page holds 100 openings and states the count ("Showing 1 - 100
+//     of 234"); the next ones are at ?pge=2 ... ?pge=9 (the name the page's own pager uses; ?page=2
+//     redirects to the sign-in page). ?pge=10 and beyond answer "Invalid page number", so a board
+//     past 900 openings is read a second time from the other end (?sort=0&sortdir=d, by title
+//     descending), which reaches 1,800; a board longer than that is reported as capped. The logo is
+//     <img id="logo"> with the employer's name as alt.
 //   GET .../x/detail/{code} -> a JobPosting JSON-LD (title, description, datePosted, jobLocation,
 //     hiringOrganization.name).
 // An unknown subdomain redirects to www.applicantstack.com.
-// A board costs one request plus one per posting not yet described.
+// A board costs one request per 100 openings plus one per posting not yet described.
 const { client, mustBeOk, str, plain, attr, ldJobPosting, ldFields, withDetails } = require('./board-kit');
+const { stopIfAborted } = require('./stored-state');
 
 const request = client('ApplicantStack', Number(process.env.APPLICANTSTACK_GAP_MS || 500));
 const fetchTimeoutMs = 30 * 60 * 1000;
+const MAX_PAGES = 9;
 const VENDOR_HOSTS = new Set(['www', 'app', 'public', 'help', 'support', 'api', 'blog', 'status', 'login', 'secure', 'cdn', 'static', 'mail']);
 
 function slugOf(slug) {
@@ -85,6 +89,18 @@ async function fetchJobs(rawSlug, opts = {}) {
   mustBeOk('ApplicantStack', r, `openings page "${slug}"`);
   const board = parseBoard(r.text, slug);
   if (!board) throw new Error('ApplicantStack unexpected page (retry)');
+  const seen = new Set(board.rows.map((x) => x.code));
+  // Title ascending (the page's own order) first, then descending for what lies past the ninth page.
+  for (const order of ['', 'sort=0&sortdir=d&']) {
+    for (let page = order ? 1 : 2; page <= MAX_PAGES && board.rows.length < board.total; page++) {
+      stopIfAborted(opts, 'ApplicantStack');
+      const next = await request(`${baseOf(slug)}/x/openings?${order}pge=${page}`);
+      if (next.status !== 200) throw new Error(`ApplicantStack HTTP ${next.status} on page ${page} (retry)`);
+      const fresh = ((parseBoard(next.text, slug) || {}).rows || []).filter((x) => !seen.has(x.code));
+      if (!fresh.length) break;
+      for (const x of fresh) { seen.add(x.code); board.rows.push(x); }
+    }
+  }
   const jobs = await withDetails('ApplicantStack', board.rows, opts, {
     keyOf: (row) => `applicantstack_${row.code}`,
     detail: async (row) => {
