@@ -6,8 +6,10 @@
 //   GET https://{slug}.applicantstack.com/x/openings -> <table id="data-table"> with one row per opening.
 //     The first column is the title, linked to .../x/detail/{code}; the other columns are the
 //     employer's own choice ("Country", "City/Region", "Location", "Department", "Job Type", ...), so
-//     they are read by their header. "Showing 1 - 50 of 50" states the count; the logo is <img id="logo">
-//     with the employer's name as alt.
+//     they are read by their header. The page holds the first 100 openings and states the count
+//     ("Showing 1 - 100 of 234"). Its pager is a script (dopage(n)); asking for ?page=2 redirects to
+//     the sign-in page, so a longer board is read as its first 100 and reported as capped. The logo
+//     is <img id="logo"> with the employer's name as alt.
 //   GET .../x/detail/{code} -> a JobPosting JSON-LD (title, description, datePosted, jobLocation,
 //     hiringOrganization.name).
 // An unknown subdomain redirects to www.applicantstack.com.
