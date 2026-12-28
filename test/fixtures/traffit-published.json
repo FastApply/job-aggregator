@@ -1,0 +1,178 @@
+[
+ {
+  "url": "https://scalo.traffit.com/public/an/cf8167e2612d4839d875e395939c7089584c333435673d3d?source=career_page",
+  "id": 2800,
+  "advert": {
+   "values": [
+    {
+     "field_id": "description",
+     "value": "<div class=\"jb-only\">\n<p style=\"text-align: left;\">W Scalo zajmujemy się dostarczaniem projektów software'owych i wspieraniem naszych partnerów w rozwijaniu ich biznesu. Tworzymy oprogramowanie, które umożliwia ludziom dokonywanie zmian, działanie w szybszym tempie oraz osiąganie lepszych rezultatów</p>"
+    },
+    {
+     "field_id": "geolocation",
+     "value": "{\"country\":\"Polska\",\"iso\":\"pl\",\"locality\":\"Poznań\",\"region1\":\"Wielkopolskie\",\"latitude\":\"52.413601\",\"longitude\":\"16.837391\",\"region2\":\"Poznań\",\"region3\":\"Poznań\"}"
+    },
+    {
+     "field_id": "requirements",
+     "value": "<h2>Zakres współpracy obejmuje:</h2>\n<div>\n<ul>\n<li>Tworzenie, projektowanie i utrzymywanie przypadków oraz scenariuszy testowych.</li>\n<li>Przeprowadzanie testów manualnych aplikacji w obszarze frontendu i backendu.</li>\n<li>Analiza wymagań biznesowych, technicznych oraz dokumentacji projektowej.</</p>"
+    },
+    {
+     "field_id": "responsibilities",
+     "value": "<h2>Kompetencje wymagane do realizacji usług:</h2>\n<div>\n<ul>\n<li>Minimum 5 lat doświadczenia w testowaniu manualnym aplikacji frontendowych i backendowych.</li>\n<li>Minimum 3 lata doświadczenia w testowaniu rozwiązań opartych na Salesforce.</li>\n<li>Praktyczna znajomość SQL oraz Postman.</li>\n<li>Z</p>"
+    },
+    {
+     "field_id": "benefits",
+     "value": "<h2 id=\"benefits-title\" class=\"article__title\">Co oferujemy w ramach współpracy?</h2>\n<!-- Tekst tylko dla jobboardów (na stronie ukryty CSS-em) -->\n<div class=\"jb-only\">\n<ul>\n<li><span data-teams=\"true\">możliwość świadczenia usług w<strong> różnorodnych projektach </strong>z obszaru Software, Embed</p>"
+    },
+    {
+     "field_id": "9161754f0d2cb54856047563311d1d83",
+     "name": "Stos technologiczny - wpisz 3 lub 4 główne technologie oddzielając je przecinkiem np: Java, AWS, Spring, Hibernate",
+     "value": "<p>SQL, Salesforce, Postman</p>"
+    },
+    {
+     "field_id": "d0386cd9cd8932474545c6f0a8f0eec3",
+     "name": "Model współpracy - jeśli jest taka konieczność zmień na UZ",
+     "value": "<p>B2B</p>"
+    },
+    {
+     "field_id": "095e2902d8976f3cb91c07064b29a030",
+     "name": "Doświadczenie - wpisz Junior lub Regular lub Senior lub Expert",
+     "value": "<p>Senior</p>"
+    },
+    {
+     "field_id": "b82b8cf61369f19eb9a2bedc2bf014cc",
+     "name": "Budżet projektu - wpisz górną granicę widełek np. do 150 PLN/h",
+     "value": "<p>do 100 PLN/h </p>"
+    },
+    {
+     "field_id": "0a6fc75be9e8eaf9c30ea4e23fbd8f50",
+     "name": "Tryb pracy - wpisz: Zdalnie lub Hybrydowo lub Stacjonarnie",
+     "value": "<p>Zdalnie</p>"
+    },
+    {
+     "field_id": "9c41d28c77a0630a28eb81ddabfad6ca",
+     "value": "<h2 class=\"article__title\">Zobacz jak rozpocząć współpracę ze Scalo:</h2>\n<div class=\"section-full-light\">\n<div class=\"container\">\n<div class=\"article__content\">\n<div id=\"join-us-section\"></div>\n</div>\n</div>\n</div>"
+    }
+   ],
+   "locations": [
+    {
+     "latitude": "52.413601",
+     "longitude": "16.837391",
+     "iso": "pl",
+     "locality": "Poznań",
+     "region1": "Wielkopolskie",
+     "region2": "Poznań",
+     "region3": "Poznań",
+     "country": "Polska"
+    }
+   ],
+   "id": 2788,
+   "name": "Manual Tester (Salesforce)",
+   "recruitment": {
+    "client_id": 9315,
+    "workflow_id": 13,
+    "id": 12410
+   },
+   "language": "pl"
+  },
+  "valid_start": "2026-12-28 12:19:26",
+  "awarded": false,
+  "options": {
+   "_vacStatus": "Active",
+   "joboffer_career_id": "1061460",
+   "joboffer_indeed_id": "1061462",
+   "joboffer_jooble_id": "1061461",
+   "_vacStatus.translation": "Status"
+  },
+  "huntoo_link": null,
+  "application_form": "https://scalo.traffit.com/public/form/a/10fd313bc57befa120bd45937cb7513c4151664443673d3d?source=career_page"
+ },
+ {
+  "url": "https://scalo.traffit.com/public/an/f45558a45e7c2d9c43bf9705386100be48576e2f55513d3d?source=career_page",
+  "id": 2799,
+  "advert": {
+   "values": [
+    {
+     "field_id": "description",
+     "value": "<div class=\"jb-only\">\n<p style=\"text-align: left;\">W Scalo zajmujemy się dostarczaniem projektów software'owych i wspieraniem naszych partnerów w rozwijaniu ich biznesu. Tworzymy oprogramowanie, które umożliwia ludziom dokonywanie zmian, działanie w szybszym tempie oraz osiąganie lepszych rezultatów</p>"
+    },
+    {
+     "field_id": "geolocation",
+     "value": "{\"country\":\"Polska\",\"iso\":\"pl\",\"locality\":\"Warszawa\",\"region1\":\"Mazowieckie\",\"region2\":\"Warszawa\",\"region3\":\"Warszawa\",\"latitude\":\"52.235840\",\"longitude\":\"21.011959\"}"
+    },
+    {
+     "field_id": "requirements",
+     "value": "<h2>Zakres współpracy obejmuje:</h2>\n<ul>\n<li>\n<div class=\"paragraph-in-scc-markdown-text ___1ngh792 ftgm304 f1iaxwol\">Analiza wymagań biznesowych i systemowych dotyczących rozwoju aplikacji bankowości elektronicznej iPKO.</div>\n<div class=\"paragraph-in-scc-markdown-text ___1ngh792 ftgm304 f1iaxwol\"</p>"
+    },
+    {
+     "field_id": "responsibilities",
+     "value": "<h2>Kompetencje wymagane do realizacji usług:</h2>\n<ul>\n<li>\n<div>Minimum 2 lata doświadczenia w analizie biznesowej lub systemowej w projektach związanych z rozwojem bankowości.</div>\n</li>\n<li>\n<div>Umiejętność analizy wymagań biznesowych i technicznych, zarówno funkcjonalnych, jak i niefunkcjonal</p>"
+    },
+    {
+     "field_id": "benefits",
+     "value": "<h2 id=\"benefits-title\" class=\"article__title\">Co oferujemy w ramach współpracy?</h2>\n<!-- Tekst tylko dla jobboardów (na stronie ukryty CSS-em) -->\n<div class=\"jb-only\">\n<ul>\n<li><span data-teams=\"true\">możliwość świadczenia usług w<strong> różnorodnych projektach </strong>z obszaru Software, Embed</p>"
+    },
+    {
+     "field_id": "9161754f0d2cb54856047563311d1d83",
+     "name": "Stos technologiczny - wpisz 3 lub 4 główne technologie oddzielając je przecinkiem np: Java, AWS, Spring, Hibernate",
+     "value": "<p>Postman, Putty, Jira, BPMN</p>"
+    },
+    {
+     "field_id": "d0386cd9cd8932474545c6f0a8f0eec3",
+     "name": "Model współpracy - jeśli jest taka konieczność zmień na UZ",
+     "value": "<p>B2B</p>"
+    },
+    {
+     "field_id": "095e2902d8976f3cb91c07064b29a030",
+     "name": "Doświadczenie - wpisz Junior lub Regular lub Senior lub Expert",
+     "value": "<p>Regular</p>"
+    },
+    {
+     "field_id": "b82b8cf61369f19eb9a2bedc2bf014cc",
+     "name": "Budżet projektu - wpisz górną granicę widełek np. do 150 PLN/h",
+     "value": "<p>do 110 PLN/h </p>"
+    },
+    {
+     "field_id": "0a6fc75be9e8eaf9c30ea4e23fbd8f50",
+     "name": "Tryb pracy - wpisz: Zdalnie lub Hybrydowo lub Stacjonarnie",
+     "value": "<p>Hybrydowo </p>"
+    },
+    {
+     "field_id": "9c41d28c77a0630a28eb81ddabfad6ca",
+     "value": "<h2 class=\"article__title\">Zobacz jak rozpocząć współpracę ze Scalo:</h2>\n<div class=\"section-full-light\">\n<div class=\"container\">\n<div class=\"article__content\">\n<div id=\"join-us-section\"></div>\n</div>\n</div>\n</div>"
+    }
+   ],
+   "locations": [
+    {
+     "latitude": "52.235840",
+     "longitude": "21.011959",
+     "iso": "pl",
+     "locality": "Warszawa",
+     "region1": "Mazowieckie",
+     "region2": "Warszawa",
+     "region3": "Warszawa",
+     "country": "Polska"
+    }
+   ],
+   "id": 2787,
+   "name": "System Analyst",
+   "recruitment": {
+    "client_id": 9225,
+    "workflow_id": 13,
+    "id": 12411
+   },
+   "language": "pl"
+  },
+  "valid_start": "2026-12-28 12:04:20",
+  "awarded": false,
+  "options": {
+   "_vacStatus": "Active",
+   "joboffer_career_id": "1061451",
+   "joboffer_indeed_id": "1061453",
+   "joboffer_jooble_id": "1061452",
+   "_vacStatus.translation": "Status"
+  },
+  "huntoo_link": null,
+  "application_form": "https://scalo.traffit.com/public/form/a/10fd313bc57befa120bd45937cb7513c4151664442513d3d?source=career_page"
+ }
+]

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>https://lek.tal.net/vx/mobile-0/appcentre-1/brand-2/candidate/jobboard/vacancy/1/feed</id>
+  <link rel="self" href="https://lek.tal.net/vx/mobile-0/appcentre-1/brand-2/candidate/jobboard/vacancy/1/feed" type="application/atom+xml"/>
+  <title>Current Openings - Europe</title>
+  <author>
+    <name>L.E.K. Consulting</name>
+  </author>
+  <updated>2026-12-28T13:17:03Z</updated>
+  <link rel="alternate" href="https://lek.tal.net/vx/mobile-0/appcentre-1/brand-2/candidate/jobboard/vacancy/1" type="text/html"/>
+  <entry xml:base="https://lek.tal.net/vx/mobile-0/appcentre-europe/brand-2/candidate/so/pm/1/pl/1/opp/4217-Strategy-Associate-Consultant-Consultant-Manager-Life-Sciences-London-M-F-D-Hybrid-Arrangement/en-GB">
+    <id>https://lek.tal.net/vx/mobile-0/appcentre-europe/brand-2/candidate/so/pm/1/pl/1/opp/4217-Strategy-Associate-Consultant-Consultant-Manager-Life-Sciences-London-M-F-D-Hybrid-Arrangement/en-GB</id>
+    <link rel="alternate" href="https://lek.tal.net/vx/mobile-0/appcentre-europe/brand-2/candidate/so/pm/1/pl/1/opp/4217-Strategy-Associate-Consultant-Consultant-Manager-Life-Sciences-London-M-F-D-Hybrid-Arrangement/en-GB" type="text/html"/>
+    <title>Strategy Associate Consultant / Consultant / Manager – Life Sciences, London (M, F, D) Hybrid Arrangement</title>
+    <updated>2026-12-22T15:00:00Z</updated>
+    <published>2026-12-22T15:00:00Z</published>
+    <content type="xhtml">
+      <div xmlns="http://www.w3.org/1999/xhtml">Title:Strategy Associate Consultant / Consultant / Manager – Life Sciences, London (M, F, D) Hybrid Arrangement<br/>
+Location:London<br/>
+Closing Date:30 Jan 2027 23:55 GMT<br/>
+</div>
+    </content>
+  </entry>
+<entry xml:base="https://lek.tal.net/vx/mobile-0/appcentre-europe/brand-2/candidate/so/pm/1/pl/1/opp/4220-Strategy-Consultant-Generalist-London-M-F-D-Hybrid-Arrangement/en-GB">
+    <id>https://lek.tal.net/vx/mobile-0/appcentre-europe/brand-2/candidate/so/pm/1/pl/1/opp/4220-Strategy-Consultant-Generalist-London-M-F-D-Hybrid-Arrangement/en-GB</id>
+    <link rel="alternate" href="https://lek.tal.net/vx/mobile-0/appcentre-europe/brand-2/candidate/so/pm/1/pl/1/opp/4220-Strategy-Consultant-Generalist-London-M-F-D-Hybrid-Arrangement/en-GB" type="text/html"/>
+    <title>Strategy Consultant – Generalist, London (M, F, D) Hybrid Arrangement</title>
+    <updated>2026-12-22T14:40:00Z</updated>
+    <published>2026-12-22T14:40:00Z</published>
+    <content type="xhtml">
+      <div xmlns="http://www.w3.org/1999/xhtml">Title:Strategy Consultant – Generalist, London (M, F, D) Hybrid Arrangement<br/>
+Location:London<br/>
+Closing Date:30 Jan 2027 23:55 GMT<br/>
+</div>
+    </content>
+  </entry>
+</feed>

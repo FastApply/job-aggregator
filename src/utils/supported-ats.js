@@ -44,6 +44,9 @@ const SUPPORTED_ATS = new Set([
   'gupy', 'factorial',
   // 2026-12-15. {slug}.onlyfy.jobs career pages (ex-Prescreen; DACH employers); crawl only, no apply adapter.
   'onlyfy',
+  // 2026-12-28. Small career-page platforms from the Tsenta/HireLayer left-out file; crawl only, no apply adapter.
+  'applicantstack', 'applitrack', 'apploi', 'geekhunter', 'gr8people', 'jobscore', 'mindsight', 'peopleadmin', 'talnet',
+  'traffit', 'workstream',
 ]);
 
 // Labels third-party feeds use for a platform we already have an adapter for. Deliberately

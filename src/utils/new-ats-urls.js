@@ -45,6 +45,21 @@ const RULES = [
   ['gupy', (h) => /^[a-z0-9-]+\.gupy\.io$/.test(h)],
   ['factorial', (h) => /^[a-z0-9-]+\.(?:factorialhr|factorial)\.com$/.test(h)],
   ['onlyfy', (h) => /^[a-z0-9-]+\.(?:onlyfy\.jobs|onlyfy\.io|prescreenapp\.io)$/.test(h)],
+  // 2026-12-28. peopleadmin and applitrack links name the board; apploi and jobscore do only when the
+  // link carries the brand/company, tal.net only when it is a board link (/jobboard/vacancy/N/; the
+  // /pl/N/ of a posting link is not the board). gr8 People sites on an employer's own domain cannot be
+  // told by host. scripts/resolve-embedded-boards.js finds the board for the links left over.
+  ['applicantstack', (h) => /^[a-z0-9-]+\.applicantstack\.com$/.test(h)],
+  ['applitrack', (h) => h === 'www.applitrack.com' || h === 'applitrack.com', (p) => /^\/[^/]+\/onlineapp/i.test(p)],
+  ['apploi', (h) => h === 'apply-jobs.apploi.com', (p) => /^\/(?:jobs\/[^/]+|job\/\d+\/[^/]+\/)/.test(p)],
+  ['geekhunter', (h) => h === 'www.geekhunter.com' || h === 'geekhunter.com', (p) => /^\/(?:pt|en|es)\/[^/]+\/jobs(?:\/|$)/.test(p)],
+  ['gr8people', (h) => /^[a-z0-9-]+\.(?:workgr8|gr8people)\.com$/.test(h)],
+  ['jobscore', (h) => h === 'careers.jobscore.com', (p) => /^\/(?:careers|jobs)\/[^/]+/.test(p)],
+  ['mindsight', (h) => h === 'oportunidades.mindsight.com.br', (p) => /^\/[^/]+/.test(p)],
+  ['peopleadmin', (h) => /^[a-z0-9-]+\.peopleadmin\.com$/.test(h)],
+  ['talnet', (h) => /^[a-z0-9-]+\.tal\.net$/.test(h), (p) => /\/jobboard\/vacancy\/\d+/.test(p)],
+  ['traffit', (h) => /^[a-z0-9-]+\.traffit\.com$/.test(h)],
+  ['workstream', (h) => h === 'www.workstream.us' || h === 'workstream.us', (p) => /^\/j\/[0-9a-f]+\/[^/]+/.test(p)],
 ];
 
 /**
@@ -77,7 +92,9 @@ function boardFromUrl(url) {
 const HOST_SQL_REGEX = '^(app\\.trinethire\\.com|careers\\.hireology\\.com|jobs\\.deel\\.com|join\\.com|careers\\.werecruit\\.io|jobs\\.gohire\\.io'
   + '|jobs\\.dover\\.com|app\\.dover\\.com|jobs\\.polymer\\.co|harri\\.com|apply\\.jobappnetwork\\.com)$'
   + '|\\.(hirehive\\.com|softgarden\\.io|career\\.softgarden\\.de|firststage\\.co|hiringthing\\.com|hire\\.trakstar\\.com|recruiterbox\\.com'
-  + '|freshteam\\.com|pageuppeople\\.com|sites\\.paradox\\.ai|applicantpro\\.com|isolvedhire\\.com|careers\\.hibob\\.com|csod\\.com|ripplehire\\.com|gupy\\.io|factorialhr\\.com|factorial\\.com|onlyfy\\.jobs|onlyfy\\.io|prescreenapp\\.io)$'
+  + '|freshteam\\.com|pageuppeople\\.com|sites\\.paradox\\.ai|applicantpro\\.com|isolvedhire\\.com|careers\\.hibob\\.com|csod\\.com|ripplehire\\.com|gupy\\.io|factorialhr\\.com|factorial\\.com|onlyfy\\.jobs|onlyfy\\.io|prescreenapp\\.io'
+  + '|applicantstack\\.com|workgr8\\.com|gr8people\\.com|peopleadmin\\.com|tal\\.net|traffit\\.com)$'
+  + '|^(applitrack\\.com|apply-jobs\\.apploi\\.com|geekhunter\\.com|careers\\.jobscore\\.com|oportunidades\\.mindsight\\.com\\.br|workstream\\.us)$'
   + '|(^|\\.)(hirebridge\\.com|recruitingbypaycor\\.com|newtonsoftware\\.com)$';
 
 module.exports = { boardFromUrl, RULES, HOST_SQL_REGEX };

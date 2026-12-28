@@ -102,6 +102,14 @@ const ATS_CONFIG = {
   // 2026-12-21. Manatal subdomain boards ({slug}.careers-page.com) read 50 postings' text a crawl;
   // API boards carry their text in the list, so their URLs answer SKIP without a request.
   manatal:         { batchSize: 40, concurrency: 1 },
+  // 2026-12-28. Each reads up to 400 postings' text a crawl, one page per posting. (jobscore, traffit,
+  // applitrack and peopleadmin carry their text in the board answer and need no fetcher.)
+  applicantstack:  { batchSize: 40, concurrency: 1 },
+  apploi:          { batchSize: 40, concurrency: 1 },
+  geekhunter:      { batchSize: 40, concurrency: 1 },
+  mindsight:       { batchSize: 40, concurrency: 1 },
+  talnet:          { batchSize: 40, concurrency: 1 },
+  workstream:      { batchSize: 40, concurrency: 1 },
   // Simplify pages are ~44KB gzipped and this platform has 1.7M rows to fill, so it is the one
   // that runs longest. Concurrency stays modest deliberately: the work is a courtesy scrape of
   // someone else's site, and measured throughput was already ~40 pages/min at 4.
@@ -1409,6 +1417,12 @@ async function fetchDescription(job) {
     case 'factorial':
     case 'onlyfy':
     case 'manatal':
+    case 'applicantstack':
+    case 'apploi':
+    case 'geekhunter':
+    case 'mindsight':
+    case 'talnet':
+    case 'workstream':
       description = await require('../adapters').getAdapter(job.ats).fetchDescription(job.url); break;
   }
 

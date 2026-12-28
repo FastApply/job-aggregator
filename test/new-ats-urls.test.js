@@ -34,6 +34,17 @@ const CASES = [
   ['https://renner.gupy.io/jobs/12851053?jobBoardSource=gupy_public_page', 'gupy', 'renner'],
   ['https://gobik.factorialhr.com/job_posting/persona-tecnica-de-soporte-it-n1-n2-338681', 'factorial', 'gobik'],
   ['https://jungheinrich.onlyfy.jobs/en/job/w6rv3m9lfg9zbdwui6p9bfpq6t5scph', 'onlyfy', 'jungheinrich'],
+  ['https://mlaworld.applicantstack.com/x/detail/a2kctkisa9ea', 'applicantstack', 'mlaworld'],
+  ['https://www.applitrack.com/cciu/onlineapp/jobpostings/view.asp?AppliTrackJobId=4723', 'applitrack', 'cciu'],
+  ['https://apply-jobs.apploi.com/job/1269090/thewillowsatgretna/social-services-director', 'apploi', 'thewillowsatgretna'],
+  ['https://www.geekhunter.com/pt/comodo/jobs/copia-de-sdr---presencial-em-sao-paulo---sp-1', 'geekhunter', 'comodo'],
+  ['https://carriernoam.workgr8.com/jobs/12363/sr-product-manager-partner-platforms/apply', 'gr8people', 'carriernoam'],
+  ['https://careers.jobscore.com/careers/aceroengineeringinc/jobs/process-engineer-aGpYTL7z1fZ5eedJXY2BEx', 'jobscore', 'aceroengineeringinc'],
+  ['https://oportunidades.mindsight.com.br/grupoazzurra/18', 'mindsight', 'grupoazzurra'],
+  ['https://unc.peopleadmin.com/postings/330571', 'peopleadmin', 'unc'],
+  ['https://lek.tal.net/vx/lang-en-GB/mobile-0/appcentre-2/brand-2/candidate/jobboard/vacancy/3/adv/', 'talnet', 'lek/appcentre-2/3'],
+  ['https://scalo.traffit.com/public/an/261284805f852b212726954cbb09cce15854357371413d3d', 'traffit', 'scalo'],
+  ['https://www.workstream.us/j/738b4ca8/a-w-canada/trail-99261/restaurant-manager-524be79b', 'workstream', '738b4ca8/a-w-canada'],
 ];
 
 test('new platforms: a posting URL names its board, and the board URL reads back to the same slug', () => {
@@ -52,6 +63,8 @@ test('new platforms: vendor pages, sign-in pages, other platforms and parked rec
     'https://axisfinance.ripplehire.com/candidate/', 'https://docs.ripplehire.com/help',
     'https://portal.gupy.io/job-search/term=analista', 'https://help.factorialhr.com/en_US/how-to-display-job-openings', 'https://app.factorialhr.com/',
     'https://www.onlyfy.jobs/', 'https://static.onlyfy.jobs/x.js',
+    'https://www.applicantstack.com/', 'https://apply-jobs.apploi.com/job/1369893', 'https://careers.jobscore.com/apply_flow/applications/go?job_id=cA30HHEwLhP5K-9mqJS_tM',
+    'https://careers.teradata.com/jobs/221167/gtm-onboarding-operations-specialist/apply', 'https://lek.tal.net/candidate', 'https://lek.tal.net/vx/appcentre-2/candidate/so/pm/1/pl/6/opp/4201', 'https://www.gr8people.com/', 'https://www.traffit.com/', 'https://www.workstream.us/pricing',
     'https://jobs.recooty.com/gururo-private-limited/cloud-solutions-gu285', 'not a url', '']) {
     assert.equal(boardFromUrl(url), null, url);
   }

@@ -76,6 +76,18 @@ const gupy = require('./gupy');
 const factorial = require('./factorial');
 const onlyfy = require('./onlyfy');
 
+const applicantstack = require('./applicantstack');
+const applitrack = require('./applitrack');
+const apploi = require('./apploi');
+const geekhunter = require('./geekhunter');
+const gr8people = require('./gr8people');
+const jobscore = require('./jobscore');
+const mindsight = require('./mindsight');
+const peopleadmin = require('./peopleadmin');
+const talnet = require('./talnet');
+const traffit = require('./traffit');
+const workstream = require('./workstream');
+
 const adapters = {
   greenhouse,
   ashby,
@@ -152,6 +164,17 @@ const adapters = {
   gupy,
   factorial,
   onlyfy,
+  applicantstack,
+  applitrack,
+  apploi,
+  geekhunter,
+  gr8people,
+  jobscore,
+  mindsight,
+  peopleadmin,
+  talnet,
+  traffit,
+  workstream,
 };
 
 function getAdapter(atsName) {
