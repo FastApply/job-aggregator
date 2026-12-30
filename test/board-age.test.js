@@ -102,8 +102,14 @@ test('docs/FRESHNESS.md and the deploy examples state the limits the code applie
   assert.ok(doc.includes(`posted in the last ${maxPostedDays({})} days`));
   assert.ok(doc.includes(`up to ${requestMaxPostedDays({})} days`));
 
-  assert.equal(require('../src/db/repositories/jobs').ABSENT_LIMIT, 3);
-  assert.ok(doc.includes('Missing from 3 successful syncs'));
+  // The default, read with SYNC_ABSENT_LIMIT unset: jobs.js takes it once, when it loads.
+  const jobsPath = require.resolve('../src/db/repositories/jobs');
+  const { SYNC_ABSENT_LIMIT } = process.env;
+  delete process.env.SYNC_ABSENT_LIMIT;
+  delete require.cache[jobsPath];
+  assert.equal(require(jobsPath).ABSENT_LIMIT, 3);
+  if (SYNC_ABSENT_LIMIT !== undefined) process.env.SYNC_ABSENT_LIMIT = SYNC_ABSENT_LIMIT;
+  assert.ok(doc.includes('Missing from 3 successful syncs in a row (`SYNC_ABSENT_LIMIT`)'));
   assert.equal(require('../src/tasks/mark-unverified').config({}).days, 7);
   assert.ok(doc.includes('for 7 days'));
 

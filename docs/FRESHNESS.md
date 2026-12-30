@@ -9,6 +9,10 @@ This describes what production runs: the API (`src/web.js`) and `scripts/render-
 `src/worker.js`, still named in the `Procfile`, is not it: that worker also deletes rows by posting
 age (90 days), so do not deploy it.
 
+**Why this was written (FA-367, 2026-12-30).** A user in Melbourne was shown months-old jobs. A live
+search with no date window returned the same total as `posted=60d` (2,733), not `posted=30d`
+(1,938): production's limit was wider than the 30 days intended.
+
 ## The rule
 
 | case | what happens | where |
@@ -16,7 +20,7 @@ age (90 days), so do not deploy it.
 | A search that names no date window | 30 days (`BOARD_MAX_POSTED_DAYS`) | `src/utils/board-age.js` |
 | A search that asks for a window | kept, up to 180 days (`BOARD_REQUEST_MAX_POSTED_DAYS`). The web "6 months" filter and First Apply ask for 180 | same |
 | A posting first met when already older than 30 days | not stored | `postedTooOld` |
-| Missing from 3 successful syncs in a row | removed (`removed_at`), with `SYNC_ABSENCE_REMOVAL=1`, except the platforms in `ABSENCE_REMOVAL_SKIP_ATS` | `src/db/repositories/jobs.js` |
+| Missing from 3 successful syncs in a row (`SYNC_ABSENT_LIMIT`) | removed (`removed_at`), with `SYNC_ABSENCE_REMOVAL=1`, except the platforms in `ABSENCE_REMOVAL_SKIP_ATS` (default `workday`, so Workday is not removed this way; set it empty to skip none) | `src/db/repositories/jobs.js` |
 | Its page answers 404 or 410, or says it is closed | removed (`removed_at`) | `src/tasks/dead-job-check.js` |
 | No crawl has confirmed it for 7 days (`UNVERIFIED_AFTER_DAYS`) | hidden from search until seen again, with `UNVERIFIED_MARK=1` | `src/tasks/mark-unverified.js` |
 | Removed more than 90 days ago | row deleted | `scripts/render-worker.js` |
