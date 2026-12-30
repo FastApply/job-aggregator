@@ -21,7 +21,7 @@ age (90 days), so do not deploy it.
 | No crawl has confirmed it for 7 days (`UNVERIFIED_AFTER_DAYS`) | hidden from search until seen again, with `UNVERIFIED_MARK=1` | `src/tasks/mark-unverified.js` |
 | Removed more than 90 days ago | row deleted | `scripts/render-worker.js` |
 
-Age alone never removes a row: an old posting that is still open is only left out of searches that
+In production, age alone never removes a row: an old posting that is still open is only left out of searches that
 did not ask for it. `GET /api/jobs/:id` has no age limit.
 
 Order: with no search text, newest posted first. With search text, relevance comes first and the
@@ -42,11 +42,11 @@ The total of a search with no window must equal the total of the same search wit
 (both move as crawls run, so compare them back to back):
 
 ```bash
-curl -s 'https://fastapply.co/api/board-jobs?location=Melbourne&limit=1&include=' | grep -o '"total":[0-9]*'
+curl -s 'https://fastapply.co/api/board-jobs?location=Melbourne&limit=1&include=' | grep -oE '"total(IsCapped)?":[a-z0-9]*'
 ```
 
 ```bash
-curl -s 'https://fastapply.co/api/board-jobs?location=Melbourne&limit=1&include=&posted=30d' | grep -o '"total":[0-9]*'
+curl -s 'https://fastapply.co/api/board-jobs?location=Melbourne&limit=1&include=&posted=30d' | grep -oE '"total(IsCapped)?":[a-z0-9]*'
 ```
 
 A larger first total means the limit is set wider than 30 days. If the answer says
