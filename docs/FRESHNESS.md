@@ -5,6 +5,10 @@ The board shows **jobs posted in the last 30 days, that a crawl has confirmed op
 "Posted" is the source's `posted_at`, else `first_seen_at` (when the source gives no date). A date
 more than a day in the future is treated as no date.
 
+This describes what production runs: the API (`src/web.js`) and `scripts/render-worker.js`.
+`src/worker.js`, still named in the `Procfile`, is not it: that worker also deletes rows by posting
+age (90 days), so do not deploy it.
+
 ## The rule
 
 | case | what happens | where |
@@ -23,10 +27,14 @@ did not ask for it. `GET /api/jobs/:id` has no age limit.
 Order: with no search text, newest posted first. With search text, relevance comes first and the
 newer posting wins between equally relevant ones.
 
+When the search index is unavailable and the API falls back to Postgres, results are newest first
+even with search text, and a future date on an old row is not caught.
+
 ## Settings
 
 `BOARD_MAX_POSTED_DAYS` is read by the API, the worker and the crawler, so set it to the same value
-on all three, or leave it unset for 30. `0` turns the limit off.
+on all three (the crawler has no example file), or leave it
+unset for 30. `0` turns the limit off.
 
 ## Check the live value
 
@@ -41,4 +49,5 @@ curl -s 'https://fastapply.co/api/board-jobs?location=Melbourne&limit=1&include=
 curl -s 'https://fastapply.co/api/board-jobs?location=Melbourne&limit=1&include=&posted=30d' | grep -o '"total":[0-9]*'
 ```
 
-A larger first total means the limit is set wider than 30 days.
+A larger first total means the limit is set wider than 30 days. If the answer says
+`"totalIsCapped":true`, the totals cannot be compared: narrow the search.

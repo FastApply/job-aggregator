@@ -102,6 +102,11 @@ test('docs/FRESHNESS.md and the deploy examples state the limits the code applie
   assert.ok(doc.includes(`posted in the last ${maxPostedDays({})} days`));
   assert.ok(doc.includes(`up to ${requestMaxPostedDays({})} days`));
 
+  assert.equal(require('../src/db/repositories/jobs').ABSENT_LIMIT, 3);
+  assert.ok(doc.includes('Missing from 3 successful syncs'));
+  assert.equal(require('../src/tasks/mark-unverified').config({}).days, 7);
+  assert.ok(doc.includes('for 7 days'));
+
   for (const file of ['deploy/coolify/web.env.example', 'deploy/coolify/worker.env.example']) {
     const set = /^BOARD_MAX_POSTED_DAYS=(\d+)/m.exec(read(file));
     assert.ok(set, `${file} sets BOARD_MAX_POSTED_DAYS`);
