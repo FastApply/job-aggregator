@@ -91,3 +91,20 @@ test('a posted date more than a day ahead is not a date; the index filter never 
   assert.ok(hi, built.filter);
   assert.ok(Math.abs(Number(hi[1]) - (Math.floor(Date.now() / 1000) + 86400)) < 5);
 });
+
+test('docs/FRESHNESS.md and the deploy examples state the limits the code applies', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { requestMaxPostedDays } = require('../src/utils/board-age');
+  const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+  const doc = read('docs/FRESHNESS.md');
+  assert.ok(doc.includes(`posted in the last ${maxPostedDays({})} days`));
+  assert.ok(doc.includes(`up to ${requestMaxPostedDays({})} days`));
+
+  for (const file of ['deploy/coolify/web.env.example', 'deploy/coolify/worker.env.example']) {
+    const set = /^BOARD_MAX_POSTED_DAYS=(\d+)/m.exec(read(file));
+    assert.ok(set, `${file} sets BOARD_MAX_POSTED_DAYS`);
+    assert.equal(Number(set[1]), maxPostedDays({}), file);
+  }
+});

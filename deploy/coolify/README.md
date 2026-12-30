@@ -138,8 +138,8 @@ sync tick. Nothing is deleted.
 Rollout order matters: the web and worker code read `unverified_at`, so the column must exist first.
 1. `node scripts/db-migrate.js up --yes` (0013 column + trigger, seconds; 0014 partial index, online).
 2. Deploy web and worker (stop the worker first).
-3. Worker env: `UNVERIFIED_MARK=1`. Optional: `UNVERIFIED_EXEMPT_ATS` (default `workday`; set to empty
-   once Workday crawls work), `UNVERIFIED_AFTER_DAYS` (7).
+3. Worker env: `UNVERIFIED_MARK=1`. Optional: `UNVERIFIED_EXEMPT_ATS` (default empty: no platform is
+   exempt), `UNVERIFIED_AFTER_DAYS` (7).
 
 The first pass marks the backlog paced on the search outbox (40k), so expect a few hours. Count:
 `SELECT ats, count(*) FROM jobs WHERE unverified_at IS NOT NULL AND removed_at IS NULL GROUP BY 1`.

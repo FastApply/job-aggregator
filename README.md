@@ -199,6 +199,8 @@ adapter and registering it in `src/adapters/index.js` and `src/utils/supported-a
 Removal is always **soft** (`removed_at` timestamp), never `DELETE`. The board and the search
 index both read `WHERE removed_at IS NULL`.
 
+**Freshness.** Which jobs are shown, hidden and removed: `docs/FRESHNESS.md`.
+
 **Search.** `/api/jobs` queries Meilisearch and falls back to Postgres if the index is
 unavailable. A Postgres fallback is much slower and is the failure mode that has taken the board
 down before — watch `fallbacks_1h` in the health log.
