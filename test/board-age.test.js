@@ -91,3 +91,31 @@ test('a posted date more than a day ahead is not a date; the index filter never 
   assert.ok(hi, built.filter);
   assert.ok(Math.abs(Number(hi[1]) - (Math.floor(Date.now() / 1000) + 86400)) < 5);
 });
+
+test('docs/FRESHNESS.md and the deploy examples state the limits the code applies', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { requestMaxPostedDays } = require('../src/utils/board-age');
+  const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+  const doc = read('docs/FRESHNESS.md');
+  assert.ok(doc.includes(`posted in the last ${maxPostedDays({})} days`));
+  assert.ok(doc.includes(`up to ${requestMaxPostedDays({})} days`));
+
+  // The default, read with SYNC_ABSENT_LIMIT unset: jobs.js takes it once, when it loads.
+  const jobsPath = require.resolve('../src/db/repositories/jobs');
+  const { SYNC_ABSENT_LIMIT } = process.env;
+  delete process.env.SYNC_ABSENT_LIMIT;
+  delete require.cache[jobsPath];
+  assert.equal(require(jobsPath).ABSENT_LIMIT, 3);
+  if (SYNC_ABSENT_LIMIT !== undefined) process.env.SYNC_ABSENT_LIMIT = SYNC_ABSENT_LIMIT;
+  assert.ok(doc.includes('Missing from 3 successful syncs in a row (`SYNC_ABSENT_LIMIT`)'));
+  assert.equal(require('../src/tasks/mark-unverified').config({}).days, 7);
+  assert.ok(doc.includes('for 7 days'));
+
+  for (const file of ['deploy/coolify/web.env.example', 'deploy/coolify/worker.env.example']) {
+    const set = /^BOARD_MAX_POSTED_DAYS=(\d+)/m.exec(read(file));
+    assert.ok(set, `${file} sets BOARD_MAX_POSTED_DAYS`);
+    assert.equal(Number(set[1]), maxPostedDays({}), file);
+  }
+});
