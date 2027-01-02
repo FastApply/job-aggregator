@@ -187,7 +187,7 @@ function atsFactsSource(ats, url) {
       };
     }
     case 'zoho': {
-      if (!/^[a-z0-9-]+\.zohorecruit\.(com|in|eu|com\.au|jp|com\.cn)$/.test(host)) return null;
+      if (!/^[a-z0-9-]+\.zohorecruit\.(com|in|eu|com\.au|jp|com\.cn|ca|sa|uk)$/.test(host)) return null;
       const id = u.searchParams.get('jobid') || (p[0] === 'jobs' ? (/^\d{10,}$/.test(p[1] || '') ? p[1] : p[2]) : null);
       if (!id || !/^\d{10,}$/.test(id)) return null;
       return {

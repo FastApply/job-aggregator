@@ -13,6 +13,8 @@ const ZOHO_DOMAINS = [
   'zohorecruit.com.au',
   'zohorecruit.ca',
   'zohorecruit.jp',
+  'zohorecruit.sa',
+  'zohorecruit.uk',
 ];
 
 const DETAIL_BATCH_SIZE = 3;

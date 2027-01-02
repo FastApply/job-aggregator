@@ -19,7 +19,7 @@ const HTML_PATTERNS = [
   { ats: 'jazzhr', regex: /([^/"'?#&\s]+)\.applytojob\.com/ },
   { ats: 'jazzhr', regex: /app\.jazz\.co\/widgets\/basic\/create\/([^/"'?#&\s]+)/ },
   { ats: 'workday', regex: /([^/"'?#&\s]+)\.wd\d+\.myworkdayjobs\.com/ },
-  { ats: 'zoho', regex: /([^/"'?#&\s]+)\.zohorecruit\.(?:com|in|eu)/ },
+  { ats: 'zoho', regex: /([^/"'?#&\s]+)\.zohorecruit\.(?:com|in|eu|ca|jp|sa|uk)/ },
   { ats: 'icims', regex: /careers\.([^/"'?#&\s]+)\.com\/api\/jobs/ },
   { ats: 'bamboohr', regex: /([^/"'?#&\s]+)\.bamboohr\.com/ },
   { ats: 'taleo', regex: /([^/"'?#&\s]+)\.taleo\.net/ },
