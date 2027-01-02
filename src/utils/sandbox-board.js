@@ -239,7 +239,7 @@ const SUBDOMAIN_TENANT = [
   ['breezy', /(^|\.)breezy\.hr$/],
   ['teamtailor', /(^|\.)teamtailor\.com$/],
   ['pinpoint', /(^|\.)pinpointhq\.com$/],
-  ['zoho', /(^|\.)zohorecruit\.(com|eu|in)$/],
+  ['zoho', /(^|\.)zohorecruit\.(com|eu|in|com\.au|ca|jp|sa|uk)$/],
   ['personio', /(^|\.)jobs\.personio\.(de|com)$/],
   ['workable', /(^|\.)workable\.com$/],
   ['workday', /(^|\.)myworkdayjobs\.com$/],
